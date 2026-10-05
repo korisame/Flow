@@ -1,6 +1,6 @@
 # FlowSwift reconstruction
 
-Recovered version 2.3.0 installed on September 21. Live IPC verified idle/modelReady=true. Previous experimental rollback files were removed on 1 October 2026 at the owner's request. Source reconstruction is committed locally; no remote publication.
+Recovered version 2.3.0 installed on September 21. Live IPC verified idle/modelReady=true. Previous experimental rollback files were removed on 1 October 2026 at the owner's request. At the time of reconstruction, the source was committed locally without remote publication. The current 2.4.0 source was subsequently published on 1 October 2026.
 
 Sources were reconstructed from local Claude Write/Read/Edit records and the original Codex IPC patch. Mixed historical snapshots require compilation and behavioral verification; this is not a byte-exact recovery of the latest source.
 
