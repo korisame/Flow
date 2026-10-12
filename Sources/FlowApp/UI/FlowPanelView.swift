@@ -234,6 +234,9 @@ struct FlowPanelView: View {
 
             if showSettings {
                 VStack(alignment: .leading, spacing: 11) {
+                    Text("Trascrizione: Parakeet Ultra")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     labeled("Rifinitura AI") {
                         ForEach(AI_BACKENDS, id: \.0) { id, label in
                             Chip(label: label.components(separatedBy: "  ·  ").first ?? label,

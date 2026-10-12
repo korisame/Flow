@@ -284,9 +284,10 @@ public final class Recorder {
     }
 
     /// Snapshot of the whole session without clearing.
-    public func sessionAudio() -> [Float] {
+    public func sessionAudio(maxSamples: Int? = nil) -> [Float] {
         bufLock.lock()
         defer { bufLock.unlock() }
+        if let maxSamples { return audioTail(from: sessionBuf, maxSamples: maxSamples) }
         return sessionBuf.flatMap { $0 }
     }
 
@@ -329,6 +330,19 @@ public final class Recorder {
         watchdogRun = false
         watchdog = nil
     }
+}
+
+/// Build only the bounded preview tail rather than copying a whole long dictation.
+func audioTail(from chunks: [[Float]], maxSamples: Int) -> [Float] {
+    guard maxSamples > 0 else { return [] }
+    var remaining = maxSamples
+    var tail: [[Float]] = []
+    for chunk in chunks.reversed() {
+        let count = min(remaining, chunk.count)
+        if count > 0 { tail.append(Array(chunk.suffix(count))); remaining -= count }
+        if remaining == 0 { break }
+    }
+    return tail.reversed().flatMap { $0 }
 }
 
 /// RMS-based trailing-silence trim (port of the numpy fallback:

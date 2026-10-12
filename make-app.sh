@@ -14,6 +14,12 @@ cp "$PROJ/Resources/AppIcon.icns" "$APP/Contents/Resources/"
 for RESOURCE in "$PROJ"/.build/release/*.bundle; do
     [ ! -d "$RESOURCE" ] || cp -R "$RESOURCE" "$APP/Contents/Resources/"
 done
-codesign --force --sign "${CODESIGN_IDENTITY:--}" "$APP"
+# Reuse the installed app's signer so upgrades retain macOS permission matching.
+# Set CODESIGN_IDENTITY explicitly for a different machine or ad-hoc development.
+SIGNING_IDENTITY="${CODESIGN_IDENTITY:-}"
+if [ -z "$SIGNING_IDENTITY" ] && [ -d /Applications/FlowSwift.app ]; then
+    SIGNING_IDENTITY="$(codesign -dvv /Applications/FlowSwift.app 2>&1 | sed -n 's/^Authority=//p' | head -n 1)"
+fi
+codesign --force --sign "${SIGNING_IDENTITY:--}" "$APP"
 codesign --verify --strict "$APP"
 echo "$APP"

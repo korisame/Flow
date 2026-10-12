@@ -33,6 +33,8 @@ public final class FlowIPCServer {
         let fd: Int32
         var buffer = Data()
         var source: DispatchSourceRead?
+        var output = Data()
+        var writeSource: DispatchSourceWrite?
 
         init(fd: Int32) { self.fd = fd }
     }
@@ -156,9 +158,17 @@ public final class FlowIPCServer {
             _ = withUnsafePointer(to: &noSigPipe) {
                 setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, $0, socklen_t(MemoryLayout<Int32>.size))
             }
+            let flags = fcntl(fd, F_GETFL, 0)
+            guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
+                Darwin.close(fd)
+                continue
+            }
             let connection = Connection(fd: fd)
             let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
-            source.setEventHandler { [weak self] in self?.readReadyLocked(fd) }
+            source.setEventHandler { [weak self, weak connection] in
+                guard let self, let connection, self.connections[fd] === connection else { return }
+                self.readReadyLocked(fd)
+            }
             connection.source = source
             connections[fd] = connection
             source.resume()
@@ -189,6 +199,7 @@ public final class FlowIPCServer {
             connection.buffer.removeSubrange(...newline)
             guard !line.isEmpty else { continue }
             handleLineLocked(Data(line), from: connection.fd)
+            guard connections[connection.fd] === connection else { return }
         }
     }
 
@@ -231,25 +242,51 @@ public final class FlowIPCServer {
     }
 
     private func writeLocked<T: Encodable>(_ value: T, to fd: Int32) {
-        guard connections[fd] != nil, let data = try? FlowIPCCodec.encode(value) else { return }
-        let ok = data.withUnsafeBytes { raw -> Bool in
-            guard let base = raw.baseAddress else { return false }
-            var offset = 0
-            while offset < raw.count {
-                let sent = Darwin.send(fd, base.advanced(by: offset), raw.count - offset, 0)
-                if sent > 0 { offset += sent; continue }
-                if sent < 0 && errno == EINTR { continue }
-                return false
-            }
-            return true
+        guard let connection = connections[fd], let data = try? FlowIPCCodec.encode(value) else { return }
+        // A slow local consumer can temporarily fill its socket buffer. Keep
+        // whole JSONL replies in order instead of dropping a partially sent line.
+        guard connection.output.count + data.count <= 4 * FlowIPCProtocol.maximumLineBytes else {
+            closeConnectionLocked(fd)
+            return
         }
-        if !ok { closeConnectionLocked(fd) }
+        connection.output.append(data)
+        flushOutputLocked(connection)
+    }
+
+    private func flushOutputLocked(_ connection: Connection) {
+        let fd = connection.fd
+        guard connections[fd] === connection else { return }
+        while !connection.output.isEmpty {
+            let sent = connection.output.withUnsafeBytes { raw in
+                Darwin.send(fd, raw.baseAddress, raw.count, 0)
+            }
+            if sent > 0 { connection.output.removeFirst(sent); continue }
+            if sent < 0 && errno == EINTR { continue }
+            if sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) {
+                if connection.writeSource == nil {
+                    let source = DispatchSource.makeWriteSource(fileDescriptor: fd, queue: queue)
+                    source.setEventHandler { [weak self, weak connection] in
+                        guard let connection else { return }
+                        self?.flushOutputLocked(connection)
+                    }
+                    connection.writeSource = source
+                    source.resume()
+                }
+                return
+            }
+            closeConnectionLocked(fd)
+            return
+        }
+        connection.writeSource?.cancel()
+        connection.writeSource = nil
     }
 
     private func closeConnectionLocked(_ fd: Int32) {
         guard let connection = connections.removeValue(forKey: fd) else { return }
         connection.source?.cancel()
         connection.source = nil
+        connection.writeSource?.cancel()
+        connection.writeSource = nil
         Darwin.close(fd)
         correlationOwners = correlationOwners.filter { $0.value != fd }
     }

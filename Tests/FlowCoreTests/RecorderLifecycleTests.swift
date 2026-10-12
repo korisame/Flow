@@ -5,6 +5,14 @@ import XCTest
 /// observed `isRecording == false` mid-`start()` skipped the stop, and the next
 /// press then wiped the buffer. See Recorder.start()/stop().
 final class RecorderLifecycleTests: XCTestCase {
+    func testPreviewTailKeepsChronologicalOrderAndRequestedBound() {
+        let chunks: [[Float]] = [[1, 2, 3], [], [4, 5], [6, 7, 8, 9]]
+        XCTAssertEqual(audioTail(from: chunks, maxSamples: 5), [5, 6, 7, 8, 9])
+        XCTAssertEqual(audioTail(from: chunks, maxSamples: 2), [8, 9])
+        XCTAssertEqual(audioTail(from: chunks, maxSamples: 50), Array(1...9).map(Float.init))
+        XCTAssertTrue(audioTail(from: chunks, maxSamples: 0).isEmpty)
+        XCTAssertTrue(audioTail(from: [], maxSamples: 5).isEmpty)
+    }
     func testStopIsIdempotentAndCheapWhenNotRecording() {
         let recorder = Recorder()
 

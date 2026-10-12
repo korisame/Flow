@@ -40,10 +40,42 @@ final class DictionaryCorrectionTests: XCTestCase {
         XCTAssertEqual(fix("Showroom aperto domani."), "Showroom aperto domani.")
     }
 
+    func testPreservesFirmaWithFigmaInDictionary() {
+        let dictionary = terms + ["Figma"]
+        let phrase = "Era un errore nella firma dell'app introdotto dal mio aggiornamento."
+        XCTAssertEqual(correctDictionaryTerms(phrase, terms: dictionary), phrase)
+        XCTAssertEqual(correctDictionaryTerms("Firma il documento.", terms: dictionary),
+                       "Firma il documento.")
+        XCTAssertEqual(correctDictionaryTerms("La firma in Figma.", terms: dictionary),
+                       "La firma in Figma.")
+        XCTAssertEqual(correctDictionaryTerms("apro figma", terms: dictionary), "apro Figma")
+    }
+
     func testExactAndAliasCorrectionsStillWork() {
         XCTAssertEqual(fix("vado in shoom."), "vado in showroom.")
         XCTAssertEqual(fix("la toielleria è chiusa"), "la gioielleria è chiusa")
         XCTAssertEqual(fix("parliamo di codex oggi"), "parliamo di Codex oggi")
     }
+    func testDictionaryDoesNotConsumePunctuationNumbersOrNewlines() {
+        let dictionary = terms + ["Apple Silicon", "Qwen"]
+        for phrase in ["Apple 123 Silicon", "Apple. Silicon", "Apple\nSilicon", "q 2 w 3 e 4 n"] {
+            XCTAssertEqual(correctDictionaryTerms(phrase, terms: dictionary), phrase, phrase)
+        }
+        XCTAssertEqual(correctDictionaryTerms("apple silicon", terms: dictionary), "Apple Silicon")
+        XCTAssertEqual(correctDictionaryTerms("q w e n", terms: dictionary), "Qwen")
+    }
+
+    func testDoesNotTurnEnglishCodesIntoCodex() {
+        XCTAssertEqual(correctDictionaryTerms("Look for these two codes", terms: terms),
+                       "Look for these two codes")
+    }
+
+    func testAmbiguousFuzzyMatchesPreserveTheSpokenWord() {
+        XCTAssertEqual(correctDictionaryTerms("beoper", terms: ["Beeper", "Beaper"]), "beoper")
+        XCTAssertEqual(correctDictionaryTerms("sara nocentoni", terms: ["Sara Nocentini", "Sara Nocentani"]),
+                       "sara nocentoni")
+        XCTAssertEqual(correctDictionaryTerms("livelli A B C D", terms: terms), "livelli A B C D")
+    }
+
 }
 

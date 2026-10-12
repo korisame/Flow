@@ -50,11 +50,11 @@ private let FUZZY_BLOCKLIST: Set<String> = [
     // 8 rewrites across the real history before it was blocked.
     "carrello", "carrelli", "gioielliere", "gioiellerie",
     "come", "cosa", "casa", "core", "cara", "caro", "capo", "colla", "colpa",
-    "flusso", "flow", "gioco", "loro", "lavoro", "libro", "modo", "molto",
+    "flusso", "flow", "firma", "gioco", "loro", "lavoro", "libro", "modo", "molto",
     "nota", "note", "parla", "parte", "porta", "posta", "primo", "prima",
     "quello", "quella", "sara", "sarà", "scelta", "senso", "serio", "sopra",
     "stato", "stessa", "swift", "tempo", "testo", "tutto", "vero", "vista",
-    "python", "claude", "codex", "flora", "clara", "chiara", "grazie",
+    "python", "claude", "codex", "codes", "coded", "flora", "clara", "chiara", "grazie",
 ]
 
 /// Dictionary terms that are also everyday lowercase words. Canonicalising
@@ -75,6 +75,7 @@ private func fuzzySingleWord(_ low: String, canon: [String: String],
     guard let first = low.first else { return nil }
     var bestKey: String? = nil
     var bestD = 99
+    var ambiguous = false
     for (key, _) in canon {
         guard canonNWords[key] == 1, key.count >= 5, key.first == first else { continue }
         guard abs(key.count - low.count) <= 1 else { continue }
@@ -83,16 +84,17 @@ private func fuzzySingleWord(_ low: String, canon: [String: String],
         // very long terms where a coincidence is implausible.
         let maxd = key.count >= 12 ? 2 : 1
         let d = editDistance(low, key, maxd: maxd)
-        if d <= maxd && d < bestD { bestKey = key; bestD = d }
+        if d <= maxd && d < bestD { bestKey = key; bestD = d; ambiguous = false }
+        else if d <= maxd && d == bestD { ambiguous = true }
     }
-    guard let bk = bestKey else { return nil }
+    guard let bk = bestKey, !ambiguous else { return nil }
     return canon[bk]
 }
 
 /// Fix ASR mis-transcriptions of known technical terms / proper nouns using
-/// the user dictionary. Same layers as flow.py: spelled-out collapse, exact
-/// case-fix, multi-word edit-distance, boundary repair. Single words match
-/// EXACT only (no fuzzy) to avoid cosa->Cocoa style false positives.
+/// the user dictionary: known spelled-out terms, exact case-fix, conservative
+/// single/multi-word edit-distance, and boundary repair. Common words and
+/// equally good fuzzy matches are left unchanged.
 public func correctDictionaryTerms(_ text: String, terms: [String]) -> String {
     if text.isEmpty { return text }
     var canon: [String: String] = [:]
@@ -137,13 +139,15 @@ public func correctDictionaryTerms(_ text: String, terms: [String]) -> String {
         if nwords >= 2 && low.count >= 6 {
             var bestKey: String? = nil
             var bestD = 99
+            var ambiguous = false
             let lowFirst = low.first
             for key in keys {
                 if canonNWords[key] != nwords || key.first != lowFirst { continue }
                 let d = editDistance(low, key, maxd: 2)
-                if d <= 2 && d < bestD { bestKey = key; bestD = d }
+                if d <= 2 && d < bestD { bestKey = key; bestD = d; ambiguous = false }
+                else if d <= 2 && d == bestD { ambiguous = true }
             }
-            if let bk = bestKey { return canon[bk] }
+            if let bk = bestKey, !ambiguous { return canon[bk] }
         }
         if nwords == 1, let hit = fuzzySingleWord(low, canon: canon, canonNWords: canonNWords) {
             return hit
@@ -151,10 +155,8 @@ public func correctDictionaryTerms(_ text: String, terms: [String]) -> String {
         return nil
     }
 
-    // Collapse spelled-out sequences "q u e n" -> "quen"
-    var work = regexReplace(text, pattern: "\\b(?:[A-Za-z] ){2,}[A-Za-z]\\b") { m in
-        m.replacingOccurrences(of: " ", with: "")
-    }
+    // Join spelled-out letters only when they match a known dictionary term.
+    var work = text
 
     // Tokenize into alternating word / non-word parts (unicode letters)
     var parts: [String] = []
@@ -169,13 +171,24 @@ public func correctDictionaryTerms(_ text: String, terms: [String]) -> String {
 
     let widx = parts.indices.filter { !parts[$0].isEmpty && parts[$0].first!.isLetter }
 
+    func contiguousWords(_ indices: [Int]) -> Bool {
+        guard indices.count > 1 else { return true }
+        for pair in zip(indices, indices.dropFirst()) {
+            let separator = parts[(pair.0 + 1)..<pair.1].joined()
+            guard !separator.isEmpty,
+                  separator.allSatisfy({ $0 == " " || $0 == "\t" }) else { return false }
+        }
+        return true
+    }
+
     var spans: [(Int, Int, String)] = []
     var j = 0
     while j < widx.count {
         let i0 = widx[j]
         var run = [i0]
         var k = j + 1
-        while parts[i0].count == 1 && k < widx.count && parts[widx[k]].count == 1 {
+        while parts[i0].count == 1 && k < widx.count && parts[widx[k]].count == 1,
+              contiguousWords([run.last!, widx[k]]) {
             run.append(widx[k]); k += 1
         }
         if parts[i0].count == 1 && run.count >= 3 {
@@ -199,6 +212,7 @@ public func correctDictionaryTerms(_ text: String, terms: [String]) -> String {
         var n = min(maxWords, widx.count - j)
         while n > 0 {
             let window = Array(widx[j..<(j + n)])
+            guard contiguousWords(window) else { n -= 1; continue }
             let joined = window.map { parts[$0] }.joined()
             if let hit = lookup(joined, nwords: n) {
                 spans.append((window[0], window[window.count - 1], hit))
@@ -253,7 +267,7 @@ public let VERBAL_CMDS: [(String, String)] = [
     ("\\b(close quote|virgolette chiuse|guillemet fermé|закрыть кавычки|إغلاق اقتباس)\\b", "\u{201D}"),
     ("\\b(semicolon|punto e virgola|point-virgule|точка с запятой|فاصلة منقوطة)\\b", ";"),
     ("\\b(colon|due punti|deux points|двоеточие|نقطتان)\\b", ":"),
-    ("\\b(periodo|punto fermo)\\b", "."),
+    ("\\b(punto fermo)\\b", "."),
     ("\\b(точка)\\b", "."),
     ("\\b(نقطة)\\b", "."),
     ("\\b(virgola)\\b", ","),
@@ -315,14 +329,20 @@ public func processText(_ input: String, verbalCommands: Bool, removeFillers: Bo
 
     // 1. Verbal commands
     if verbalCommands {
+        // ASR usually appends punctuation. Undo only an isolated spoken command;
+        // "cancella i file" is dictation, not a request to erase a prior paste.
+        let standalone = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".!?…"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let deletePattern = VERBAL_CMDS.first?.0,
+           regexSearch(standalone, pattern: "^(?:" + deletePattern + ")$", options: [.caseInsensitive]) {
+            return DELETE_SENTINEL
+        }
         for (pattern, replacement) in VERBAL_CMDS {
+            guard replacement != DELETE_SENTINEL else { continue }
             text = regexReplace(text, pattern: pattern, options: [.caseInsensitive],
                                 with: NSRegularExpression.escapedTemplate(for: replacement))
         }
-        if text.trimmingCharacters(in: .whitespacesAndNewlines) == DELETE_SENTINEL {
-            return DELETE_SENTINEL
-        }
-        text = text.replacingOccurrences(of: DELETE_SENTINEL, with: "")
     }
 
     // 2. Filler words

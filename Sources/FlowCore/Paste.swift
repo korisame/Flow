@@ -33,12 +33,14 @@ public struct PasteResult {
 /// Paster: pasteboard + synthetic Cmd+V, with clipboard save/restore and
 /// AX verification. Port of flow.py _paste / _verify_paste_result.
 public final class Paster {
-    private var clipboardSaved: String? = nil
+    private var clipboardSaved: ClipboardSnapshot? = nil
+    private var clipboardWrittenChangeCount: Int? = nil
+    private let pasteboard: NSPasteboard
     private var restoreTimer: Timer? = nil
     private let lock = NSLock()
     public var verifyPaste = true
 
-    public init() {}
+    public init(pasteboard: NSPasteboard = .general) { self.pasteboard = pasteboard }
 
     // MARK: - Context capture
 
@@ -114,26 +116,41 @@ public final class Paster {
 
     // MARK: - Clipboard
 
-    private func readClipboard() -> String? {
-        NSPasteboard.general.string(forType: .string)
+    func writeClipboard(_ s: String) {
+        pasteboard.clearContents()
+        pasteboard.setString(s, forType: .string)
+        lock.lock(); clipboardWrittenChangeCount = pasteboard.changeCount; lock.unlock()
     }
 
-    private func writeClipboard(_ s: String) {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(s, forType: .string)
+    func saveClipboard() {
+        // Cancel an earlier fragment's timer before Cmd+V can see its restore.
+        let cancel = { self.restoreTimer?.invalidate(); self.restoreTimer = nil }
+        if Thread.isMainThread { cancel() }
+        else { DispatchQueue.main.sync(execute: cancel) }
+        lock.lock(); defer { lock.unlock() }
+        if clipboardSaved == nil || clipboardWrittenChangeCount != pasteboard.changeCount {
+            clipboardSaved = ClipboardSnapshot(pasteboard)
+        }
+    }
+
+    func restoreClipboardIfUnchanged() {
+        lock.lock()
+        let saved = clipboardSaved
+        let expectedChangeCount = clipboardWrittenChangeCount
+        clipboardSaved = nil
+        clipboardWrittenChangeCount = nil
+        lock.unlock()
+        guard let saved, pasteboard.changeCount == expectedChangeCount else { return }
+        saved.restore(to: pasteboard)
     }
 
     private func scheduleRestore() {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.restoreTimer?.invalidate()
-            self.restoreTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: false) { _ in
-                self.lock.lock()
-                let saved = self.clipboardSaved
-                self.clipboardSaved = nil
-                self.lock.unlock()
-                if let saved { self.writeClipboard(saved) }
+            self.restoreTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: false) { [weak self] _ in
+                self?.restoreClipboardIfUnchanged()
+                self?.restoreTimer = nil
             }
         }
     }
@@ -211,6 +228,7 @@ public final class Paster {
     private func keepTextOnClipboard() {
         lock.lock()
         clipboardSaved = nil
+        clipboardWrittenChangeCount = nil
         lock.unlock()
         DispatchQueue.main.async { [weak self] in
             self?.restoreTimer?.invalidate()
@@ -266,11 +284,7 @@ public final class Paster {
         if verifyPaste { before.focusedText = textNow }
 
         // Save clipboard once per burst
-        lock.lock()
-        if clipboardSaved == nil {
-            clipboardSaved = readClipboard() ?? ""
-        }
-        lock.unlock()
+        saveClipboard()
 
         writeClipboard(text)
 
@@ -336,20 +350,22 @@ public final class Paster {
         // The draft must still be exactly what sits at the end of the field.
         guard current.hasSuffix(draft) else { return .textChanged }
 
+        guard let caretBefore = selectedRange(of: element) else { return .unavailable }
+        guard FlowTextSelection.isCaretAtEnd(caretBefore, of: current) else { return .caretMoved }
+
         // Preferred path: rewrite the value directly. Instant, atomic, and it
         // cannot race the keyboard. Plain AppKit text fields support it.
         var settable = DarwinBoolean(false)
         if AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success,
            settable.boolValue {
-            let caretBefore = selectedRange(of: element)
             let rewritten = String(current.dropLast(draft.count)) + final
             if AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString,
                                             rewritten as CFTypeRef) == .success {
                 // Replacing the whole value resets the insertion point in most
                 // implementations, usually to 0. Leaving it there sent the NEXT
                 // dictation to the top of the field, above the previous one.
-                restoreCaret(in: element, wasAtEnd: caretBefore.map { $0.location >= current.count } ?? true,
-                             newLength: rewritten.count)
+                restoreCaret(in: element, wasAtEnd: true,
+                             newLength: rewritten.utf16.count)
                 return .replaced
             }
         }
@@ -363,15 +379,9 @@ public final class Paster {
         // are only safe when the insertion point is still at the end of the
         // text we pasted. If the app moved it, or the user selected something,
         // deleting here would eat the wrong characters.
-        if let caret = selectedRange(of: element) {
-            guard caret.length == 0, caret.location == current.count else {
-                return .caretMoved
-            }
-        }
+        guard FlowTextSelection.isCaretAtEnd(selectedRange(of: element), of: current) else { return .caretMoved }
 
-        lock.lock()
-        if clipboardSaved == nil { clipboardSaved = readClipboard() ?? "" }
-        lock.unlock()
+        saveClipboard()
 
         sendBackspaces(draft.count)
         Thread.sleep(forTimeInterval: 0.05)

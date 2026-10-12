@@ -5,7 +5,7 @@ import CoreGraphics
 import FlowCore
 
 let APP_NAME = "Flow"
-let APP_VERSION = "2.4.0"
+let APP_VERSION = "2.5.2"
 let KOFI_URL = "https://ko-fi.com/shaungori"
 let HOTKEY_FLAG: UInt64 = 0x800000       // kCGEventFlagMaskSecondaryFn
 let DOUBLE_PRESS_SEC = 0.45
@@ -132,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await MainActor.run {
                     self.modelReady = true
                     self.setState("idle")
-                    self.updateStatusLine("Parakeet Ultra CoreML · FluidAudio 0.17.3 · ready")
+                    self.updateStatusLine("Parakeet Ultra · pronto")
                     // Free the ~2.7 GB CoreML/ANE footprint if Flow sits idle
                     // after launch without any dictation.
                     self.scheduleAsrIdleUnload()
@@ -154,6 +154,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let panel = HudPanel()
         panel.recorder = recorder
         hud = panel
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !panelPopover.isShown { statusItemClicked() }
+        return true
     }
 
     // MARK: - Status item / states
@@ -337,6 +342,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let settings = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
         let sm = NSMenu()
+
+        sm.addItem(disabled("Trascrizione: Parakeet Ultra"))
 
         let backendItem = NSMenuItem(title: "AI Cleanup", action: nil, keyEquivalent: "")
         aiBackendMenu = NSMenu()
@@ -563,7 +570,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if tapPermissionNotified {
             tapPermissionNotified = false
-            updateStatusLine(modelReady ? "Parakeet Ultra CoreML · FluidAudio 0.17.3 · ready" : "Loading model…")
+            updateStatusLine(modelReady ? "Parakeet Ultra · pronto" : "Loading model…")
         }
         eventTap = tap
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
@@ -769,6 +776,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Live preview while recording
 
     var livePreviewRunning = false
+    var livePreviewTask: Task<Void, Never>?
     /// How much trailing audio each preview pass transcribes. Bounded on
     /// purpose: re-running the whole session would grow without limit and a
     /// 7-minute dictation would spend more time previewing than recording.
@@ -779,28 +787,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard cfg.bool("live_preview", default: true), !livePreviewRunning else { return }
         livePreviewRunning = true
         hud?.clearPreview()
-        Task.detached(priority: .utility) { [self] in
+        livePreviewTask = Task.detached(priority: .utility) { [self] in
             let tail = Int(livePreviewTailSeconds * Double(FlowAudio.sampleRate))
-            while livePreviewRunning && recorder.isRecording {
-                let session = recorder.sessionAudio()
+            while !Task.isCancelled && livePreviewRunning && recorder.isRecording {
+                let session = recorder.sessionAudio(maxSamples: tail)
                 if session.count >= FlowAudio.sampleRate {
-                    let slice = session.count > tail ? Array(session.suffix(tail)) : session
+                    let slice = session
                     if voiceActivity(in: slice).hasVoice,
                        let text = try? await transcriber.transcribe(slice, language: nil).text,
                        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                       livePreviewRunning, recorder.isRecording {
+                       !Task.isCancelled, livePreviewRunning, recorder.isRecording {
                         let shown = String(text.suffix(160))
-                        hud?.setPreview(shown, state: recorder.isHandsFree ? "rec_hf" : "rec")
-                        await MainActor.run { self.ui.preview = shown }
+                        await MainActor.run {
+                            guard !Task.isCancelled, self.recorder.isRecording else { return }
+                            self.hud?.setPreview(shown, state: self.recorder.isHandsFree ? "rec_hf" : "rec")
+                            self.ui.preview = shown
+                        }
                     }
                 }
-                try? await Task.sleep(nanoseconds: UInt64(livePreviewIntervalSeconds * 1_000_000_000))
+                do { try await Task.sleep(nanoseconds: UInt64(livePreviewIntervalSeconds * 1_000_000_000)) }
+                catch { break }
             }
         }
     }
 
     func stopLivePreview() {
         livePreviewRunning = false
+        livePreviewTask?.cancel()
+        livePreviewTask = nil
         hud?.clearPreview()
         DispatchQueue.main.async { self.ui.preview = "" }
     }
@@ -1278,6 +1292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
                 if self.recorder.isRecording,
                    recordingID == targetID || requestedID == nil {
+                    self.stopLivePreview()
                     _ = self.recorder.stop()
                     self.ipcRecordingContext = nil
                     self.deferredStopTimer?.cancel()
@@ -1305,8 +1320,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 "modelReady": .bool(self.modelReady),
                 "recording": .bool(self.recorder.isRecording),
                 "pendingItems": .int(self.pendingItems),
+                "asrSelection": .string("ultra"),
+                "asrModel": .string(self.transcriber.modelLabel),
+                "cleanupBackend": .string(self.cfg.aiBackend),
             ]
             if includeHealth {
+                payload["inputHookEnabled"] = .bool(self.eventTap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false)
+                payload["accessibilityTrusted"] = .bool(AXIsProcessTrusted())
                 payload["available"] = .bool(true)
                 payload["pid"] = .int(Int(getpid()))
                 payload["asrModel"] = .string(self.transcriber.modelLabel)
@@ -1636,6 +1656,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func cbFreeMemory(_ sender: NSMenuItem) {
+        guard !recorder.isRecording, pendingItems == 0 else {
+            notify("Flow occupato", "Attendi la fine della dettatura prima di liberare memoria.")
+            return
+        }
         cleanupModel.unload()
         if !recorder.isRecording {
             Task.detached { [self] in await self.transcriber.unload() }
@@ -1644,6 +1668,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func cbEmergencyReset(_ sender: NSMenuItem) {
+        stopLivePreview()
         if recorder.isRecording { _ = recorder.stop() }
         deferredStopTimer?.cancel()
         deferredStopTimer = nil
@@ -1732,6 +1757,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        stopLivePreview()
         deferredStopTimer?.cancel()
         deferredStopTimer = nil
         idleUnloadWork?.cancel()
