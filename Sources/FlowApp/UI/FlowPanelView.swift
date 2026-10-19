@@ -402,7 +402,9 @@ struct FlowMark: View {
                 .foregroundStyle(tint)
                 .scaleEffect(active && pulse ? 1.12 : 1)
         }
-        .animation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true), value: pulse)
+        .animation(active
+                   ? .easeInOut(duration: 0.7).repeatForever(autoreverses: true)
+                   : .easeOut(duration: 0.2), value: pulse)
         .onAppear { pulse = active }
         .onChange(of: active) { _, newValue in pulse = newValue }
     }

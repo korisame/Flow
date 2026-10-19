@@ -5,7 +5,7 @@ import CoreGraphics
 import FlowCore
 
 let APP_NAME = "Flow"
-let APP_VERSION = "2.5.2"
+let APP_VERSION = "2.5.3"
 let KOFI_URL = "https://ko-fi.com/shaungori"
 let HOTKEY_FLAG: UInt64 = 0x800000       // kCGEventFlagMaskSecondaryFn
 let DOUBLE_PRESS_SEC = 0.45
@@ -169,7 +169,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         legacyMenu = buildMenu()
 
         guard let button = statusItem.button else { return }
-        let host = FlowPassthroughHost(rootView: FlowStatusLabel(model: ui))
+        let host = FlowPassthroughHost(rootView: FlowStatusLabel(model: ui) { [weak self] width in
+            self?.updateStatusWidth(width)
+        })
         host.translatesAutoresizingMaskIntoConstraints = false
         button.addSubview(host)
         NSLayoutConstraint.activate([
@@ -189,17 +191,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.sizingOptions = [.preferredContentSize]
         panelPopover.contentViewController = controller
 
-        syncStatusWidth()
-        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            self?.syncStatusWidth()
-        }
+        statusItem.length = 24
         ui.reloadConfig()
         ui.reloadHistory()
     }
 
-    private func syncStatusWidth() {
-        guard let host = statusHost else { return }
-        let width = max(24, ceil(host.fittingSize.width))
+    private func updateStatusWidth(_ contentWidth: CGFloat) {
+        let width = max(24, ceil(contentWidth))
         if abs(statusItem.length - width) > 0.5 { statusItem.length = width }
     }
 
@@ -440,7 +438,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         warmItem.state = cfg.bool("keep_cleanup_warm", default: true) ? .on : .off
         sm.addItem(warmItem)
         toggleItems["keep_cleanup_warm"] = warmItem
-        // Free the ASR model (~2.7 GB CoreML/ANE) after 2 min idle. Default ON.
+        // Free the ASR model (~2.7 GB CoreML/ANE) after 15 min idle. Default ON.
         let freeIdleItem = NSMenuItem(title: "Free model when idle (lower RAM)",
                                       action: #selector(cbToggle(_:)), keyEquivalent: "")
         freeIdleItem.target = self
@@ -1318,6 +1316,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 "socketPath": .string(FlowIPCProtocol.socketURL.path),
                 "state": .string(self.state),
                 "modelReady": .bool(self.modelReady),
+                "asrLoaded": .bool(self.transcriber.isLoaded),
                 "recording": .bool(self.recorder.isRecording),
                 "pendingItems": .int(self.pendingItems),
                 "asrSelection": .string("ultra"),

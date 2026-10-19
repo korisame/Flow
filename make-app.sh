@@ -2,16 +2,17 @@
 # Build a fresh staging bundle only. Never replaces the installed application.
 set -euo pipefail
 PROJ="$(cd "$(dirname "$0")" && pwd)"
-BIN="$PROJ/.build/release/FlowApp"
+BIN_DIR="$(cd "$PROJ" && swift build -c release --show-bin-path)"
+BIN="$BIN_DIR/FlowApp"
 [ -f "$BIN" ] || { echo "Build release first"; exit 1; }
-STAGE="$(mktemp -d "$PROJ/../stage-XXXXXX")"
+STAGE="$(mktemp -d "$PROJ/.build/stage-XXXXXX")"
 APP="$STAGE/FlowSwift.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$PROJ/Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "$BIN" "$APP/Contents/MacOS/FlowApp"
 cp "$PROJ/Resources/punctuation_worker.py" "$APP/Contents/Resources/"
 cp "$PROJ/Resources/AppIcon.icns" "$APP/Contents/Resources/"
-for RESOURCE in "$PROJ"/.build/release/*.bundle; do
+for RESOURCE in "$BIN_DIR"/*.bundle; do
     [ ! -d "$RESOURCE" ] || cp -R "$RESOURCE" "$APP/Contents/Resources/"
 done
 # Reuse the installed app's signer so upgrades retain macOS permission matching.

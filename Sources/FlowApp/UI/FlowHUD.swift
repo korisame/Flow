@@ -102,7 +102,10 @@ final class HudPanel {
             guard FlowConfig().bool("show_hud", default: true) else { return }
             let newState = FlowState(legacy: rawState)
             if newState.isLive, since == nil { since = .now }
-            if !newState.isLive { since = nil }
+            if !newState.isLive {
+                since = nil
+                stopLevelPolling()
+            }
             state = newState
 
             let p = ensurePanel()
@@ -126,8 +129,15 @@ final class HudPanel {
     func hide() {
         DispatchQueue.main.async { [self] in
             stopLevelPolling()
+            state = .idle
             since = nil
             level = 0
+            // Ordering out an NSPanel does not discard its SwiftUI tree. Drop
+            // the live timelines / repeating busy halo before hiding it, or a
+            // completed dictation keeps rendering an invisible HUD at idle.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { render() }
             panel?.orderOut(nil)
         }
     }

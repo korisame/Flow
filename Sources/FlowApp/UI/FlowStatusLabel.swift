@@ -4,6 +4,7 @@ import SwiftUI
 /// forma d'onda dal vivo mentre registra e cronometro.
 struct FlowStatusLabel: View {
     @Bindable var model: FlowUIModel
+    var onWidthChange: (CGFloat) -> Void = { _ in }
 
     private var look: (color: Color, symbol: String, label: String) { FlowTheme.look(for: model.state) }
 
@@ -46,6 +47,9 @@ struct FlowStatusLabel: View {
         .padding(.horizontal, 3)
         .frame(height: 22)
         .fixedSize()
+        // Measure only when the actual content changes (state or elapsed-time
+        // digits), rather than asking NSHostingView for a layout every 0.5s.
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }, action: onWidthChange)
         .animation(.snappy(duration: 0.3), value: model.state)
     }
 }
