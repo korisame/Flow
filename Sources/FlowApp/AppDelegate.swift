@@ -5,7 +5,7 @@ import CoreGraphics
 import FlowCore
 
 let APP_NAME = "Flow"
-let APP_VERSION = "2.5.3"
+let APP_VERSION = "2.5.4"
 let KOFI_URL = "https://ko-fi.com/shaungori"
 let HOTKEY_FLAG: UInt64 = 0x800000       // kCGEventFlagMaskSecondaryFn
 let DOUBLE_PRESS_SEC = 0.45
@@ -841,12 +841,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func scheduleAsrIdleUnload() {
         asrIdleUnloadWork?.cancel()
         guard cfg.bool("free_model_idle", default: true) else { return }
+        let generation = transcriber.activityGeneration
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             if self.pendingItems <= 0 && !self.recorder.isRecording {
                 Task.detached { [self] in
-                    await self.transcriber.unload()
-                    flowLog("[asr-unload] idle unload of ASR model (RAM freed)")
+                    if await self.transcriber.unload(ifUnusedSince: generation) {
+                        flowLog("[asr-unload] idle unload of ASR model (RAM freed)")
+                    }
                 }
             }
         }
@@ -857,16 +859,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// On Fn press: cancel the pending unload and warm the model back up in the
     /// background so it's ready by the time the user stops talking.
     func preloadASR() {
+        // Invalidate an idle eviction synchronously, before its detached Task
+        // can race the warmup. Always join warmup, including cleanup in flight.
+        transcriber.prepareForUse()
         if cfg.aiBackend == "local" {
             DispatchQueue.global(qos: .userInitiated).async { [self] in cleanupModel.warmUp() }
         }
         asrIdleUnloadWork?.cancel()
         asrIdleUnloadWork = nil
-        if !transcriber.isLoaded {
-            Task.detached { [self] in
-                do { try await self.transcriber.ensureLoaded() }
-                catch { flowLog("[asr] preload failed: \(error)") }
-            }
+        Task.detached { [self] in
+            do { try await self.transcriber.ensureLoaded() }
+            catch { flowLog("[asr] preload failed: \(error)") }
         }
     }
 

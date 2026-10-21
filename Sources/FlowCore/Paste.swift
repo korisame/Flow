@@ -30,17 +30,43 @@ public struct PasteResult {
     }
 }
 
+/// Injectable target/clock for deterministic insertion tests without keystrokes
+/// or accessibility reads against the user's foreground application.
+struct PasteAccess {
+    var focusedInfo: () -> (String?, String?)
+    var focusedPid: () -> pid_t
+    var sendPaste: () -> Void
+    var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    var sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
+}
+
 /// Paster: pasteboard + synthetic Cmd+V, with clipboard save/restore and
 /// AX verification. Port of flow.py _paste / _verify_paste_result.
 public final class Paster {
     private var clipboardSaved: ClipboardSnapshot? = nil
     private var clipboardWrittenChangeCount: Int? = nil
     private let pasteboard: NSPasteboard
+    private var access: PasteAccess?
     private var restoreTimer: Timer? = nil
     private let lock = NSLock()
     public var verifyPaste = true
 
     public init(pasteboard: NSPasteboard = .general) { self.pasteboard = pasteboard }
+
+    init(pasteboard: NSPasteboard, access: PasteAccess) {
+        self.pasteboard = pasteboard
+        self.access = access
+    }
+
+    private var now: TimeInterval { access?.now() ?? ProcessInfo.processInfo.systemUptime }
+    private func wait(_ seconds: TimeInterval) {
+        if let access { access.sleep(seconds) }
+        else { Thread.sleep(forTimeInterval: seconds) }
+    }
+    private func sendPaste() {
+        if let access { access.sendPaste() }
+        else { postKey(9, flags: .maskCommand) }
+    }
 
     // MARK: - Context capture
 
@@ -92,12 +118,14 @@ public final class Paster {
     /// NSWorkspace.frontmostApplication this is a direct AX query, so it is
     /// accurate when called from the worker thread.
     private func focusedPid() -> pid_t {
+        if let access { return access.focusedPid() }
         guard let element = focusedElement() else { return 0 }
         var pid: pid_t = 0
         return AXUIElementGetPid(element, &pid) == .success ? pid : 0
     }
 
     private func focusedElementInfo() -> (String?, String?) {
+        if let access { return access.focusedInfo() }
         guard let element = focusedElement() else { return (nil, nil) }
         var roleRef: CFTypeRef?
         var role: String? = nil
@@ -148,7 +176,7 @@ public final class Paster {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.restoreTimer?.invalidate()
-            self.restoreTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: false) { [weak self] _ in
+            self.restoreTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self] _ in
                 self?.restoreClipboardIfUnchanged()
                 self?.restoreTimer = nil
             }
@@ -274,13 +302,15 @@ public final class Paster {
     ]
 
     public func paste(_ text: String, contextBefore: AppContext? = nil) -> PasteResult {
-        let t0 = Date()
+        let t0 = now
         var result = PasteResult(ok: nil, method: "unverified", error: nil)
         // Re-read the focused element NOW. `contextBefore` was captured before
         // the cleanup LLM ran and is seconds stale, so using its text as the
         // length baseline compared against the wrong field contents.
         let (roleNow, textNow) = verifyPaste ? focusedElementInfo() : (nil, nil)
-        var before = contextBefore ?? captureContext(includeText: verifyPaste)
+        // The fresh AX baseline above is sufficient. Do not repeat that read
+        // or launch a browser AppleScript on the insertion critical path.
+        var before = contextBefore ?? AppContext()
         if verifyPaste { before.focusedText = textNow }
 
         // Save clipboard once per burst
@@ -292,14 +322,14 @@ public final class Paster {
             keepTextOnClipboard()
             var r = PasteResult(ok: false, method: "target-not-editable",
                                 error: "focused element is \(role) — text left on the clipboard")
-            r.pasteS = -t0.timeIntervalSinceNow
+            r.pasteS = now - t0
             return r
         }
 
         let pid = focusedPid()
-        Thread.sleep(forTimeInterval: 0.06)
-        postKey(9, flags: .maskCommand)  // Cmd+V
-        Thread.sleep(forTimeInterval: 0.12)
+        // NSPasteboard.setString is synchronous. Let AX confirmation determine
+        // when the target has consumed Cmd+V instead of sleeping unconditionally.
+        sendPaste()
 
         result = verifyResult(text: text, before: before)
         result.targetPid = pid
@@ -310,7 +340,7 @@ public final class Paster {
         } else {
             scheduleRestore()
         }
-        result.pasteS = -t0.timeIntervalSinceNow
+        result.pasteS = now - t0
         return result
     }
 
@@ -408,14 +438,20 @@ public final class Paster {
         let needle = normalize(String(text.suffix(180)))
         let beforeLen = before.focusedText?.count ?? 0
 
-        let deadline = Date().addingTimeInterval(1.2)
+        let started = now
+        // Preserve the previous post-key budget (120ms + 1.2s verification).
+        let deadline = started + 1.32
         var sawAX = false
         repeat {
             let (_, afterText) = focusedElementInfo()
             if let after = afterText {
                 sawAX = true
                 let haystack = normalize(after)
-                if !needle.isEmpty && haystack.contains(needle) {
+                // Repeating the last dictation can match text already present
+                // before Cmd+V. Only confirm early when the field changed.
+                // For identical replacements retain the old 120ms settle time.
+                let mayConfirm = after != before.focusedText || now - started >= 0.12
+                if mayConfirm && !needle.isEmpty && haystack.contains(needle) {
                     // Landing anywhere other than the end means the insertion
                     // point was not where the previous dictation left it, which
                     // is how a follow-up ends up above the text it should follow.
@@ -424,12 +460,13 @@ public final class Paster {
                                        method: atEnd ? "ax-text-match" : "ax-text-match-midfield",
                                        error: nil)
                 }
-                if after.count > beforeLen + max(1, min(text.count, 20)) {
+                if mayConfirm && after.count > beforeLen + max(1, min(text.count, 20)) {
                     return PasteResult(ok: true, method: "ax-length-delta", error: nil)
                 }
             }
-            if Date() >= deadline { break }
-            Thread.sleep(forTimeInterval: 0.08)
+            let remaining = deadline - now
+            if remaining <= 0 { break }
+            wait(min(remaining, now - started < 0.2 ? 0.02 : 0.08))
         } while true
 
         guard sawAX else {

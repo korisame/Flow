@@ -1,6 +1,6 @@
 # Flow
 
-Current version: **2.5.3**. Native macOS SwiftUI dictation app, local Core ML transcription and optional offline punctuation cleanup.
+Current version: **2.5.4**. Native macOS SwiftUI dictation app, local Core ML transcription and optional offline punctuation cleanup.
 
 ## Build and verify
 
@@ -16,7 +16,15 @@ The packaging script builds a staging bundle under `.build`, resolves SwiftPM's 
 
 Transcription uses only Parakeet Ultra Core ML pinned to revision `95eaa59a39d4394f047a4dc5cce480388a60d1b6`. Optional cleanup keeps processing local and preserves original text on failure. The current local installation has cleanup disabled. Model weights, recordings, transcript databases, local settings and compiled binaries are excluded.
 
-The source was reconstructed in September 2026 and subsequently updated to Ultra. Version 2.5.3 was built and installed on 19 October 2026. Historical recovery limitations are documented in RECOVERY.md.
+The source was reconstructed in September 2026 and subsequently updated to Ultra. Historical recovery limitations are documented in RECOVERY.md.
+
+## Changes and validation in 2.5.4
+
+- Insertion no longer pays unconditional 60ms and 120ms sleeps. Clipboard writes finish before Cmd+V; AX verification begins immediately and polls more frequently for the first 200ms. The previous 1.32-second post-key verification budget is preserved, and clipboard restoration keeps a conservative 1.2-second grace period after confirmation. Unconfirmed insertion still preserves the recovery copy and never retries the paste.
+- Model load, inference and cleanup share a serial asynchronous gate. Concurrent warmups reuse one model; a reload waits for previous cleanup, and cleanup waits for active inference. Idle evictions carry an activity generation so a new recording invalidates stale work before its preload Task starts. A cancelled preview skips decoding if cancellation arrived during model loading.
+- Parakeet Ultra weights/revision, FluidAudio dependency, compute units, decoder configuration and text processing are unchanged. The 15-minute idle-release policy remains in place.
+
+Validation: 51 Swift tests pass, including controlled-clock insertion tests, model lifecycle concurrency/failure/cancellation regressions, and an opt-in real CoreML lifecycle test (`FLOW_ASR_QA_AUDIO=<existing fixture> swift test -j 1`). Three fixed synthetic audio fixtures produced identical transcripts before and after this change; warmup and unload/reload also preserved the transcript. These are regression checks, not a new accuracy benchmark. Insertion tests use a simulated target and a real isolated pasteboard; they do not send keystrokes to foreground applications. Removal of the 180ms fixed wait is not a claim of a measured 180ms improvement in every application, and cold CoreML loading can still take seconds.
 
 ## Changes and validation in 2.5.3
 
@@ -41,6 +49,6 @@ Known limitation: emergency reset does not yet cancel local transcriptions alrea
 
 ## Distribution status
 
-The latest published release is the historical v1.1.0 Python/Whisper app. It does not contain the current 2.5.3 Swift source. Build 2.5.3 from source; a current standalone installer has not been published.
+The latest published release is the historical v1.1.0 Python/Whisper app. It does not contain the current 2.5.4 Swift source. Build 2.5.4 from source; a current standalone installer has not been published.
 
 Offline punctuation cleanup additionally requires a local Python environment with the worker dependencies and FullStop model weights. Configure `FLOW_PUNCTUATION_PYTHON` and `FLOW_PUNCTUATION_MODEL` for your installation; see RECOVERY.md for the current local defaults. Without these resources, cleanup preserves the original transcription.
