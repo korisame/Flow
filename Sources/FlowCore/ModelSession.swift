@@ -86,4 +86,15 @@ final class ModelSession<Resource> {
         await gate.release()
         return true
     }
+
+    /// A failed worker must not evict a newer, healthy resource that another
+    /// request may already have loaded after the original operation failed.
+    func discardResource(if matches: (Resource) -> Bool) async {
+        await gate.acquire()
+        if let resource = current(), matches(resource) {
+            setResident(nil)
+            await disposer(resource)
+        }
+        await gate.release()
+    }
 }

@@ -234,7 +234,7 @@ struct FlowPanelView: View {
 
             if showSettings {
                 VStack(alignment: .leading, spacing: 11) {
-                    Text("Trascrizione: Parakeet Ultra")
+                    Text("Trascrizione: \(model.asrDisplayName)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     labeled("Rifinitura AI") {
@@ -249,7 +249,8 @@ struct FlowPanelView: View {
                     VStack(spacing: 6) {
                         ForEach(FlowPanelView.switches, id: \.key) { row in
                             SwitchRow(title: row.title, subtitle: row.subtitle,
-                                      isOn: model.flag(row.key)) { model.toggle(row.key) }
+                                      isOn: row.key == "live_preview" && !model.supportsLivePreview ? false : model.flag(row.key)) { model.toggle(row.key) }
+                                .disabled(row.key == "live_preview" && !model.supportsLivePreview)
                         }
                     }
 

@@ -66,6 +66,8 @@ final class FlowUIModel {
     var aiBackend: String = "local"
     var aiTone: String = "auto"
     var flags: [String: Bool] = [:]
+    var asrDisplayName: String { app?.transcriber.displayName ?? "Modello locale" }
+    var supportsLivePreview: Bool { app?.transcriber.supportsLivePreview ?? true }
 
     func reloadConfig() {
         guard let app else { return }

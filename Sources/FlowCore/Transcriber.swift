@@ -1,36 +1,87 @@
 import Foundation
 import FluidAudio
 
-/// ASR engine: Parakeet Ultra (CoreML via FluidAudio).
+/// Serialized local ASR. Ultra remains the default without a worker profile.
 public final class Transcriber {
     public static let modelRepository = "FluidInference/parakeet-ultra-coreml"
     public static let modelRevision = "95eaa59a39d4394f047a4dc5cce480388a60d1b6"
     public static let selectedModelLabel = "\(modelRepository)@\(modelRevision)"
-    public let modelLabel = Transcriber.selectedModelLabel
+    public let modelLabel: String
+    public let displayName: String
+    public let selectionID: String
+    public let isOnDemand: Bool
+    public var supportsLivePreview: Bool { !isOnDemand }
+    public let idleUnloadSeconds: Double
+    private let configuration: TranscriberConfiguration
+    private let dictionary: () -> [String]
 
-    private struct LoadedModel {
-        let manager: AsrManager
-        let decoderLayers: Int
+    private enum LoadedModel {
+        case ultra(AsrManager, Int)
+        case worker(ASRWorkerProcess)
     }
 
-    private let session = ModelSession<LoadedModel>(load: {
-        var revisionOverrides = ModelRegistry.revisionOverrides
-        revisionOverrides[Transcriber.modelRepository] = Transcriber.modelRevision
-        ModelRegistry.revisionOverrides = revisionOverrides
-        let models = try await AsrModels.downloadAndLoad(version: .ultra)
-        let manager = AsrManager(config: .default)
-        try await manager.loadModels(models)
-        return LoadedModel(manager: manager, decoderLayers: await manager.decoderLayerCount)
-    }, dispose: { await $0.manager.cleanup() })
+    private let session: ModelSession<LoadedModel>
+    private let workerState: ASRWorkerState
 
-    public init() {}
-    public var isLoaded: Bool { session.isLoaded }
+    public init(configuration: TranscriberConfiguration = .ultra,
+                dictionary: @escaping () -> [String] = { FlowConfig().userDictionary }) {
+        self.configuration = configuration; self.dictionary = dictionary
+        let state = ASRWorkerState(); self.workerState = state
+        switch configuration {
+        case .ultra:
+            modelLabel = Self.selectedModelLabel; displayName = "Parakeet Ultra"
+            selectionID = "ultra"; isOnDemand = false; idleUnloadSeconds = 900
+        case .worker(let profile):
+            modelLabel = profile.modelLabel; displayName = profile.displayName
+            selectionID = profile.selectionID; isOnDemand = true; idleUnloadSeconds = profile.idleUnloadSeconds
+        case .invalid:
+            modelLabel = "invalid-local-asr-profile"; displayName = "Modello locale"
+            selectionID = "invalid"; isOnDemand = true; idleUnloadSeconds = 30
+        }
+        session = ModelSession<LoadedModel>(load: {
+            switch configuration {
+            case .ultra:
+                var revisionOverrides = ModelRegistry.revisionOverrides
+                revisionOverrides[Transcriber.modelRepository] = Transcriber.modelRevision
+                ModelRegistry.revisionOverrides = revisionOverrides
+                let models = try await AsrModels.downloadAndLoad(version: .ultra)
+                let manager = AsrManager(config: .default)
+                try await manager.loadModels(models)
+                return .ultra(manager, await manager.decoderLayerCount)
+            case .worker(let profile):
+                let worker = ASRWorkerProcess(configuration: profile)
+                state.set(worker)
+                do { try await worker.start() }
+                catch { state.set(nil); throw error }
+                return .worker(worker)
+            case .invalid(let error): throw ASRWorkerError.reported(error)
+            }
+        }, dispose: { resource in
+            switch resource {
+            case .ultra(let manager, _): await manager.cleanup()
+            case .worker(let worker): await worker.shutdown(); state.set(nil)
+            }
+        })
+    }
+    public var isLoaded: Bool { session.isLoaded && (!isOnDemand || workerState.current?.isRunning == true) }
+    public var workerPID: Int? { workerState.current?.pid }
+    public func stopExternalWorker() { workerState.current?.stopNow() }
+    public func validateInstallation() throws {
+        switch configuration {
+        case .worker(let profile): try profile.validateInstallation()
+        case .invalid(let error): throw ASRWorkerError.reported(error)
+        case .ultra: break
+        }
+    }
     public var activityGeneration: UInt64 { session.activityGeneration }
     public func prepareForUse() { session.markUsed() }
 
     /// Concurrent warmups share one materialization; reload also waits for the
     /// previous manager's cleanup before allocating its successor.
-    public func load() async throws { try await session.withResource { _ in } }
+    public func load() async throws {
+        await discardExitedWorker()
+        try await session.withResource { _ in }
+    }
     public func ensureLoaded() async throws { try await load() }
 
     public struct Result {
@@ -43,16 +94,34 @@ public final class Transcriber {
     /// Same weights, compute units, language hint and fresh decoder state as before.
     public func transcribe(_ samples: [Float], language: String? = nil) async throws -> Result {
         let tLoad = Date()
-        return try await session.withResource { loaded in
+        await discardExitedWorker()
+        do { return try await session.withResource { loaded in
             let loadS = -tLoad.timeIntervalSinceNow
             if loadS > 0.5 {
                 flowLog(String(format: "[asr] model/queue wait took %.2fs", loadS))
             }
-            let lang = language.flatMap { Language(rawValue: $0.lowercased()) }
-            var state = TdtDecoderState.make(decoderLayers: loaded.decoderLayers)
             let t0 = Date()
-            let result = try await loaded.manager.transcribe(samples, decoderState: &state, language: lang)
-            return Result(text: result.text, transcribeS: -t0.timeIntervalSinceNow, loadS: loadS)
+            switch loaded {
+            case .ultra(let manager, let decoderLayers):
+                let lang = language.flatMap { Language(rawValue: $0.lowercased()) }
+                var state = TdtDecoderState.make(decoderLayers: decoderLayers)
+                let result = try await manager.transcribe(samples, decoderState: &state, language: lang)
+                return Result(text: result.text, transcribeS: -t0.timeIntervalSinceNow, loadS: loadS)
+            case .worker(let worker):
+                let text = try await worker.transcribe(samples, dictionary: dictionary(), language: language)
+                return Result(text: text, transcribeS: -t0.timeIntervalSinceNow, loadS: loadS)
+            }
+        } } catch {
+            await discardExitedWorker()
+            throw error
+        }
+    }
+
+    private func discardExitedWorker() async {
+        guard isOnDemand else { return }
+        await session.discardResource { resource in
+            if case .worker(let worker) = resource { return !worker.isRunning }
+            return false
         }
     }
 
@@ -60,4 +129,11 @@ public final class Transcriber {
     public func unload(ifUnusedSince generation: UInt64? = nil) async -> Bool {
         await session.unload(ifUnusedSince: generation)
     }
+}
+
+private final class ASRWorkerState {
+    private let lock = NSLock()
+    private var worker: ASRWorkerProcess?
+    var current: ASRWorkerProcess? { lock.lock(); defer { lock.unlock() }; return worker }
+    func set(_ value: ASRWorkerProcess?) { lock.lock(); worker = value; lock.unlock() }
 }

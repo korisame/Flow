@@ -13,6 +13,7 @@ let package = Package(
             dependencies: [
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ],
+            resources: [.copy("Resources/whisper_asr_worker.py")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .executableTarget(

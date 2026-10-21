@@ -5,7 +5,7 @@ import CoreGraphics
 import FlowCore
 
 let APP_NAME = "Flow"
-let APP_VERSION = "2.5.4"
+let APP_VERSION = "2.6.0"
 let KOFI_URL = "https://ko-fi.com/shaungori"
 let HOTKEY_FLAG: UInt64 = 0x800000       // kCGEventFlagMaskSecondaryFn
 let DOUBLE_PRESS_SEC = 0.45
@@ -40,7 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let cfg = FlowConfig()
     let store = HistoryDB()
     let recorder = Recorder()
-    let transcriber = Transcriber()
+    lazy var transcriber = Transcriber(configuration: .configured(),
+                                     dictionary: { [weak self] in self?.cfg.userDictionary ?? [] })
     let paster = Paster()
     lazy var cleanupModel = LocalCleanupModel()
     lazy var ai = AICleanup(cfg: cfg, llm: cleanupModel)
@@ -128,11 +129,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Load ASR in background
         Task.detached { [self] in
             do {
-                try await transcriber.load()
+                if transcriber.isOnDemand { try transcriber.validateInstallation() }
+                else { try await transcriber.load() }
                 await MainActor.run {
                     self.modelReady = true
                     self.setState("idle")
-                    self.updateStatusLine("Parakeet Ultra · pronto")
+                    self.updateStatusLine("\(self.transcriber.displayName) · pronto")
                     // Free the ~2.7 GB CoreML/ANE footprint if Flow sits idle
                     // after launch without any dictation.
                     self.scheduleAsrIdleUnload()
@@ -341,7 +343,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let settings = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
         let sm = NSMenu()
 
-        sm.addItem(disabled("Trascrizione: Parakeet Ultra"))
+        sm.addItem(disabled("Trascrizione: \(transcriber.displayName)"))
 
         let backendItem = NSMenuItem(title: "AI Cleanup", action: nil, keyEquivalent: "")
         aiBackendMenu = NSMenu()
@@ -425,6 +427,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         previewItem.target = self
         previewItem.representedObject = "live_preview"
         previewItem.state = cfg.bool("live_preview", default: true) ? .on : .off
+        previewItem.isEnabled = transcriber.supportsLivePreview
+        if !transcriber.supportsLivePreview { previewItem.state = .off }
         sm.addItem(previewItem)
         toggleItems["live_preview"] = previewItem
         // Cleanup model retention (default ON = keep warm across a dictation
@@ -568,7 +572,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if tapPermissionNotified {
             tapPermissionNotified = false
-            updateStatusLine(modelReady ? "Parakeet Ultra · pronto" : "Loading model…")
+            updateStatusLine(modelReady ? "\(transcriber.displayName) · pronto" : "Loading model…")
         }
         eventTap = tap
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
@@ -768,8 +772,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // At 120s every normal pause between dictations bought that stall, so the
     // window is 15 min — long enough that a working session never pays it,
     // short enough that Flow still gives the RAM back when actually idle.
-    let asrIdleUnloadSeconds: Double =
-        Double(ProcessInfo.processInfo.environment["FLOW_ASR_IDLE"] ?? "") ?? 900
+    var asrIdleUnloadSeconds: Double {
+        Double(ProcessInfo.processInfo.environment["FLOW_ASR_IDLE"] ?? "") ?? transcriber.idleUnloadSeconds
+    }
 
     // MARK: - Live preview while recording
 
@@ -782,7 +787,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let livePreviewIntervalSeconds = 2.5
 
     func startLivePreview() {
-        guard cfg.bool("live_preview", default: true), !livePreviewRunning else { return }
+        guard transcriber.supportsLivePreview,
+              cfg.bool("live_preview", default: true), !livePreviewRunning else { return }
         livePreviewRunning = true
         hud?.clearPreview()
         livePreviewTask = Task.detached(priority: .utility) { [self] in
@@ -1322,11 +1328,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 "asrLoaded": .bool(self.transcriber.isLoaded),
                 "recording": .bool(self.recorder.isRecording),
                 "pendingItems": .int(self.pendingItems),
-                "asrSelection": .string("ultra"),
+                "asrSelection": .string(self.transcriber.selectionID),
                 "asrModel": .string(self.transcriber.modelLabel),
                 "cleanupBackend": .string(self.cfg.aiBackend),
             ]
             if includeHealth {
+                if let pid = self.transcriber.workerPID { payload["asrWorkerPID"] = .int(pid) }
                 payload["inputHookEnabled"] = .bool(self.eventTap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false)
                 payload["accessibilityTrusted"] = .bool(AXIsProcessTrusted())
                 payload["available"] = .bool(true)
@@ -1450,6 +1457,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 flowLog("[debug-ipc] \(self.paster.describeCaret())")
             case "status":
                 flowLog("[debug-ipc] state=\(self.state) modelReady=\(self.modelReady) recording=\(self.recorder.isRecording)")
+            case let a where a.hasPrefix("asr_file:"):
+                // ASR acceptance hook, without cleanup, paste or microphone.
+                let path = String(a.dropFirst("asr_file:".count))
+                guard !self.recorder.isRecording, self.pendingItems == 0 else { break }
+                self.pendingItems += 1
+                Task.detached { [self] in
+                    var report: [String: Any] = ["model": self.transcriber.modelLabel]
+                    do {
+                        let samples = try WavIO.loadAsFlowSamples(URL(fileURLWithPath: path))
+                        let r = try await self.transcriber.transcribe(samples)
+                        report["text"] = r.text; report["load_s"] = r.loadS; report["asr_s"] = r.transcribeS
+                        if let pid = self.transcriber.workerPID { report["worker_pid"] = pid }
+                    } catch { report["error"] = error.localizedDescription }
+                    if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]) {
+                        let url = FlowConfig.flowDir.appendingPathComponent("asr-qa-last.json")
+                        try? data.write(to: url, options: .atomic)
+                        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+                    }
+                    await MainActor.run {
+                        self.pendingItems -= 1
+                        self.scheduleAsrIdleUnload()
+                    }
+                }
             case let a where a.hasPrefix("transcribe_file:"):
                 // Test hook: run inference on a wav to exercise the real ANE
                 // allocation, then let the idle-unload path free it.
@@ -1759,6 +1789,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        transcriber.stopExternalWorker()
         stopLivePreview()
         deferredStopTimer?.cancel()
         deferredStopTimer = nil

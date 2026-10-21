@@ -1,0 +1,206 @@
+import Foundation
+import Darwin
+
+/// One on-demand child, with bounded JSON-lines I/O. ModelSession serializes
+/// ownership; blocking pipe operations run off the main/Swift executor threads.
+final class ASRWorkerProcess {
+    let configuration: ASRWorkerConfiguration
+    private let process = Process()
+    private let input = Pipe()
+    private let output = Pipe()
+    private let queue = DispatchQueue(label: "flow.speech-worker.io")
+    private let terminationLock = NSLock()
+    private var buffer = Data()
+    private let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("FlowSpeech-\(UUID().uuidString)", isDirectory: true)
+    private var stopped = false
+    private var log: FileHandle?
+    var isRunning: Bool { process.isRunning }
+    var pid: Int? { process.isRunning ? Int(process.processIdentifier) : nil }
+
+    init(configuration: ASRWorkerConfiguration) { self.configuration = configuration }
+    deinit { stopNow(); cleanupFiles() }
+
+    private func perform<T>(_ operation: @escaping () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                do { continuation.resume(returning: try operation()) }
+                catch { continuation.resume(throwing: error) }
+            }
+        }
+    }
+
+    func start() async throws {
+        try await perform { [self] in
+            var started = false
+            defer { if !started { stopNow(); cleanupFiles() } }
+            try configuration.validateInstallation()
+            let folder = directory
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+            let configURL = folder.appendingPathComponent("engine.json")
+            var parameters = configuration.parameters
+            if var options = parameters["generate_options"] as? [String: Any] {
+                options.removeValue(forKey: "hotwords")
+                parameters["generate_options"] = options
+            }
+            try JSONSerialization.data(withJSONObject: parameters).write(to: configURL, options: .atomic)
+            process.executableURL = configuration.executable
+            guard let script = Bundle.module.url(forResource: "whisper_asr_worker", withExtension: "py") else {
+                throw ASRWorkerError.missingRuntime
+            }
+            process.arguments = [script.path, configURL.path]
+            var environment = ProcessInfo.processInfo.environment
+            environment.removeValue(forKey: "PYTHONHOME"); environment.removeValue(forKey: "PYTHONPATH")
+            configuration.environment.forEach { environment[$0.key] = $0.value }
+            environment["HF_HUB_OFFLINE"] = "1"; environment["TRANSFORMERS_OFFLINE"] = "1"
+            environment["TOKENIZERS_PARALLELISM"] = "false"
+            environment["FLOW_SPEECH_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)
+            process.environment = environment
+            try FileManager.default.createDirectory(at: FlowConfig.flowDir, withIntermediateDirectories: true)
+            let logURL = FlowConfig.flowDir.appendingPathComponent("FlowSpeechRecognizer.log")
+            if let size = try? logURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 262144 {
+                try? FileManager.default.removeItem(at: logURL)
+            }
+            if !FileManager.default.fileExists(atPath: logURL.path) {
+                FileManager.default.createFile(atPath: logURL.path, contents: nil,
+                                              attributes: [.posixPermissions: 0o600])
+            }
+            log = try FileHandle(forWritingTo: logURL); try log?.seekToEnd()
+            process.standardInput = input; process.standardOutput = output; process.standardError = log
+            let fd = input.fileHandleForWriting.fileDescriptor
+            guard fcntl(fd, F_SETNOSIGPIPE, 1) != -1,
+                  fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) != -1 else {
+                throw ASRWorkerError.invalidResponse
+            }
+            try launchUnlessStopped()
+            let ready = try receive(deadline: Date().addingTimeInterval(configuration.startupTimeout))
+            guard ready["ready"] as? Bool == true else { throw responseError(ready) }
+            started = true
+        }
+    }
+
+    func transcribe(_ samples: [Float], dictionary: [String], language: String?) async throws -> String {
+        try await perform { [self] in
+            guard isRunning else { throw ASRWorkerError.exited }
+            let audio = directory.appendingPathComponent("\(UUID().uuidString).wav")
+            defer { try? FileManager.default.removeItem(at: audio) }
+            try Self.writeWAV(samples, to: audio, pcm16: false)
+            var request: [String: Any] = ["audio_path": audio.path]
+            if configuration.useDictionary { request["hotwords"] = dictionary }
+            if let language { request["language"] = language }
+            let deadline = Date().addingTimeInterval(configuration.requestTimeout)
+            do {
+                try send(request, deadline: deadline)
+                let response = try receive(deadline: deadline)
+                if response["error"] != nil { throw responseError(response) }
+                guard let text = response["text"] as? String else { throw ASRWorkerError.invalidResponse }
+                return text
+            } catch { stopNow(); throw error }
+        }
+    }
+
+    func shutdown() async {
+        _ = try? await perform { [self] in
+            if isRunning {
+                let deadline = Date().addingTimeInterval(5)
+                try? send(["operation": "unload"], deadline: deadline)
+                _ = try? receive(deadline: deadline)
+            }
+            stopNow(); cleanupFiles()
+        }
+    }
+
+    /// Safe on app termination too: only this owned child is signalled.
+    func stopNow() {
+        terminationLock.lock(); defer { terminationLock.unlock() }
+        stopped = true
+        if process.isRunning { process.terminate() }
+        let deadline = Date().addingTimeInterval(2)
+        while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
+        if process.isRunning { Darwin.kill(process.processIdentifier, SIGKILL) }
+        let killDeadline = Date().addingTimeInterval(2)
+        while process.isRunning && Date() < killDeadline { Thread.sleep(forTimeInterval: 0.02) }
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func launchUnlessStopped() throws {
+        terminationLock.lock(); defer { terminationLock.unlock() }
+        guard !stopped else { throw ASRWorkerError.exited }
+        try process.run()
+    }
+
+    private func cleanupFiles() {
+        try? input.fileHandleForWriting.close(); try? output.fileHandleForReading.close(); try? log?.close()
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func responseError(_ data: [String: Any]) -> Error {
+        ASRWorkerError.reported(data["error"] as? String ?? ASRWorkerError.invalidResponse.localizedDescription)
+    }
+
+    private func wait(_ fd: Int32, events: Int16, deadline: Date) throws {
+        while Date() < deadline {
+            var item = pollfd(fd: fd, events: events, revents: 0)
+            let ms = Int32(min(1000, max(1, deadline.timeIntervalSinceNow * 1000)))
+            let result = Darwin.poll(&item, 1, ms)
+            if result > 0 { return }
+            if result < 0 && errno != EINTR { throw ASRWorkerError.exited }
+            if !process.isRunning { throw ASRWorkerError.exited }
+        }
+        throw ASRWorkerError.timeout
+    }
+
+    private func send(_ value: [String: Any], deadline: Date) throws {
+        var data = try JSONSerialization.data(withJSONObject: value); data.append(10)
+        guard data.count <= 65536 else { throw ASRWorkerError.excessiveResponse }
+        let fd = input.fileHandleForWriting.fileDescriptor
+        try data.withUnsafeBytes { bytes in
+            var offset = 0
+            while offset < bytes.count {
+                try wait(fd, events: Int16(POLLOUT), deadline: deadline)
+                let count = Darwin.write(fd, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+                if count > 0 { offset += count }
+                else if count < 0 && [EINTR, EAGAIN].contains(errno) { continue }
+                else { throw ASRWorkerError.exited }
+            }
+        }
+    }
+
+    private func receive(deadline: Date) throws -> [String: Any] {
+        let fd = output.fileHandleForReading.fileDescriptor
+        while true {
+            if let end = buffer.firstIndex(of: 10) {
+                let line = Data(buffer[..<end]); buffer.removeSubrange(...end)
+                guard line.count <= 1048576 else { throw ASRWorkerError.excessiveResponse }
+                guard let object = try JSONSerialization.jsonObject(with: line) as? [String: Any] else {
+                    throw ASRWorkerError.invalidResponse
+                }
+                return object
+            }
+            guard buffer.count < 1048576 else { throw ASRWorkerError.excessiveResponse }
+            try wait(fd, events: Int16(POLLIN), deadline: deadline)
+            var bytes = [UInt8](repeating: 0, count: 65536)
+            let count = Darwin.read(fd, &bytes, bytes.count)
+            if count > 0 { buffer.append(contentsOf: bytes.prefix(count)) }
+            else if count < 0 && errno == EINTR { continue }
+            else { throw ASRWorkerError.exited }
+        }
+    }
+
+    static func writeWAV(_ samples: [Float], to url: URL, pcm16: Bool) throws {
+        var data = Data(); let width = pcm16 ? 2 : 4; let size = samples.count * width
+        guard size < Int(UInt32.max) - 36 else { throw ASRWorkerError.excessiveResponse }
+        func u16(_ v: UInt16) { var value = v.littleEndian; withUnsafeBytes(of: &value) { data.append(contentsOf: $0) } }
+        func u32(_ v: UInt32) { var value = v.littleEndian; withUnsafeBytes(of: &value) { data.append(contentsOf: $0) } }
+        data.append(contentsOf: "RIFF".utf8); u32(UInt32(36 + size)); data.append(contentsOf: "WAVEfmt ".utf8)
+        u32(16); u16(pcm16 ? 1 : 3); u16(1); u32(16000); u32(UInt32(16000 * width)); u16(UInt16(width)); u16(UInt16(width * 8))
+        data.append(contentsOf: "data".utf8); u32(UInt32(size))
+        for sample in samples {
+            let value = sample.isFinite ? sample : 0
+            if pcm16 { u16(UInt16(bitPattern: Int16(clamping: Int((max(-1, min(0.9999695, value)) * 32768).rounded())))) }
+            else { u32(value.bitPattern) }
+        }
+        try data.write(to: url, options: .atomic)
+    }
+}

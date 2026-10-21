@@ -1,6 +1,6 @@
 # Flow
 
-Current version: **2.5.4**. Native macOS SwiftUI dictation app, local Core ML transcription and optional offline punctuation cleanup.
+Current version: **2.6.0**. Native macOS SwiftUI dictation app, local speech recognition and optional offline punctuation cleanup.
 
 ## Build and verify
 
@@ -14,9 +14,15 @@ swift build -c release -j 1
 
 The packaging script builds a staging bundle under `.build`, resolves SwiftPM's actual release output directory, and reuses the installed FlowSwift app's signing identity when available. This preserves macOS permission matching when the same certificate remains in your keychain. Set `CODESIGN_IDENTITY` to your own identity on another machine; `CODESIGN_IDENTITY="-" /bin/bash make-app.sh` creates an ad-hoc development build, which can require granting permissions again.
 
-Transcription uses only Parakeet Ultra Core ML pinned to revision `95eaa59a39d4394f047a4dc5cce480388a60d1b6`. Optional cleanup keeps processing local and preserves original text on failure. The current local installation has cleanup disabled. Model weights, recordings, transcript databases, local settings and compiled binaries are excluded.
+Without a private ASR profile, transcription uses Parakeet Ultra Core ML pinned to revision `95eaa59a39d4394f047a4dc5cce480388a60d1b6`. An optional offline Whisper MLX profile loads a speech worker on first use and releases it after idle. Optional cleanup keeps processing local and preserves original text on failure. Model weights, recordings, transcript databases, local settings and compiled binaries are excluded.
 
 The source was reconstructed in September 2026 and subsequently updated to Ultra. Historical recovery limitations are documented in RECOVERY.md.
+
+## Changes in 2.6.0
+
+The selected speech model now appears consistently in settings, status, history and IPC. The optional Whisper worker starts when a recording begins, shares one serialized process, and exits after 30 seconds idle by default. It uses Flow's existing dictionary as ASR hints when enabled. Periodic live preview is disabled for this heavier on-demand engine. Model startup and request timeouts, bounded pipe messages, child exit recovery, and a 1 GiB available-memory / 3 GiB swap-growth guard bound the runtime. App exit also stops its owned child.
+
+The existing Ultra path, deterministic text processing, clipboard and paste behavior remain unchanged. Profile installation and rollback are described in [local speech profiles](docs/local-speech-profiles.md). No weights or private benchmark recordings are distributed with the source.
 
 ## Changes and validation in 2.5.4
 
@@ -49,6 +55,6 @@ Known limitation: emergency reset does not yet cancel local transcriptions alrea
 
 ## Distribution status
 
-The latest published release is the historical v1.1.0 Python/Whisper app. It does not contain the current 2.5.4 Swift source. Build 2.5.4 from source; a current standalone installer has not been published.
+The latest published release is the historical v1.1.0 Python/Whisper app. It does not contain the current 2.6.0 Swift source. Build 2.6.0 from source; a current standalone installer has not been published.
 
 Offline punctuation cleanup additionally requires a local Python environment with the worker dependencies and FullStop model weights. Configure `FLOW_PUNCTUATION_PYTHON` and `FLOW_PUNCTUATION_MODEL` for your installation; see RECOVERY.md for the current local defaults. Without these resources, cleanup preserves the original transcription.

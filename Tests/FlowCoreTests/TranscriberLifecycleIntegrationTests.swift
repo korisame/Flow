@@ -9,7 +9,11 @@ final class TranscriberLifecycleIntegrationTests: XCTestCase {
             throw XCTSkip("Set FLOW_ASR_QA_AUDIO to an existing audio fixture")
         }
         let samples = try WavIO.loadAsFlowSamples(URL(fileURLWithPath: path))
-        let transcriber = Transcriber()
+        let configuration: TranscriberConfiguration
+        if let profile = ProcessInfo.processInfo.environment["FLOW_ASR_QA_PROFILE"] {
+            configuration = .worker(try ASRWorkerConfiguration(url: URL(fileURLWithPath: profile)))
+        } else { configuration = .ultra }
+        let transcriber = Transcriber(configuration: configuration)
         let cold = try await transcriber.transcribe(samples)
         XCTAssertFalse(cold.text.isEmpty)
         XCTAssertTrue(transcriber.isLoaded)
