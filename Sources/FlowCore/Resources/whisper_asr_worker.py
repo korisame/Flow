@@ -52,7 +52,10 @@ def main():
         with contextlib.redirect_stdout(sys.stderr):
             import mlx.core as mx
             from mlx_audio.stt.utils import load_model
-            from flow_whisper_runtime import encoder_reuse, supported_runtime, tokenizer_only_loader
+            from flow_whisper_runtime import (
+                cross_attention_reuse, encoder_reuse, fused_attention,
+                prepare_dense_encoder, supported_runtime, tokenizer_only_loader,
+            )
             imports_complete = time.perf_counter()
             mx.random.seed(20261021)
             mx.set_cache_limit(128 * 1024**2)
@@ -62,8 +65,17 @@ def main():
             with tokenizer_only_loader(fast_start):
                 model = load_model(config["model_path"], strict=True)
             mx.synchronize()
+            loaded = time.perf_counter()
+            dense_layers = prepare_dense_encoder(model, compatible and config.get("flow_dense_encoder", False))
+            gc.collect()
+            mx.clear_cache()
+            mx.synchronize()
         startup = {"imports_s": imports_complete - start,
-                   "materialize_s": time.perf_counter() - imports_complete,
+                   "materialize_s": loaded - imports_complete,
+                   "prepare_s": time.perf_counter() - loaded,
+                   "dense_encoder_layers": dense_layers,
+                   "active_mlx_bytes": mx.get_active_memory(),
+                   "peak_mlx_bytes": mx.get_peak_memory(),
                    "load_s": time.perf_counter() - start}
         print(json.dumps(dict(ready=True, load_s=startup["load_s"], timing=startup)), flush=True)
     except Exception:
@@ -92,8 +104,16 @@ def main():
             if request.get("language"):
                 options["language"] = request["language"]
             with contextlib.redirect_stdout(sys.stderr):
-                with encoder_reuse(model, enabled=compatible and config.get("flow_encoder_reuse", False),
-                                   shared_language_window=config.get("flow_shared_language_window", False)) as stats:
+                # Alignment and streaming consume raw attention weights, which
+                # SDPA intentionally does not materialize. Preserve their path.
+                needs_scores = any(options.get(key) for key in ("word_timestamps", "stream", "generation_stream"))
+                attention_mode = config.get("flow_fast_attention", "off") if compatible and not needs_scores else "off"
+                with (
+                    fused_attention(model, attention_mode),
+                    cross_attention_reuse(model, compatible and config.get("flow_cross_attention_reuse", False)) as cross_stats,
+                    encoder_reuse(model, enabled=compatible and config.get("flow_encoder_reuse", False),
+                                  shared_language_window=config.get("flow_shared_language_window", False)) as stats,
+                ):
                     result = model.generate(request["audio_path"], **options)
                     mx.synchronize()
                     text = result.text
@@ -102,9 +122,12 @@ def main():
                 del result
                 gc.collect()
                 mx.clear_cache()
+            stats.update(cross_stats)
             stats.update(generate_s=generated - start,
                          release_s=time.perf_counter() - generated,
-                         first_request=int(request_count == 0))
+                         first_request=int(request_count == 0),
+                         fused_encoder=int(attention_mode in ("encoder", "all")),
+                         fused_decoder=int(attention_mode in ("decoder", "all")))
             request_count += 1
             print(json.dumps(dict(text=text, language=language, wall_s=time.perf_counter() - start, timing=stats), ensure_ascii=False), flush=True)
         except Exception:

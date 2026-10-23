@@ -5,7 +5,7 @@ import CoreGraphics
 import FlowCore
 
 let APP_NAME = "Flow"
-let APP_VERSION = "2.6.0"
+let APP_VERSION = "2.6.2"
 let KOFI_URL = "https://ko-fi.com/shaungori"
 let HOTKEY_FLAG: UInt64 = 0x800000       // kCGEventFlagMaskSecondaryFn
 let DOUBLE_PRESS_SEC = 0.45

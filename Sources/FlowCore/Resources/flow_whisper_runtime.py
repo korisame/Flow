@@ -22,6 +22,125 @@ def supported_runtime():
 
 
 @contextlib.contextmanager
+def cross_attention_reuse(model, enabled=False):
+    """Share only audio-derived K/V across independent decode prompts.
+
+    Self-attention always starts empty. Audio must be the same object or
+    bit-identical in shape, dtype and values. Retain one window per request.
+    """
+    stats = {"cross_cache_hits": 0}
+    if not enabled:
+        yield stats
+        return
+    import mlx.core as mx
+
+    original = model.decoder
+    cached = []
+
+    def decode(tokens, audio_features, kv_cache=None):
+        if kv_cache is None:
+            if cached:
+                previous, cross_kv = cached[0]
+                identical = audio_features is previous or (
+                    audio_features.shape == previous.shape and audio_features.dtype == previous.dtype
+                    and bool(mx.array_equal(audio_features, previous).item()))
+                if identical:
+                    empty = mx.zeros((tokens.shape[0], 0, audio_features.shape[-1]), dtype=audio_features.dtype)
+                    kv_cache = [((empty, empty), pair) for pair in cross_kv]
+                    stats["cross_cache_hits"] += 1
+            result = original(tokens, audio_features, kv_cache=kv_cache)
+            cached[:] = [(audio_features, [pair[1] for pair in result[1]])]
+            return result
+        return original(tokens, audio_features, kv_cache=kv_cache)
+
+    model.decoder = decode
+    try:
+        yield stats
+    finally:
+        model.decoder = original
+        cached.clear()
+
+
+def prepare_dense_encoder(model, enabled=False):
+    """Expand existing affine quantized values during on-key-down loading.
+
+    No model files or quantization values change. Dense GEMM has different
+    rounding from quantized GEMM, so exact transcript regression is required.
+    Expanded arrays belong only to the worker and leave with idle unload.
+    """
+    if not enabled:
+        return 0
+    import mlx.core as mx
+    import mlx.nn as nn
+    from mlx.utils import tree_unflatten
+
+    replacements = []
+    for name, layer in model.encoder.named_modules():
+        if not isinstance(layer, nn.QuantizedLinear):
+            continue
+        if layer.mode != "affine":
+            raise ValueError("Dense encoder requires affine quantized weights")
+        weight = mx.dequantize(layer.weight, layer.scales, layer.biases,
+                               group_size=layer.group_size, bits=layer.bits,
+                               mode=layer.mode)
+        mx.eval(weight)
+        dense = nn.Linear(weight.shape[1], weight.shape[0], bias="bias" in layer)
+        dense.weight = weight
+        if "bias" in layer:
+            dense.bias = layer.bias
+        replacements.append((name, dense))
+    model.encoder.update_modules(tree_unflatten(replacements))
+    return len(replacements)
+
+
+def fused_qkv_attention(attention, q, k, v, mask=None):
+    """Same pre-scaling and additive mask as pinned Whisper, using MLX SDPA.
+
+    SDPA accumulates softmax in float32. It does not return attention scores;
+    callers needing alignment/streaming scores must use the original method.
+    Floating-point operation ordering differs, so transcript parity is a gate.
+    """
+    import mlx.core as mx
+
+    batch, context, state = q.shape
+    scale = (state // attention.n_head) ** -0.25
+    q = q.reshape(batch, context, attention.n_head, -1).transpose(0, 2, 1, 3) * scale
+    k = k.reshape(k.shape[0], -1, attention.n_head, state // attention.n_head).transpose(0, 2, 1, 3) * scale
+    v = v.reshape(v.shape[0], -1, attention.n_head, state // attention.n_head).transpose(0, 2, 1, 3)
+    # Keep the upstream mask slicing, including single-token cached decoding.
+    additive_mask = mask[:context, :context] if mask is not None else None
+    output = mx.fast.scaled_dot_product_attention(q, k, v, scale=1.0, mask=additive_mask)
+    return output.transpose(0, 2, 1, 3).reshape(batch, context, state), None
+
+
+@contextlib.contextmanager
+def fused_attention(model, mode="off"):
+    """Request-local, reversible override, never a dependency-file patch."""
+    if mode not in ("encoder", "decoder", "all"):
+        yield
+        return
+    replaced = []
+    try:
+        modules = []
+        if mode in ("encoder", "all"):
+            encoder = model.encoder
+            modules.extend(block.attn for block in encoder.blocks)
+        if mode in ("decoder", "all"):
+            decoder = model.decoder
+            for block in decoder.blocks:
+                modules.append(block.attn)
+                if block.cross_attn is not None:
+                    modules.append(block.cross_attn)
+        for attention in modules:
+            replaced.append((attention, attention.qkv_attention))
+            attention.qkv_attention = types.MethodType(fused_qkv_attention, attention)
+        yield
+    finally:
+        for attention, original in reversed(replaced):
+            attention.qkv_attention = original
+
+
+@contextlib.contextmanager
 def tokenizer_only_loader(enabled):
     """The audio frontend uses MLX directly; WhisperProcessor's feature
     extractor is unused. Load the very same local HF tokenizer without it.

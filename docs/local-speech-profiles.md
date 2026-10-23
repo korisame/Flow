@@ -85,3 +85,29 @@ this is not a claim of mathematical equivalence. Enable only after automatic
 language and exact transcript parity against the default on representative
 Italian/English recordings. Neither a fixed language hint nor a cached previous
 language is used. All features remain request-local.
+
+Further locally qualified options (also off by default) are:
+
+- `flow_cross_attention_reuse`: reuse the decoder's audio key/value projections
+  between language detection and transcription only when encoded audio is the
+  same object or identical in shape, dtype and values. Self-attention starts
+  empty for every new prompt. A single audio window is retained and cleared
+  after the request, including failures. This changes no arithmetic on a hit.
+- `flow_fast_attention`: `encoder`, `decoder`, or `all` selects MLX's fused
+  scaled dot-product attention. Query/key pre-scaling and additive masks match
+  the pinned implementation. Softmax operation ordering differs, so qualify
+  exact transcripts and automatic language IDs locally. Requests requiring
+  attention scores for word alignment or streaming keep the original attention.
+- `flow_dense_encoder`: expand the existing affine quantized encoder values
+  into half-precision arrays during key-down preload. It uses the same local
+  weight files and dictionary. Dense and quantized matrix multiplication can
+  round differently, so transcript parity is required. This adds active memory
+  only for the worker's lifetime; no expanded model is saved to disk.
+
+The existing preload begins before microphone recording starts. Preparation is
+included in worker startup `prepare_s`, not hidden from startup totals. History's
+remaining model wait reveals when a short dictation finishes before preparation.
+Startup diagnostics also record expanded layer count and active/peak MLX bytes.
+These options preserve the existing 30-second idle unload and do not load a
+worker at application launch. Numerical parity on finite fixtures does not
+establish universal accuracy; preserve the original profile for rollback.

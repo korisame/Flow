@@ -6,7 +6,7 @@ import unittest
 import mlx.core as mx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'Sources/FlowCore/Resources'))
-from flow_whisper_runtime import encoder_reuse
+from flow_whisper_runtime import encoder_reuse, cross_attention_reuse, fused_attention, fused_qkv_attention, prepare_dense_encoder
 
 
 class Model:
@@ -71,6 +71,112 @@ class EncoderReuseTests(unittest.TestCase):
         original = model.encoder
         with encoder_reuse(model, enabled=False):
             self.assertEqual(model.encoder, original)
+
+
+class FusedAttentionTests(unittest.TestCase):
+    def test_matches_original_scaling_and_masks(self):
+        from mlx_audio.stt.models.whisper.whisper import MultiHeadAttention
+
+        attention = MultiHeadAttention(32, 4)
+        mx.random.seed(32)
+        for query_count, key_count, masked in [(5, 5, False), (5, 5, True), (1, 9, True), (3, 9, False)]:
+            q = mx.random.normal((1, query_count, 32)).astype(mx.float16)
+            k = mx.random.normal((1, key_count, 32)).astype(mx.float16)
+            v = mx.random.normal((1, key_count, 32)).astype(mx.float16)
+            mask = mx.triu(mx.full((10, 10), -float('inf'), dtype=mx.float16), k=1) if masked else None
+            expected, scores = attention.qkv_attention(q, k, v, mask)
+            actual, omitted_scores = fused_qkv_attention(attention, q, k, v, mask)
+            self.assertTrue(bool(mx.allclose(expected, actual, atol=0.005, rtol=0.005).item()))
+            self.assertIsNotNone(scores)
+            self.assertIsNone(omitted_scores)
+
+    def test_override_restores_encoder_and_decoder_after_failure(self):
+        from types import SimpleNamespace
+        from mlx_audio.stt.models.whisper.whisper import MultiHeadAttention
+
+        encoder = MultiHeadAttention(32, 4)
+        decoder = MultiHeadAttention(32, 4)
+        cross = MultiHeadAttention(32, 4)
+        model = SimpleNamespace(encoder=SimpleNamespace(blocks=[SimpleNamespace(attn=encoder)]),
+                                decoder=SimpleNamespace(blocks=[SimpleNamespace(attn=decoder, cross_attn=cross)]))
+        originals = [attention.qkv_attention for attention in (encoder, decoder, cross)]
+        with self.assertRaises(RuntimeError):
+            with fused_attention(model, 'encoder'):
+                self.assertNotEqual(encoder.qkv_attention, originals[0])
+                self.assertEqual(decoder.qkv_attention, originals[1])
+                raise RuntimeError('fixture failure')
+        self.assertEqual([attention.qkv_attention for attention in (encoder, decoder, cross)], originals)
+        with fused_attention(model, 'all'):
+            for attention, original in zip((encoder, decoder, cross), originals):
+                self.assertNotEqual(attention.qkv_attention, original)
+        self.assertEqual([attention.qkv_attention for attention in (encoder, decoder, cross)], originals)
+
+    def test_disabled_or_unknown_mode_does_not_require_model_internals(self):
+        for mode in ('off', 'unknown'):
+            with fused_attention(object(), mode):
+                pass
+
+
+class PreparedRuntimeTests(unittest.TestCase):
+    def test_dense_encoder_preserves_quantized_values_and_bias(self):
+        import mlx.nn as nn
+        from types import SimpleNamespace
+
+        encoder = nn.Sequential(nn.Linear(64, 32, bias=True), nn.Linear(32, 64, bias=False))
+        nn.quantize(encoder, group_size=32, bits=6)
+        original = encoder.layers[0]
+        expected = mx.dequantize(original.weight, original.scales, original.biases,
+                                 group_size=32, bits=6)
+        bias = original.bias
+        model = SimpleNamespace(encoder=encoder)
+        self.assertEqual(prepare_dense_encoder(model), 0)
+        self.assertEqual(prepare_dense_encoder(model, True), 2)
+        self.assertTrue(bool(mx.array_equal(encoder.layers[0].weight, expected).item()))
+        self.assertTrue(bool(mx.array_equal(encoder.layers[0].bias, bias).item()))
+        self.assertNotIn('bias', encoder.layers[1])
+
+
+
+class CrossAttentionReuseTests(unittest.TestCase):
+    def test_real_decoder_reuses_only_audio_projection_and_matches_all_logits(self):
+        from types import SimpleNamespace
+        from mlx_audio.stt.models.whisper.whisper import TextDecoder
+
+        decoder = TextDecoder(512, 32, 32, 4, 2)
+        decoder.set_dtype(mx.float16)
+        mx.eval(decoder.parameters())
+        model = SimpleNamespace(decoder=decoder)
+        audio = mx.random.normal((1, 8, 32)).astype(mx.float16)
+        tokens = mx.array([[1, 2, 3, 4]])
+        expected = decoder(tokens, audio)
+        with cross_attention_reuse(model, True) as stats:
+            model.decoder(mx.array([[1]]), audio)
+            actual = model.decoder(tokens, audio)
+            self.assertEqual(stats['cross_cache_hits'], 1)
+            self.assertTrue(bool(mx.array_equal(actual[0], expected[0]).item()))
+            # A separate prompt must start self-attention from position zero.
+            actual = model.decoder(tokens, mx.array(audio))
+            self.assertEqual(stats['cross_cache_hits'], 2)
+            self.assertEqual(actual[1][0][0][0].shape[1], 4)
+            self.assertTrue(bool(mx.array_equal(actual[0], expected[0]).item()))
+            model.decoder(tokens, audio + 0.5)
+            self.assertEqual(stats['cross_cache_hits'], 2)
+        self.assertIs(model.decoder, decoder)
+        with cross_attention_reuse(model, True) as stats:
+            model.decoder(tokens, audio)
+            self.assertEqual(stats['cross_cache_hits'], 0)
+
+    def test_exception_restores_decoder_and_disabled_mode_needs_no_model(self):
+        from types import SimpleNamespace
+
+        original = object()
+        model = SimpleNamespace(decoder=original)
+        with self.assertRaises(RuntimeError):
+            with cross_attention_reuse(model, True):
+                raise RuntimeError('fixture failure')
+        self.assertIs(model.decoder, original)
+        with cross_attention_reuse(object()) as stats:
+            self.assertEqual(stats['cross_cache_hits'], 0)
 
 
 if __name__ == '__main__':
