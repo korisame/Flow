@@ -30,6 +30,7 @@ public struct HistoryRecord {
     public var pasteOk: Int?
     public var pasteMethod: String?
     public var pasteError: String?
+    public var latency: DictationTiming?
 
     public init(createdAt: String, text: String) {
         self.createdAt = createdAt
@@ -44,8 +45,12 @@ public final class HistoryDB {
     private var db: OpaquePointer?
     private let queue = DispatchQueue(label: "flow.history")
 
-    public init?() {
-        guard sqlite3_open(Self.dbPath, &db) == SQLITE_OK else { return nil }
+    public init?(path: String = HistoryDB.dbPath) {
+        guard sqlite3_open(path, &db) == SQLITE_OK else {
+            sqlite3_close(db); db = nil
+            return nil
+        }
+        sqlite3_busy_timeout(db, 2000)
         let schema = """
         CREATE TABLE IF NOT EXISTS history (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -79,6 +84,22 @@ public final class HistoryDB {
         CREATE INDEX IF NOT EXISTS idx_history_app ON history(app_bundle, created_at DESC);
         """
         sqlite3_exec(db, schema, nil, nil, nil)
+        // Additive, repeatable migration. Old rows remain NULL; older Flow
+        // versions continue reading and inserting their original columns.
+        var columns: OpaquePointer?
+        var hasLatency = false
+        if sqlite3_prepare_v2(db, "PRAGMA table_info(history)", -1, &columns, nil) == SQLITE_OK {
+            while sqlite3_step(columns) == SQLITE_ROW {
+                if let name = sqlite3_column_text(columns, 1), String(cString: name) == "latency_json" {
+                    hasLatency = true
+                }
+            }
+        }
+        sqlite3_finalize(columns)
+        if !hasLatency && sqlite3_exec(db, "ALTER TABLE history ADD COLUMN latency_json TEXT", nil, nil, nil) != SQLITE_OK {
+            sqlite3_close(db); db = nil
+            return nil
+        }
     }
 
     deinit { sqlite3_close(db) }
@@ -89,8 +110,8 @@ public final class HistoryDB {
             INSERT INTO history (created_at, text, raw_text, language, app_bundle, app_name,
                 url, focused_role, focused_text, audio_s, transcribe_s, cleanup_s, paste_s,
                 total_s, chars_in, chars_out, backend, model, ai_backend, ai_used, ai_kept,
-                snippet_count, paste_ok, paste_method, paste_error)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                snippet_count, paste_ok, paste_method, paste_error, latency_json)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """
             var stmt: OpaquePointer?
             guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
@@ -132,6 +153,7 @@ public final class HistoryDB {
             bindInt(23, r.pasteOk)
             bindText(24, r.pasteMethod)
             bindText(25, r.pasteError)
+            bindText(26, r.latency?.json)
             sqlite3_step(stmt)
         }
     }

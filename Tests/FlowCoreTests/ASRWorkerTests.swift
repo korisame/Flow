@@ -73,6 +73,22 @@ final class ASRWorkerTests: XCTestCase {
         await transcriber.unload()
     }
 
+    func testOptionalWorkerTimingsAreAdditiveAndValidated() async throws {
+        let script = responding
+            .replacingOccurrences(of: "{\"ready\":true}",
+                                  with: "{\"ready\":true,\"timing\":{\"imports_s\":0.25,\"invalid\":-1}}")
+            .replacingOccurrences(of: "{\"text\":\"Test locale\"}",
+                                  with: "{\"text\":\"Test locale\",\"timing\":{\"generate_s\":1.5,\"first_request\":1}}")
+        let transcriber = Transcriber(configuration: .worker(try profile(script: script)))
+        let result = try await transcriber.transcribe([0, 0.2])
+        XCTAssertEqual(result.text, "Test locale")
+        XCTAssertEqual(result.workerStartup?["imports_s"], 0.25)
+        XCTAssertNil(result.workerStartup?["invalid"])
+        XCTAssertEqual(result.workerRecognition?["generate_s"], 1.5)
+        XCTAssertEqual(result.workerRecognition?["first_request"], 1)
+        await transcriber.unload()
+    }
+
     func testStartupFailureAndTimeoutReleaseChild() async throws {
         for script in ["printf '%s\\n' '{\"ready\":false,\"error\":\"fixture failure\"}'\n", "read request\n"] {
             let transcriber = Transcriber(configuration: .worker(try profile(script: script)))

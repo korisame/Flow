@@ -13,7 +13,7 @@ let package = Package(
             dependencies: [
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ],
-            resources: [.copy("Resources/whisper_asr_worker.py")],
+            resources: [.copy("Resources/whisper_asr_worker.py"), .copy("Resources/flow_whisper_runtime.py")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .executableTarget(
@@ -29,6 +29,7 @@ let package = Package(
         .testTarget(
             name: "FlowCoreTests",
             dependencies: ["FlowCore"],
+            exclude: ["test_whisper_runtime.py"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
     ]

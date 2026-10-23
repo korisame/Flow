@@ -19,6 +19,8 @@ public struct PasteResult {
     /// PID that owned the focused element when the text was pasted. Used to
     /// prove we are still looking at the same target before correcting it.
     public var targetPid: pid_t = 0
+    public var dispatchedAt: Double?
+    public var confirmedAt: Double?
 
     public init(ok: Bool? = nil, method: String, error: String? = nil,
                 pasteS: Double = 0, targetPid: pid_t = 0) {
@@ -329,9 +331,12 @@ public final class Paster {
         let pid = focusedPid()
         // NSPasteboard.setString is synchronous. Let AX confirmation determine
         // when the target has consumed Cmd+V instead of sleeping unconditionally.
+        let dispatchedAt = now
         sendPaste()
 
         result = verifyResult(text: text, before: before)
+        result.dispatchedAt = dispatchedAt
+        if result.ok == true { result.confirmedAt = now }
         result.targetPid = pid
         if result.ok == false {
             // Genuinely not confirmed: keep the transcript reachable with Cmd+V

@@ -40,6 +40,8 @@ final class PasteLatencyTests: XCTestCase {
         XCTAssertEqual(result.targetPid, 42)
         XCTAssertEqual(elapsed, 0)
         XCTAssertEqual(result.pasteS, 0)
+        XCTAssertEqual(result.dispatchedAt, 0)
+        XCTAssertEqual(result.confirmedAt, 0)
         XCTAssertEqual(sent, 1)
         XCTAssertEqual(staged, transcript)
     }
@@ -62,6 +64,8 @@ final class PasteLatencyTests: XCTestCase {
         let (result, elapsed, sent, _) = exercise(delay: nil)
         XCTAssertEqual(result.ok, false)
         XCTAssertEqual(result.method, "ax-text-missing")
+        XCTAssertEqual(result.dispatchedAt, 0)
+        XCTAssertNil(result.confirmedAt)
         XCTAssertEqual(elapsed, 1.32, accuracy: 0.001)
         XCTAssertEqual(sent, 1)
     }
@@ -69,6 +73,8 @@ final class PasteLatencyTests: XCTestCase {
     func testDisabledVerificationDoesNotWaitOrClaimSuccess() {
         let (result, elapsed, sent, _) = exercise(delay: nil, verify: false)
         XCTAssertNil(result.ok)
+        XCTAssertEqual(result.dispatchedAt, 0)
+        XCTAssertNil(result.confirmedAt)
         XCTAssertEqual(elapsed, 0)
         XCTAssertEqual(sent, 1)
     }
@@ -77,6 +83,8 @@ final class PasteLatencyTests: XCTestCase {
         let (result, elapsed, sent, _) = exercise(delay: nil, role: "AXMenuItem")
         XCTAssertEqual(result.ok, false)
         XCTAssertEqual(result.method, "target-not-editable")
+        XCTAssertNil(result.dispatchedAt)
+        XCTAssertNil(result.confirmedAt)
         XCTAssertEqual(elapsed, 0)
         XCTAssertEqual(sent, 0)
     }

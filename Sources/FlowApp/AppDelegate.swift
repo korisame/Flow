@@ -591,7 +591,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let tap = eventTap { CGEvent.tapEnable(tap: tap, enable: true) }
             if fnDown {
                 fnDown = false
-                hotkeyQueue.async { self.onFnRelease() }
+                hotkeyQueue.async { self.onFnRelease(trigger: "tap_recovery") }
             }
             return Unmanaged.passUnretained(event)
         }
@@ -607,7 +607,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if fnNow {
                 hotkeyQueue.async { self.onFnPress() }
             } else {
-                hotkeyQueue.async { self.onFnRelease() }
+                let releasedAt = DictationTiming.now
+                hotkeyQueue.async { self.onFnRelease(at: releasedAt) }
             }
             // Consume the event: suppresses the native Fn action
             // (emoji picker / macOS dictation).
@@ -622,7 +623,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let now = ProcessInfo.processInfo.systemUptime
         if recorder.isRecording && recorder.isHandsFree {
             // Press during hands-free: stop and transcribe
-            stopRecording()
+            stopRecording(trigger: "fn_press_hands_free")
             return
         }
         if let timer = deferredStopTimer {
@@ -642,19 +643,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startRecording()
     }
 
-    func onFnRelease() {
+    func onFnRelease(at releasedAt: Double = DictationTiming.now, trigger: String = "fn_release") {
         guard recorder.isRecording, !recorder.isHandsFree else { return }
         let pressDur = ProcessInfo.processInfo.systemUptime - lastFn
         if pressDur < DOUBLE_PRESS_SEC {
             let delay = (DOUBLE_PRESS_SEC - pressDur) + 0.05
             let work = DispatchWorkItem { [weak self] in
                 self?.deferredStopTimer = nil
-                self?.stopRecording()
+                self?.stopRecording(requestedAt: releasedAt, trigger: trigger)
             }
             deferredStopTimer = work
             hotkeyQueue.asyncAfter(deadline: .now() + delay, execute: work)
         } else {
-            stopRecording()
+            stopRecording(requestedAt: releasedAt, trigger: trigger)
         }
     }
 
@@ -687,11 +688,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @discardableResult
-    func stopRecording() -> Bool {
+    func stopRecording(requestedAt: Double = DictationTiming.now, trigger: String = "stop_request") -> Bool {
+        var latency = DictationTiming(stopRequested: requestedAt)
+        latency.stopTrigger = trigger
+        latency.modelWasLoadedAtStop = transcriber.isLoaded
         stopLivePreview()
         let ipcContext = ipcRecordingContext
         ipcRecordingContext = nil
         let capturedAudio = recorder.stop()
+        latency.recordingComplete = DictationTiming.now
         playSound("/System/Library/Sounds/Tink.aiff")
         let audio = trimTrailingSilence(capturedAudio)
         let activity = voiceActivity(in: audio)
@@ -729,7 +734,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         enqueue(audio: audio,
                 correlationID: ipcContext?.correlationID,
-                pasteOutput: ipcContext?.pasteOutput ?? true)
+                pasteOutput: ipcContext?.pasteOutput ?? true, latency: latency)
         return true
     }
 
@@ -737,6 +742,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// machine-readable reason. Local hotkey captures simply return to idle.
     func discardRecording(_ ipcContext: IPCRecordingContext?, reason: String) {
         setState("idle")
+        // Key-down may already have loaded the model. A rejected/short capture
+        // never enters enqueue(), so it must re-arm idle eviction itself.
+        if pendingItems <= 0 && !recorder.isRecording { scheduleAsrIdleUnload() }
         guard let correlationID = ipcContext?.correlationID else { return }
         emitIPC(.init(type: .error, correlationId: correlationID, message: reason))
         emitIPCStatus(correlationID, "idle")
@@ -874,16 +882,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         asrIdleUnloadWork?.cancel()
         asrIdleUnloadWork = nil
         Task.detached { [self] in
-            do { try await self.transcriber.ensureLoaded() }
+            do {
+                try await self.transcriber.ensureLoaded()
+                // A cancelled capture may have ended before warmup acquired
+                // the session. Re-arm eviction with the completed generation.
+                onMain {
+                    if !self.recorder.isRecording && self.pendingItems <= 0 {
+                        self.scheduleAsrIdleUnload()
+                    }
+                }
+            }
             catch { flowLog("[asr] preload failed: \(error)") }
         }
     }
 
     func enqueue(audio: [Float], keepRecordingState: Bool = false,
-                 correlationID: String? = nil, pasteOutput: Bool = true) {
+                 correlationID: String? = nil, pasteOutput: Bool = true,
+                 latency: DictationTiming = DictationTiming()) {
+        var queuedTiming = latency
+        queuedTiming.enqueued = DictationTiming.now
         pendingItems += 1
         workQueue.async { [self] in
-            processAudio(audio, correlationID: correlationID, pasteOutput: pasteOutput)
+            processAudio(audio, correlationID: correlationID, pasteOutput: pasteOutput, latency: queuedTiming)
             pendingItems -= 1
             if let correlationID {
                 if !isIPCCancelled(correlationID) { emitIPCStatus(correlationID, "idle") }
@@ -909,8 +929,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Pipeline (port of the worker)
 
     func processAudio(_ rawAudio: [Float], correlationID: String? = nil,
-                      pasteOutput: Bool = true) {
-        let tStart = Date()
+                      pasteOutput: Bool = true, latency initialTiming: DictationTiming = DictationTiming()) {
+        let tStart = DictationTiming.now
+        var latency = initialTiming
+        latency.processingStarted = tStart
         var timing: [String: Double] = [:]
         let audio = trimTrailingSilence(rawAudio)
         let activity = voiceActivity(in: audio)
@@ -937,7 +959,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var trError: Error? = nil
         Task.detached { [self] in
             do {
+                latency.modelWaitStarted = DictationTiming.now
                 let r = try await transcriber.transcribe(audio, language: nil)
+                latency.recognitionStarted = r.recognitionStartedAt
+                latency.recognitionComplete = r.recognitionCompleteAt
+                latency.modelWaitS = r.loadS
+                latency.workerStartup = r.workerStartup
+                latency.workerRecognition = r.workerRecognition
                 raw = r.text
                 timing["transcribe_s"] = r.transcribeS
                 timing["load_s"] = r.loadS
@@ -1046,9 +1074,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Text is already on screen: say what is actually happening rather
             // than leaving the pill on "Transcribing…".
             if showsProgress && draftPasted != nil { setState("ai") }
-            let t0 = Date()
+            let t0 = DictationTiming.now
             cleaned = ai.clean(cleanupInput, appBundle: ctx.bundleId, language: language)
-            timing["cleanup_s"] = -t0.timeIntervalSinceNow
+            timing["cleanup_s"] = DictationTiming.now - t0
             aiUsed = 1
             aiKept = (cleaned != cleanupInput) ? 1 : 0
         }
@@ -1121,10 +1149,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rec.transcribeS = timing["transcribe_s"]
         rec.cleanupS = timing["cleanup_s"]
         rec.pasteS = pasteResult?.pasteS
-        rec.totalS = -tStart.timeIntervalSinceNow
+        rec.totalS = DictationTiming.now - tStart
+        latency.pasteDispatched = draftResult?.dispatchedAt ?? pasteResult?.dispatchedAt
+        latency.pasteConfirmed = draftResult?.confirmedAt ?? pasteResult?.confirmedAt
+        rec.latency = latency
         rec.charsIn = raw.count
         rec.charsOut = finalText.count
-        rec.backend = "fluidaudio-coreml"
+        rec.backend = transcriber.backendLabel
         rec.model = transcriber.modelLabel
         rec.aiBackend = ai.backend
         rec.aiUsed = aiUsed
@@ -1171,6 +1202,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             (r.aiUsed == 1 ? (r.aiKept == 1 ? "✓" : "∅") : "-"),
             "\(r.pasteOk.map { $0 == 1 ? "ok" : "fail" } ?? "?"):\(r.pasteMethod ?? "?")")
         flowLog(line)
+        if let latency = r.latency {
+            flowLog(String(format: "[latency] capture=%.3fs queue=%.3fs release-dispatch=%.3fs release-confirmed=%.3fs resident-at-stop=%@",
+                           latency.captureFinishS ?? -1, latency.queueWaitS ?? -1,
+                           latency.releaseToDispatchS ?? -1, latency.releaseToConfirmedS ?? -1,
+                           latency.modelWasLoadedAtStop.map { $0 ? "yes" : "no" } ?? "n/a"))
+        }
         let csvPath = FlowConfig.flowDir.appendingPathComponent("timings.csv")
         let header = "timestamp,audio_s,transcribe_s,cleanup_s,paste_s,total_s,chars_in,chars_out,language,backend,model,ai_backend,ai_used,ai_kept\n"
         let row = String(format: "%@,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%@,%@,%@,%@,%d,%d\n",
@@ -1281,7 +1318,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     response = .failure(id: request.id, "correlation_mismatch")
                     return
                 }
-                let processing = self.stopRecording()
+                let processing = self.stopRecording(trigger: "ipc_stop")
                 response = .success(id: request.id, [
                     "correlationId": correlationID.map(FlowIPCValue.string) ?? .null,
                     "state": .string(processing ? "processing" : "idle"),
@@ -1306,6 +1343,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.deferredStopTimer = nil
                     self.firstFragmentPasted = false
                     self.setState(self.modelReady ? "idle" : "loading")
+                    if self.pendingItems <= 0 { self.scheduleAsrIdleUnload() }
                 }
                 self.emitIPCStatus(targetID, "cancelled")
                 response = .success(id: request.id, [
@@ -1408,7 +1446,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     if self.recorder.isHandsFree {
                         self.stopRecording()
                     } else {
-                        self.onFnRelease()
+                        self.onFnRelease(trigger: "debug_release")
                     }
                 }
             }

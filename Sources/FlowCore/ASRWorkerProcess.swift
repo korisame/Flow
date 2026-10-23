@@ -15,6 +15,8 @@ final class ASRWorkerProcess {
         .appendingPathComponent("FlowSpeech-\(UUID().uuidString)", isDirectory: true)
     private var stopped = false
     private var log: FileHandle?
+    private(set) var startupTiming: [String: Double] = [:]
+    private(set) var recognitionTiming: [String: Double] = [:]
     var isRunning: Bool { process.isRunning }
     var pid: Int? { process.isRunning ? Int(process.processIdentifier) : nil }
 
@@ -55,6 +57,9 @@ final class ASRWorkerProcess {
             configuration.environment.forEach { environment[$0.key] = $0.value }
             environment["HF_HUB_OFFLINE"] = "1"; environment["TRANSFORMERS_OFFLINE"] = "1"
             environment["TOKENIZERS_PARALLELISM"] = "false"
+            // Bundled Python resources are part of the signed app. Never add
+            // __pycache__ files to the installed bundle during inference.
+            environment["PYTHONDONTWRITEBYTECODE"] = "1"
             environment["FLOW_SPEECH_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)
             process.environment = environment
             try FileManager.default.createDirectory(at: FlowConfig.flowDir, withIntermediateDirectories: true)
@@ -76,6 +81,7 @@ final class ASRWorkerProcess {
             try launchUnlessStopped()
             let ready = try receive(deadline: Date().addingTimeInterval(configuration.startupTimeout))
             guard ready["ready"] as? Bool == true else { throw responseError(ready) }
+            startupTiming = Self.timing(ready["timing"])
             started = true
         }
     }
@@ -95,6 +101,7 @@ final class ASRWorkerProcess {
                 let response = try receive(deadline: deadline)
                 if response["error"] != nil { throw responseError(response) }
                 guard let text = response["text"] as? String else { throw ASRWorkerError.invalidResponse }
+                recognitionTiming = Self.timing(response["timing"])
                 return text
             } catch { stopNow(); throw error }
         }
@@ -137,6 +144,15 @@ final class ASRWorkerProcess {
 
     private func responseError(_ data: [String: Any]) -> Error {
         ASRWorkerError.reported(data["error"] as? String ?? ASRWorkerError.invalidResponse.localizedDescription)
+    }
+
+    private static func timing(_ value: Any?) -> [String: Double] {
+        guard let values = value as? [String: Any] else { return [:] }
+        return values.reduce(into: [:]) { result, entry in
+            if let number = entry.value as? Double, number.isFinite, number >= 0 {
+                result[entry.key] = number
+            }
+        }
     }
 
     private func wait(_ fd: Int32, events: Int16, deadline: Date) throws {

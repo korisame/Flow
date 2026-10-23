@@ -10,6 +10,7 @@ public final class Transcriber {
     public let displayName: String
     public let selectionID: String
     public let isOnDemand: Bool
+    public var backendLabel: String { isOnDemand ? "mlx-whisper" : "fluidaudio-coreml" }
     public var supportsLivePreview: Bool { !isOnDemand }
     public let idleUnloadSeconds: Double
     private let configuration: TranscriberConfiguration
@@ -89,27 +90,36 @@ public final class Transcriber {
         public let transcribeS: Double
         /// Queue/residency wait, separate from actual decode time.
         public let loadS: Double
+        public var workerStartup: [String: Double]? = nil
+        public var workerRecognition: [String: Double]? = nil
+        public var recognitionStartedAt: Double? = nil
+        public var recognitionCompleteAt: Double? = nil
     }
 
     /// Same weights, compute units, language hint and fresh decoder state as before.
     public func transcribe(_ samples: [Float], language: String? = nil) async throws -> Result {
-        let tLoad = Date()
+        let tLoad = DictationTiming.now
         await discardExitedWorker()
         do { return try await session.withResource { loaded in
-            let loadS = -tLoad.timeIntervalSinceNow
+            let loadS = DictationTiming.now - tLoad
             if loadS > 0.5 {
                 flowLog(String(format: "[asr] model/queue wait took %.2fs", loadS))
             }
-            let t0 = Date()
+            let t0 = DictationTiming.now
             switch loaded {
             case .ultra(let manager, let decoderLayers):
                 let lang = language.flatMap { Language(rawValue: $0.lowercased()) }
                 var state = TdtDecoderState.make(decoderLayers: decoderLayers)
                 let result = try await manager.transcribe(samples, decoderState: &state, language: lang)
-                return Result(text: result.text, transcribeS: -t0.timeIntervalSinceNow, loadS: loadS)
+                let finished = DictationTiming.now
+                return Result(text: result.text, transcribeS: finished - t0, loadS: loadS,
+                              recognitionStartedAt: t0, recognitionCompleteAt: finished)
             case .worker(let worker):
                 let text = try await worker.transcribe(samples, dictionary: dictionary(), language: language)
-                return Result(text: text, transcribeS: -t0.timeIntervalSinceNow, loadS: loadS)
+                let finished = DictationTiming.now
+                return Result(text: text, transcribeS: finished - t0, loadS: loadS,
+                              workerStartup: worker.startupTiming, workerRecognition: worker.recognitionTiming,
+                              recognitionStartedAt: t0, recognitionCompleteAt: finished)
             }
         } } catch {
             await discardExitedWorker()

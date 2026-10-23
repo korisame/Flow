@@ -47,3 +47,41 @@ FLOW_ASR_QA_PROFILE=/path/to/profile.json FLOW_ASR_QA_AUDIO=/path/to/existing.wa
 `transcribe-profile` reports text, load/decode time, the worker PID and actual unloaded state. The original `transcribe` CLI command always uses Ultra for a reproducible baseline. IPC `health` reports `asrSelection`, `asrModel`, `asrLoaded`, and `asrWorkerPID` while a child exists. `modelReady` means initialization completed; it is separate from residency. The opt-in lifecycle test never opens a microphone or pastes text. The local debug notification action `asr_file:<existing.wav>` tests the installed app's ASR alone, writes a private `~/.flow/asr-qa-last.json`, and schedules the normal idle release.
 
 For reproducible comparisons, pin model/runtime revisions, retain raw outputs and failed attempts, distinguish split-recording from whole-recording tests, and measure actual child exit. Under ordinary background load, timings are provisional; process RSS alone does not account for all Metal/CoreML memory. Inference optimizations for unrelated generative targets are not evidence of ASR support.
+
+## Release latency diagnostics
+
+History now contains an additive, nullable `latency_json` column. Existing rows
+and the legacy `timings.csv` format remain unchanged. The JSON records monotonic
+seconds since boot for the stop request (Fn release for push-to-talk), completion
+of capture including its existing 250 ms tail, enqueue/dequeue, recognition,
+paste dispatch, and successful AX confirmation. Dispatch is not proof that text
+appeared. Missing confirmation remains absent, including when verification is
+disabled. Hands-free uses its stop request; file-only tests have no key-release
+milestone and must not be reported as physical release latency.
+
+`modelWaitS` measures the remaining model/session wait at transcription time,
+not total startup hidden behind recording. `modelWasLoadedAtStop` distinguishes
+residency at release. Worker startup separately reports imports/materialization;
+worker recognition reports first-use versus repeated requests and generation
+versus post-generation release. This does not measure microphone hardware lag.
+
+Optional `engine_config` flags `flow_encoder_reuse` and `flow_tokenizer_only`
+select Flow-owned adapters. Both default off until qualified locally. Adapters
+are gated on the exact MLX Audio, MLX and Transformers versions pinned in
+`speech-runtime-requirements.txt`; other versions use the unmodified loader and
+encoder. No installed dependency is edited. The encoder cache is bounded to two
+windows, cleared after each request, and reuses features only for equal inputs
+including padding. Short recordings can have different language-detection and
+decoding padding; those features must not be substituted. The tokenizer-only
+loader retains the same local HF tokenizer and alignment-head metadata while
+omitting the unused HF audio feature extractor. It preserves strict weight
+loading and offline operation. The experimental batching path was rejected after measurement and is not shipped.
+
+`flow_shared_language_window` is a separate, explicit qualification option: for
+short clips, language identification consumes the exact zero-padded first decode
+window. The upstream default instead includes an encoded-silence tail for that
+language pass. Decoding input stays unchanged, but language-ID input does change;
+this is not a claim of mathematical equivalence. Enable only after automatic
+language and exact transcript parity against the default on representative
+Italian/English recordings. Neither a fixed language hint nor a cached previous
+language is used. All features remain request-local.
