@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import soundfile as sf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "Sources/FlowCore/Resources"))
-from flow_whisper_transcription import recognize, repetition_loop, safe_options, UnreliableTranscription
+from flow_whisper_transcription import recognize, repetition_loop, safe_options, exhausted_without_timestamps, UnreliableTranscription
 
 
 class RecognitionTests(unittest.TestCase):
@@ -29,6 +29,25 @@ class RecognitionTests(unittest.TestCase):
         self.assertEqual(original["return_timestamps"], False)
         retry = safe_options(original, 20, retry=True)
         self.assertNotIn("hotwords", retry)
+
+    def test_dense_short_speech_hitting_a_token_cap_requires_recovery(self):
+        output = SimpleNamespace(segments=[{"tokens": list(range(255))}])
+        self.assertTrue(exhausted_without_timestamps(output, {"return_timestamps": False, "sample_len": 256}, object()))
+        self.assertFalse(exhausted_without_timestamps(output, {"return_timestamps": True, "sample_len": 256}, object()))
+        output.segments[0]["tokens"] = list(range(20))
+        self.assertFalse(exhausted_without_timestamps(output, {"return_timestamps": False, "sample_len": 256}, object()))
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "dense.wav")
+            sf.write(path, [0.1] * 16000, 16000)
+            class Model:
+                calls = 0
+                def generate(self, audio, **options):
+                    self.calls += 1
+                    return SimpleNamespace(text="Prefix only" if self.calls == 1 else "The missing ending is recovered.",
+                                           segments=[{"tokens": list(range(255))}] if self.calls == 1 else [], language="en")
+            text, _, stats = recognize(Model(), path, {"return_timestamps": False, "sample_len": 256})
+            self.assertEqual(text, "The missing ending is recovered.")
+            self.assertEqual(stats["recovery_pass"], 1)
 
     def test_retry_covers_every_sample_and_keeps_final_window(self):
         with tempfile.TemporaryDirectory() as directory:

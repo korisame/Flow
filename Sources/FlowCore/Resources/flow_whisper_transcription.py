@@ -34,6 +34,16 @@ def safe_options(options, duration, retry=False):
     return result
 
 
+def exhausted_without_timestamps(result, options, model):
+    """Dense short speech can hit the same cap within a single 30-s window."""
+    if options.get("return_timestamps", True):
+        return False
+    context = getattr(getattr(model, "dims", None), "n_text_ctx", 448)
+    # Leave a small margin for a full dictionary prompt in the decoder context.
+    budget = min(int(options.get("sample_len") or context // 2) - 1, context // 2 - 8)
+    return any(len(segment.get("tokens", [])) >= budget for segment in (getattr(result, "segments", None) or []))
+
+
 def recognize(model, path, options, synchronize=lambda: None):
     """One normal pass, then independent short windows only on a decode loop.
 
@@ -44,9 +54,10 @@ def recognize(model, path, options, synchronize=lambda: None):
 
     info = sf.info(path)
     duration = info.frames / info.samplerate
-    primary = model.generate(path, **safe_options(options, duration))
+    primary_options = safe_options(options, duration)
+    primary = model.generate(path, **primary_options)
     synchronize()
-    if not repetition_loop(primary.text):
+    if not repetition_loop(primary.text) and not exhausted_without_timestamps(primary, primary_options, model):
         return primary.text, primary.language, {"audio_s": duration, "recovery_pass": 0}
 
     audio, rate = sf.read(path, dtype="float32")
