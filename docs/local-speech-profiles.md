@@ -36,6 +36,10 @@ The existing dictionary is supplied separately on each request. It is an ASR hin
 
 ## Verification
 
+Since 2.6.3, recordings longer than 30 seconds override unsafe legacy generation options: timestamped decoding, no previous-text conditioning, a minimum 400-token window budget, and temperature fallback are mandatory for long audio. Healthy short recordings retain the profile's options. Sustained repetition triggers an independent 20-second-window recovery pass without prompts; a failed recovery is an error, not a shortened success. Request timeout grows by 1.5 seconds for each audio second beyond 30, in addition to the profile's base timeout. No runtime or weights are downloaded.
+
+The app retains the five latest original recordings privately under its data directory's `audio-recovery` folder. History exposes reveal and retranscribe actions. A retry writes history and clipboard only, never an automatic paste. Audio and successful text survive app restart. When a sixth recording arrives, the oldest recording and matching text are removed. A storage failure is reported without preventing recognition.
+
 ```sh
 swift test -j 2
 swift build -c release -j 2

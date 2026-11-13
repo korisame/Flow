@@ -120,4 +120,10 @@ final class ASRWorkerTests: XCTestCase {
         let missing = try profile(script: responding, extra: ["engine_config": ["model_path": "/missing-flow-fixture"]])
         XCTAssertThrowsError(try missing.validateInstallation())
     }
+
+    func testLongAudioBudgetScalesWithoutChangingShortRequestTimeout() {
+        XCTAssertEqual(ASRWorkerProcess.requestBudget(base: 180, audioSeconds: 5), 180)
+        XCTAssertEqual(ASRWorkerProcess.requestBudget(base: 1, audioSeconds: 0.1), 1)
+        XCTAssertGreaterThan(ASRWorkerProcess.requestBudget(base: 180, audioSeconds: 1800), 1800)
+    }
 }

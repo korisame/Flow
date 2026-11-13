@@ -95,7 +95,8 @@ final class ASRWorkerProcess {
             var request: [String: Any] = ["audio_path": audio.path]
             if configuration.useDictionary { request["hotwords"] = dictionary }
             if let language { request["language"] = language }
-            let deadline = Date().addingTimeInterval(configuration.requestTimeout)
+            let deadline = Date().addingTimeInterval(Self.requestBudget(
+                base: configuration.requestTimeout, audioSeconds: Double(samples.count) / 16000))
             do {
                 try send(request, deadline: deadline)
                 let response = try receive(deadline: deadline)
@@ -105,6 +106,12 @@ final class ASRWorkerProcess {
                 return text
             } catch { stopNow(); throw error }
         }
+    }
+
+    /// Keep short-request timeouts intact; long recordings and a recovery pass
+    /// need a duration-proportional allowance, not a fixed three-minute cap.
+    static func requestBudget(base: Double, audioSeconds: Double) -> Double {
+        base + max(0, audioSeconds - 30) * 1.5
     }
 
     func shutdown() async {

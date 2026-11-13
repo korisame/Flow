@@ -17,6 +17,7 @@ final class FlowUIModel {
     var history: [(stamp: String, text: String)] = []
     var stats: (count: Int, words: Int, avg: Double) = (0, 0, 0)
     var lastError: String?
+    var hasRecoveryAudio = false
 
     private var levelTimer: Timer?
 
@@ -40,6 +41,7 @@ final class FlowUIModel {
     }
 
     func reloadHistory() {
+        hasRecoveryAudio = app?.audioRecovery.latest != nil
         guard let store = app?.store else { return }
         history = store.recent(limit: 10).map { (stamp: $0.0, text: $0.1) }
         let s = store.stats()
@@ -118,6 +120,8 @@ final class FlowUIModel {
     }
 
     func freeMemory() { app?.cbFreeMemory(NSMenuItem()) }
+    func openRecoveryAudio() { app?.cbOpenRecoveryAudio(NSMenuItem()) }
+    func retranscribeLastAudio() { app?.cbRetranscribeLastAudio(NSMenuItem()) }
     func reset() { app?.cbEmergencyReset(NSMenuItem()) }
     func openHub() { app?.cbOpenHub(NSMenuItem()) }
     func editDictionary() { app?.cbEditDictionary(NSMenuItem()) }

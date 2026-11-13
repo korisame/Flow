@@ -192,6 +192,23 @@ struct FlowPanelView: View {
                     .font(.system(size: 10.5)).foregroundStyle(.tertiary)
             }
 
+            if model.hasRecoveryAudio {
+                HStack(spacing: 12) {
+                    Button { model.retranscribeLastAudio() } label: {
+                        Label("Ritrascrivi ultimo audio", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(model.state.isLive || model.state.isBusy)
+                    Button { model.openRecoveryAudio() } label: {
+                        Label("Audio recenti", systemImage: "waveform")
+                    }
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10))
+                .foregroundStyle(FlowTheme.accent)
+                Text("Ultimi 5 audio conservati solo su questo Mac")
+                    .font(.system(size: 9)).foregroundStyle(.tertiary)
+            }
+
             if showHistory {
                 VStack(spacing: 3) {
                     ForEach(Array(model.history.dropFirst().enumerated()), id: \.offset) { _, row in

@@ -1,6 +1,6 @@
 # Flow
 
-Current version: **2.6.0**. Native macOS SwiftUI dictation app, local speech recognition and optional offline punctuation cleanup.
+Current version: **2.6.3**. Native macOS SwiftUI dictation app, local speech recognition and optional offline punctuation cleanup.
 
 ## Build and verify
 
@@ -17,6 +17,12 @@ The packaging script builds a staging bundle under `.build`, resolves SwiftPM's 
 Without a private ASR profile, transcription uses Parakeet Ultra Core ML pinned to revision `95eaa59a39d4394f047a4dc5cce480388a60d1b6`. An optional offline Whisper MLX profile loads a speech worker on first use and releases it after idle. Optional cleanup keeps processing local and preserves original text on failure. Model weights, recordings, transcript databases, local settings and compiled binaries are excluded.
 
 The source was reconstructed in September 2026 and subsequently updated to Ultra. Historical recovery limitations are documented in RECOVERY.md.
+
+## Changes in 2.6.3
+
+Long Whisper recordings use timestamps and independent decoding windows even when an older local profile requests no timestamps. A larger per-window token allowance and temperature fallback prevent dense speech from being silently skipped. Sustained repetition triggers one recovery pass using independent short windows without dictionary prompts. If recovery still loops or loses an entire voiced window, Flow reports an error instead of deleting the tail and presenting a shortened transcript. Request time allowance grows with audio length. The qualified short-dictation settings remain unchanged.
+
+Before recognition, Flow saves the five most recent original recordings locally in its private `audio-recovery` directory, with matching text after successful transcription. The history panel can reveal those recordings or retranscribe the latest one into history and the clipboard. Retrying does not paste into the currently focused application. Audio persists across restarts; a new sixth recording retires the oldest audio and matching text. Recording files use owner-only permissions. Disk-write failure is reported explicitly while recognition continues. This does not make recognition infallible or recover audio from a crash during microphone capture.
 
 ## Changes in 2.6.0
 
@@ -55,6 +61,6 @@ Known limitation: emergency reset does not yet cancel local transcriptions alrea
 
 ## Distribution status
 
-The latest published release is the historical v1.1.0 Python/Whisper app. It does not contain the current 2.6.0 Swift source. Build 2.6.0 from source; a current standalone installer has not been published.
+The latest published release is the historical v1.1.0 Python/Whisper app. It does not contain the current 2.6.3 Swift source. Build 2.6.3 from source; a current standalone installer has not been published.
 
 Offline punctuation cleanup additionally requires a local Python environment with the worker dependencies and FullStop model weights. Configure `FLOW_PUNCTUATION_PYTHON` and `FLOW_PUNCTUATION_MODEL` for your installation; see RECOVERY.md for the current local defaults. Without these resources, cleanup preserves the original transcription.

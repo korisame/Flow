@@ -9,6 +9,8 @@ import threading
 import time
 import traceback
 
+from flow_whisper_transcription import recognize, UnreliableTranscription
+
 sys.dont_write_bytecode = True
 
 import psutil
@@ -114,15 +116,12 @@ def main():
                     encoder_reuse(model, enabled=compatible and config.get("flow_encoder_reuse", False),
                                   shared_language_window=config.get("flow_shared_language_window", False)) as stats,
                 ):
-                    result = model.generate(request["audio_path"], **options)
-                    mx.synchronize()
-                    text = result.text
-                    language = result.language
+                    text, language, recovery = recognize(model, request["audio_path"], options, mx.synchronize)
                 generated = time.perf_counter()
-                del result
                 gc.collect()
                 mx.clear_cache()
             stats.update(cross_stats)
+            stats.update(recovery)
             stats.update(generate_s=generated - start,
                          release_s=time.perf_counter() - generated,
                          first_request=int(request_count == 0),
@@ -130,6 +129,8 @@ def main():
                          fused_decoder=int(attention_mode in ("decoder", "all")))
             request_count += 1
             print(json.dumps(dict(text=text, language=language, wall_s=time.perf_counter() - start, timing=stats), ensure_ascii=False), flush=True)
+        except UnreliableTranscription:
+            print(json.dumps(dict(error="La trascrizione contiene ripetizioni anomale o parti non riconosciute anche dopo il recupero."), ensure_ascii=False), flush=True)
         except Exception:
             traceback.print_exc(file=sys.stderr)
             print(json.dumps(dict(error="Flow speech transcription failed")), flush=True)

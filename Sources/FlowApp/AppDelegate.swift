@@ -5,7 +5,7 @@ import CoreGraphics
 import FlowCore
 
 let APP_NAME = "Flow"
-let APP_VERSION = "2.6.2"
+let APP_VERSION = "2.6.3"
 let KOFI_URL = "https://ko-fi.com/shaungori"
 let HOTKEY_FLAG: UInt64 = 0x800000       // kCGEventFlagMaskSecondaryFn
 let DOUBLE_PRESS_SEC = 0.45
@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let cfg = FlowConfig()
     let store = HistoryDB()
     let recorder = Recorder()
+    let audioRecovery = AudioRecoveryStore()
     lazy var transcriber = Transcriber(configuration: .configured(),
                                      dictionary: { [weak self] in self?.cfg.userDictionary ?? [] })
     let paster = Paster()
@@ -512,6 +513,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         historyMenu.addItem(.separator())
+        for (title, action) in [("Ritrascrivi ultimo audio", #selector(cbRetranscribeLastAudio(_:))),
+                                ("Apri audio recenti", #selector(cbOpenRecoveryAudio(_:)))] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            historyMenu.addItem(item)
+        }
         let clear = NSMenuItem(title: "Clear history", action: #selector(cbClearHistory(_:)), keyEquivalent: "")
         clear.target = self
         historyMenu.addItem(clear)
@@ -732,7 +739,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let correlationID = ipcContext?.correlationID {
             emitIPCStatus(correlationID, "processing")
         }
-        enqueue(audio: audio,
+        enqueue(audio: capturedAudio,
                 correlationID: ipcContext?.correlationID,
                 pasteOutput: ipcContext?.pasteOutput ?? true, latency: latency)
         return true
@@ -898,12 +905,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func enqueue(audio: [Float], keepRecordingState: Bool = false,
                  correlationID: String? = nil, pasteOutput: Bool = true,
-                 latency: DictationTiming = DictationTiming()) {
+                 latency: DictationTiming = DictationTiming(), recoveryURL: URL? = nil,
+                 copyOutput: Bool = false) {
         var queuedTiming = latency
         queuedTiming.enqueued = DictationTiming.now
         pendingItems += 1
         workQueue.async { [self] in
-            processAudio(audio, correlationID: correlationID, pasteOutput: pasteOutput, latency: queuedTiming)
+            processAudio(audio, correlationID: correlationID, pasteOutput: pasteOutput,
+                         latency: queuedTiming, recoveryURL: recoveryURL, copyOutput: copyOutput)
             pendingItems -= 1
             if let correlationID {
                 if !isIPCCancelled(correlationID) { emitIPCStatus(correlationID, "idle") }
@@ -929,7 +938,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Pipeline (port of the worker)
 
     func processAudio(_ rawAudio: [Float], correlationID: String? = nil,
-                      pasteOutput: Bool = true, latency initialTiming: DictationTiming = DictationTiming()) {
+                      pasteOutput: Bool = true, latency initialTiming: DictationTiming = DictationTiming(),
+                      recoveryURL: URL? = nil, copyOutput: Bool = false) {
         let tStart = DictationTiming.now
         var latency = initialTiming
         latency.processingStarted = tStart
@@ -946,6 +956,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let audioS = Double(audio.count) / Double(FlowAudio.sampleRate)
         timing["audio_s"] = audioS
+        var savedAudio = recoveryURL
+        do {
+            if savedAudio == nil { savedAudio = try audioRecovery.save(rawAudio) }
+            DispatchQueue.main.async { self.ui.reloadHistory() }
+        } catch {
+            // Recognition can still succeed when disk storage fails. Make the
+            // missing recovery copy explicit rather than dropping the speech.
+            notify("Audio non salvato", "Impossibile conservare l'audio sul Mac. La trascrizione continua.")
+        }
 
         // 1. Transcribe (full auto: no language hint, model self-detects)
         // If the model was idle-unloaded, the reload happens inside transcribe()
@@ -978,7 +997,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if showsProgress { setState("proc") }
         if let e = trError {
             flowLog("[worker] transcription failed: \(e)")
-            notify("Transcription error", "\(e.localizedDescription)")
+            notify("Errore di trascrizione", "\(e.localizedDescription)" +
+                   (savedAudio == nil ? "" : " L'audio è conservato in Audio recenti."))
             if let correlationID {
                 emitIPC(.init(type: .error, correlationId: correlationID,
                               message: e.localizedDescription))
@@ -988,6 +1008,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let correlationID, isIPCCancelled(correlationID) { return }
         flowLog("[transcribe] raw: \(raw)")
         if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            notify("Trascrizione vuota", savedAudio == nil ? "Nessun testo riconosciuto." :
+                   "Nessun testo riconosciuto. Puoi ritrascrivere l'audio da Audio recenti.")
             if let correlationID {
                 emitIPC(.init(type: .error, correlationId: correlationID,
                               message: "empty_transcription"))
@@ -1010,6 +1032,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         text = stripTrailingEcho(text)
         text = stripRepeatLoop(text)
         if isHallucination(text, expectedLanguage: language) {
+            notify("Trascrizione non affidabile", savedAudio == nil ? "Riconoscimento non riuscito." :
+                   "Riconoscimento non riuscito. L'audio è conservato in Audio recenti.")
             flowLog("[worker] hallucination discarded: \(text)")
             if let correlationID {
                 emitIPC(.init(type: .error, correlationId: correlationID,
@@ -1089,6 +1113,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ? cleaned
             : Self.tailContribution(of: cleaned, after: priorInField.count, fallback: text)
         if let correlationID, isIPCCancelled(correlationID) { return }
+        if let savedAudio {
+            do { try audioRecovery.saveTranscript(finalText, for: savedAudio) }
+            catch { flowLog("[audio-recovery] could not save transcript sidecar") }
+        }
         if let correlationID {
             emitIPC(.init(type: .cleanup, correlationId: correlationID, text: finalText))
         }
@@ -1168,6 +1196,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async { self.rebuildHistoryMenu() }
 
         emitTiming(rec, loadS: timing["load_s"] ?? 0)
+        if copyOutput {
+            paster.stageOnClipboard(finalText)
+            notify("Audio ritrascritto", "Il testo completo è negli appunti e nella cronologia.")
+        }
     }
 
     /// The part of a cleaned burst contributed by its last fragment, for the
@@ -1495,6 +1527,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 flowLog("[debug-ipc] \(self.paster.describeCaret())")
             case "status":
                 flowLog("[debug-ipc] state=\(self.state) modelReady=\(self.modelReady) recording=\(self.recorder.isRecording)")
+            case let a where a.hasPrefix("recovery_file:"):
+                // Exercise original-audio persistence and the real pipeline
+                // without opening a microphone, pasting, or changing clipboard.
+                let path = String(a.dropFirst("recovery_file:".count))
+                self.recoverAudioFile(URL(fileURLWithPath: path), retained: false, copyOutput: false)
             case let a where a.hasPrefix("asr_file:"):
                 // ASR acceptance hook, without cleanup, paste or microphone.
                 let path = String(a.dropFirst("asr_file:".count))
@@ -1735,6 +1772,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task.detached { [self] in await self.transcriber.unload() }
         }
         notify("Memory freed", "Models unloaded, reload on next dictation.")
+    }
+
+    @objc func cbOpenRecoveryAudio(_ sender: NSMenuItem) {
+        guard let latest = audioRecovery.latest else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([latest])
+    }
+
+    @objc func cbRetranscribeLastAudio(_ sender: NSMenuItem) {
+        guard let latest = audioRecovery.latest else { return }
+        recoverAudioFile(latest, retained: true, copyOutput: true)
+    }
+
+    func recoverAudioFile(_ url: URL, retained: Bool, copyOutput: Bool) {
+        guard !recorder.isRecording, pendingItems == 0 else { return }
+        // Recover into history and clipboard, never paste into whichever field
+        // happens to be focused after the user opens the panel.
+        pendingItems += 1
+        setState("proc")
+        workQueue.async { [self] in
+            do {
+                let samples = try WavIO.loadAsFlowSamples(url)
+                processAudio(samples, pasteOutput: false, recoveryURL: retained ? url : nil, copyOutput: copyOutput)
+            } catch { notify("Audio non disponibile", "Impossibile aprire l'ultima registrazione.") }
+            pendingItems -= 1
+            scheduleAsrIdleUnload()
+            scheduleIdleUnload()
+            setState("idle")
+        }
     }
 
     @objc func cbEmergencyReset(_ sender: NSMenuItem) {
