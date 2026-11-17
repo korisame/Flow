@@ -55,7 +55,7 @@ def main():
             import mlx.core as mx
             from mlx_audio.stt.utils import load_model
             from flow_whisper_runtime import (
-                cross_attention_reuse, encoder_reuse, fused_attention,
+                capture_language_scores, cross_attention_reuse, encoder_reuse, fused_attention,
                 prepare_dense_encoder, supported_runtime, tokenizer_only_loader,
             )
             imports_complete = time.perf_counter()
@@ -115,8 +115,10 @@ def main():
                     cross_attention_reuse(model, compatible and config.get("flow_cross_attention_reuse", False)) as cross_stats,
                     encoder_reuse(model, enabled=compatible and config.get("flow_encoder_reuse", False),
                                   shared_language_window=config.get("flow_shared_language_window", False)) as stats,
+                    capture_language_scores(model) as language_scores,
                 ):
-                    text, language, recovery = recognize(model, request["audio_path"], options, mx.synchronize)
+                    text, language, recovery = recognize(model, request["audio_path"], options, mx.synchronize,
+                                                         language_scores=language_scores)
                 generated = time.perf_counter()
                 gc.collect()
                 mx.clear_cache()

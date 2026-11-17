@@ -7,7 +7,77 @@ from types import SimpleNamespace
 import soundfile as sf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "Sources/FlowCore/Resources"))
+from flow_whisper_runtime import capture_language_scores
 from flow_whisper_transcription import recognize, repetition_loop, safe_options, exhausted_without_timestamps, UnreliableTranscription
+
+
+class LanguageModel:
+    def __init__(self, probabilities, decodes):
+        self.probabilities = probabilities
+        self.decodes = decodes
+        self.calls = []
+
+    def detect_language(self):
+        return None, self.probabilities
+
+    def generate(self, audio, **options):
+        self.calls.append(options)
+        language = options.get("language")
+        if language is None:
+            _, probabilities = self.detect_language()
+            language = max(probabilities, key=probabilities.get)
+        text, logprob = self.decodes[language]
+        return SimpleNamespace(text=text, language=language,
+                               segments=[dict(start=0, end=1, text=text, avg_logprob=logprob)])
+
+
+class SpokenLanguageTests(unittest.TestCase):
+    def recognize_fixture(self, model, options):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "speech.wav")
+            sf.write(path, [0.1] * 16000, 16000)
+            original_detect = model.detect_language
+            with capture_language_scores(model) as scores:
+                result = recognize(model, path, options, language_scores=scores)
+            self.assertEqual(model.detect_language, original_detect)
+            return result
+
+    def test_ambiguous_audio_retries_plausible_languages_using_decode_evidence(self):
+        model = LanguageModel({"sl": 0.40, "it": 0.29, "en": 0.11, "de": 0.07}, {
+            "sl": ("Zaprite vrata ob petih.", -1.06),
+            "it": ("Chiudi la porta alle cinque.", -0.52),
+            "en": ("Please close the door at five.", -0.22),
+        })
+        text, language, stats = self.recognize_fixture(model, {"task": "translate", "hotwords": ["Example"]})
+        self.assertEqual((text, language), ("Please close the door at five.", "en"))
+        self.assertEqual(stats["language_corrections"], 1)
+        self.assertEqual([options.get("language") for options in model.calls], [None, "it", "en"])
+        self.assertTrue(all(options["task"] == "transcribe" and options["hotwords"] == ["Example"]
+                            for options in model.calls))
+
+    def test_a_small_score_gain_does_not_override_the_acoustic_choice(self):
+        model = LanguageModel({"it": 0.54, "en": 0.40}, {
+            "it": ("Chiudi la porta alle cinque.", -0.50),
+            "en": ("Close the door at five.", -0.34),
+        })
+        _, language, stats = self.recognize_fixture(model, {})
+        self.assertEqual(language, "it")
+        self.assertEqual(stats["language_retries"], 1)
+        self.assertEqual(stats["language_corrections"], 0)
+
+    def test_confident_detection_and_explicit_hints_each_decode_once(self):
+        for probabilities, options, language in [
+            ({"hr": 0.86, "en": 0.12}, {}, "hr"),
+            ({"hr": 0.12, "en": 0.86}, {"language": "hr"}, "hr"),
+            ({"hr": 0.51, "en": 0.45}, {}, "hr"),
+        ]:
+            with self.subTest(probabilities=probabilities, options=options):
+                score = -0.30 if probabilities["hr"] == 0.51 else -0.55
+                model = LanguageModel(probabilities, {"hr": ("Zatvori vrata u pet sati.", score)})
+                _, actual, stats = self.recognize_fixture(model, options)
+                self.assertEqual(actual, language)
+                self.assertEqual(len(model.calls), 1)
+                self.assertEqual(stats["language_retries"], 0)
 
 
 class RecognitionTests(unittest.TestCase):
@@ -21,7 +91,7 @@ class RecognitionTests(unittest.TestCase):
         original = {"return_timestamps": False, "condition_on_previous_text": True,
                     "temperature": 0, "sample_len": 256, "hotwords": ["Example"]}
         short = safe_options(original, 30)
-        self.assertEqual(short, original)
+        self.assertEqual(short, dict(original, task="transcribe"))
         long = safe_options(original, 450)
         self.assertTrue(long["return_timestamps"])
         self.assertFalse(long["condition_on_previous_text"])

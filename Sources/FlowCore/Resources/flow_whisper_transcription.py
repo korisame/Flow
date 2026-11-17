@@ -1,4 +1,5 @@
-"""Long-form safeguards, independent of MLX model internals."""
+"""Language and long-form safeguards for Flow's Whisper transcription."""
+import math
 import re
 
 
@@ -20,7 +21,7 @@ def repetition_loop(text):
 
 
 def safe_options(options, duration, retry=False):
-    result = dict(options)
+    result = dict(options, task="transcribe")
     # A no-timestamp decode advances a full 30 seconds even if its token budget
     # ended early. Previous output can then propagate a loop over the rest of
     # the recording. Keep the qualified short-dictation path unchanged.
@@ -44,21 +45,63 @@ def exhausted_without_timestamps(result, options, model):
     return any(len(segment.get("tokens", [])) >= budget for segment in (getattr(result, "segments", None) or []))
 
 
-def recognize(model, path, options, synchronize=lambda: None):
-    """One normal pass, then independent short windows only on a decode loop.
+def mean_logprob(result):
+    """Whisper reports one decode score per window, copied to its segments."""
+    weighted_score = duration = 0.0
+    for segment in getattr(result, "segments", ()) or ():
+        if segment["text"].strip():
+            seconds = segment["end"] - segment["start"]
+            weighted_score += seconds * segment["avg_logprob"]
+            duration += seconds
+    return weighted_score / duration if duration else -math.inf
 
-    A failed retry raises rather than deleting the repeated tail and claiming a
-    complete transcript. The caller owns durable audio recovery.
-    """
+
+def transcribe_with_language_check(model, audio, options, language_scores, synchronize, stats):
+    language_scores.clear()
+    original = model.generate(audio, **options)
+    synchronize()
+    if not language_scores or options.get("language"):
+        return original
+
+    # Whisper can produce fluent foreign text in transcribe mode after a bad
+    # language guess. Compare up to two plausible source languages when both
+    # the acoustic choice and the resulting transcript have weak evidence.
+    probabilities = language_scores.copy()
+    original_probability = probabilities.get(original.language, 0)
+    original_score = mean_logprob(original)
+    if not original_probability or original_probability >= 0.8 or original_score >= -0.45:
+        return original
+    candidates = sorted(probabilities, key=probabilities.get, reverse=True)
+    alternatives = [code for code in candidates if code != original.language and probabilities[code] >= 0.08]
+    best = original
+    best_score = original_score + 0.1 * math.log(original_probability)
+    for language in alternatives[:2]:
+        stats["language_retries"] += 1
+        result = model.generate(audio, **dict(options, language=language))
+        synchronize()
+        decode_score = mean_logprob(result)
+        score = decode_score + 0.1 * math.log(probabilities[language])
+        if (score > best_score and decode_score >= original_score + 0.2
+                and result.text.strip() and not repetition_loop(result.text)
+                and not exhausted_without_timestamps(result, options, model)):
+            best, best_score = result, score
+    stats["language_corrections"] += int(best.language != original.language)
+    return best
+
+
+def recognize(model, path, options, synchronize=lambda: None, *, language_scores=None):
+    """Decode in the spoken language and recover incomplete or looping audio."""
     import soundfile as sf
 
     info = sf.info(path)
     duration = info.frames / info.samplerate
+    stats = {"audio_s": duration, "recovery_pass": 0, "language_retries": 0, "language_corrections": 0}
+    if language_scores is None:
+        language_scores = {}
     primary_options = safe_options(options, duration)
-    primary = model.generate(path, **primary_options)
-    synchronize()
+    primary = transcribe_with_language_check(model, path, primary_options, language_scores, synchronize, stats)
     if not repetition_loop(primary.text) and not exhausted_without_timestamps(primary, primary_options, model):
-        return primary.text, primary.language, {"audio_s": duration, "recovery_pass": 0}
+        return primary.text, primary.language, stats
 
     audio, rate = sf.read(path, dtype="float32")
     if rate != 16000 or audio.ndim != 1:
@@ -86,4 +129,5 @@ def recognize(model, path, options, synchronize=lambda: None):
     text = " ".join(part for part in texts if part)
     if not text or repetition_loop(text):
         raise UnreliableTranscription("Speech recognition recovery failed; original audio retained")
-    return text, language, {"audio_s": duration, "recovery_pass": 1}
+    stats["recovery_pass"] = 1
+    return text, language, stats

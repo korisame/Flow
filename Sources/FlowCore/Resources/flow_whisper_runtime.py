@@ -22,6 +22,29 @@ def supported_runtime():
 
 
 @contextlib.contextmanager
+def capture_language_scores(model):
+    """Observe Whisper's acoustic probabilities during its normal decode."""
+    scores = {}
+    original = getattr(model, "detect_language", None)
+    if original is None:
+        yield scores
+        return
+
+    def detect(*args, **kwargs):
+        tokens, probabilities = original(*args, **kwargs)
+        if isinstance(probabilities, dict):
+            scores.clear()
+            scores.update(probabilities)
+        return tokens, probabilities
+
+    model.detect_language = detect
+    try:
+        yield scores
+    finally:
+        model.detect_language = original
+
+
+@contextlib.contextmanager
 def cross_attention_reuse(model, enabled=False):
     """Share only audio-derived K/V across independent decode prompts.
 
