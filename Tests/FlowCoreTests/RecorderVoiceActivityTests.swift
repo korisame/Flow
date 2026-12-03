@@ -41,6 +41,26 @@ final class RecorderVoiceActivityTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(activity.longestVoicedRun, FlowAudio.minConsecutiveVoicedWindows)
     }
 
+    func testVoiceActivityAcceptsQuietSpeechAboveLowNoiseFloor() {
+        let audio = samples(amplitude: 0.002, milliseconds: 600)
+            + samples(amplitude: 0.011, milliseconds: 360)
+            + samples(amplitude: 0.002, milliseconds: 300)
+            + samples(amplitude: 0.011, milliseconds: 300)
+        let activity = voiceActivity(in: trimTrailingSilence(audio))
+
+        XCTAssertTrue(activity.hasVoice)
+        XCTAssertGreaterThanOrEqual(activity.voicedWindows, FlowAudio.minVoicedWindows)
+    }
+
+    func testVoiceActivityRejectsLowLevelNoiseFloorWithoutSpeech() {
+        let hiss = samples(amplitude: 0.002, milliseconds: 600)
+            + samples(amplitude: 0.004, milliseconds: 600)
+        let activity = voiceActivity(in: trimTrailingSilence(hiss))
+
+        XCTAssertFalse(activity.hasVoice)
+        XCTAssertEqual(activity.voicedWindows, 0)
+    }
+
     private func samples(amplitude: Float, milliseconds: Int) -> [Float] {
         Array(repeating: amplitude,
               count: FlowAudio.sampleRate * milliseconds / 1_000)

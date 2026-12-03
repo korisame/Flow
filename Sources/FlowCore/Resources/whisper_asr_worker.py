@@ -48,6 +48,16 @@ def watch_resources():
             os._exit(0)
 
 
+def format_hotwords_prompt(hotwords):
+    """Join non-empty hotwords with a trailing period so Whisper keeps punctuation."""
+    if not hotwords:
+        return None
+    terms = [str(term).strip() for term in hotwords if term is not None and str(term).strip()]
+    if not terms:
+        return None
+    return ", ".join(terms) + "."
+
+
 def main():
     config = json.loads(pathlib.Path(sys.argv[1]).read_text())
     threading.Thread(target=watch_resources, daemon=True, name="Flow speech resource guard").start()
@@ -108,7 +118,12 @@ def main():
             start = time.perf_counter()
             options = dict(config.get("generate_options", {}))
             if "hotwords" in request:
-                options["hotwords"] = request["hotwords"]
+                if not options.get("initial_prompt"):
+                    prompt = format_hotwords_prompt(request["hotwords"])
+                    if prompt:
+                        options["initial_prompt"] = prompt
+                else:
+                    options["hotwords"] = request["hotwords"]
             if request.get("language"):
                 options["language"] = request["language"]
             with contextlib.redirect_stdout(sys.stderr):
@@ -123,8 +138,14 @@ def main():
                                   shared_language_window=config.get("flow_shared_language_window", False)) as stats,
                     capture_language_scores(model) as language_scores,
                 ):
-                    text, language, recovery = recognize(model, request["audio_path"], options, mx.synchronize,
-                                                         language_scores=language_scores)
+                    text, language, recovery = recognize(
+                        model,
+                        request["audio_path"],
+                        options,
+                        mx.synchronize,
+                        language_scores=language_scores,
+                        preferred_languages=request.get("preferred_languages"),
+                    )
                 generated = time.perf_counter()
                 gc.collect()
                 mx.clear_cache()

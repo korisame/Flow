@@ -54,6 +54,19 @@ final class ChunkSplitterTests: XCTestCase {
         XCTAssertLessThanOrEqual(split, offset + Int(23.6 * Double(sr)))
     }
 
+    func testQuietSpeechSplitsAtRealPauseNotMidSpeech() throws {
+        // Low 0.002 noise floor (>10% of the chunk) with quiet 0.012 RMS speech (~0.017 amplitude).
+        var samples = tone(seconds: 10.0, amplitude: 0.017)
+        samples += tone(seconds: 3.5, amplitude: 0.0028)
+        samples += tone(seconds: 10.5, amplitude: 0.017)
+        samples += tone(seconds: 0.6, amplitude: 0.0028) // real pause at 24.0..24.6s
+        samples += tone(seconds: 2.0, amplitude: 0.017)
+
+        let split = try XCTUnwrap(ChunkSplitter.findSplitSample(in: samples, from: 0))
+        XCTAssertGreaterThanOrEqual(split, Int(24.0 * Double(sr)))
+        XCTAssertLessThanOrEqual(split, Int(24.6 * Double(sr)))
+    }
+
     func testStitchTranscriptsCleansSpacesAndDropsEmptyChunks() {
         XCTAssertEqual(ChunkSplitter.stitchTranscripts([]), "")
         XCTAssertEqual(ChunkSplitter.stitchTranscripts(["  ", "\n\t"]), "")

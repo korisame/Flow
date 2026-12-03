@@ -26,6 +26,21 @@ public enum ChunkSplitter {
         let window = max(1, Int(Double(sampleRate) * Double(FlowAudio.vadWindowMs) / 1000.0))
         let minPauseWindows = max(1, Int((minPauseSeconds * 1000.0 / Double(FlowAudio.vadWindowMs)).rounded()))
 
+        var chunkWindowRMS: [Float] = []
+        chunkWindowRMS.reserveCapacity((scanEnd - base + window - 1) / window)
+        var rmsPos = base
+        while rmsPos < scanEnd {
+            let end = min(rmsPos + window, scanEnd)
+            var sum: Float = 0
+            for i in rmsPos..<end {
+                let s = samples[i]
+                sum += s * s
+            }
+            chunkWindowRMS.append(sqrt(sum / Float(max(1, end - rmsPos))))
+            rmsPos = end
+        }
+        let pauseThreshold = FlowAudio.adaptiveSpeechThreshold(windowRMS: chunkWindowRMS)
+
         var bestRunStart = -1
         var bestRunWindows = 0
         var curRunStart = -1
@@ -48,7 +63,7 @@ public enum ChunkSplitter {
                 lowestWindowMid = (pos + end) / 2
             }
 
-            if rms < FlowAudio.speechRMS {
+            if rms < pauseThreshold {
                 if curRunWindows == 0 { curRunStart = pos }
                 curRunWindows += 1
                 if curRunWindows > bestRunWindows {

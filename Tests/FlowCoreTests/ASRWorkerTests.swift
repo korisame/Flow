@@ -63,6 +63,7 @@ final class ASRWorkerTests: XCTestCase {
         let requests = try String(contentsOf: directory.appendingPathComponent("requests.jsonl"), encoding: .utf8)
         XCTAssertTrue(requests.contains("Fixture Brand"))
         XCTAssertTrue(requests.contains("\"language\":\"it\""))
+        XCTAssertTrue(requests.contains("\"preferred_languages\""))
         await transcriber.unload()
         XCTAssertFalse(transcriber.isLoaded)
         XCTAssertNil(transcriber.workerPID)
@@ -205,5 +206,13 @@ final class ASRWorkerTests: XCTestCase {
 
         let reloaded = try WavIO.loadAsFlowSamples(url)
         XCTAssertEqual(reloaded.count, samples.count)
+    }
+
+    func testPreferredLanguageCodesDeduplicatesAndCapsAtThree() {
+        XCTAssertEqual(
+            ASRWorkerProcess.preferredLanguageCodes(from: ["it-IT", "en-US", "it-CH", "fr-FR", "de-DE"]),
+            ["it", "en", "fr"]
+        )
+        XCTAssertEqual(ASRWorkerProcess.preferredLanguageCodes(from: ["", "invalid-tag", "ES_es"]), ["es"])
     }
 }

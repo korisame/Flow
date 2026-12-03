@@ -12,6 +12,7 @@ except ModuleNotFoundError as exc:
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "Sources/FlowCore/Resources"))
 from flow_whisper_runtime import capture_language_scores
 from flow_whisper_transcription import recognize, repetition_loop, safe_options, exhausted_without_timestamps, UnreliableTranscription
+from whisper_asr_worker import format_hotwords_prompt
 
 
 class LanguageModel:
@@ -35,13 +36,19 @@ class LanguageModel:
 
 
 class SpokenLanguageTests(unittest.TestCase):
-    def recognize_fixture(self, model, options):
+    def recognize_fixture(self, model, options, preferred_languages=None):
         with tempfile.TemporaryDirectory() as directory:
             path = str(Path(directory) / "speech.wav")
             sf.write(path, [0.1] * 16000, 16000)
             original_detect = model.detect_language
             with capture_language_scores(model) as scores:
-                result = recognize(model, path, options, language_scores=scores)
+                result = recognize(
+                    model,
+                    path,
+                    options,
+                    language_scores=scores,
+                    preferred_languages=preferred_languages,
+                )
             self.assertEqual(model.detect_language, original_detect)
             return result
 
@@ -81,6 +88,38 @@ class SpokenLanguageTests(unittest.TestCase):
                 self.assertEqual(actual, language)
                 self.assertEqual(len(model.calls), 1)
                 self.assertEqual(stats["language_retries"], 0)
+
+    def test_ambiguous_latin_audio_skips_low_confidence_non_latin_and_checks_preferred(self):
+        model = LanguageModel(
+            {"en": 0.32, "he": 0.12, "es": 0.10, "it": 0.04},
+            {
+                "en": ("Because of me uh looking.", -0.95),
+                "he": ("תודה מי", -0.35),
+                "es": ("Por eso mi login.", -0.90),
+                "it": ("Scusami, torniamo al login.", -0.30),
+            },
+        )
+        text, language, stats = self.recognize_fixture(model, {}, preferred_languages=["it", "en"])
+        self.assertEqual((text, language), ("Scusami, torniamo al login.", "it"))
+        self.assertEqual(stats["language_corrections"], 1)
+        self.assertEqual([options.get("language") for options in model.calls], [None, "es", "it"])
+
+    def test_non_latin_retry_is_still_allowed_for_preferred_or_higher_probability(self):
+        model = LanguageModel(
+            {"en": 0.32, "he": 0.12},
+            {
+                "en": ("Uncertain text.", -0.95),
+                "he": ("תודה רבה", -0.25),
+            },
+        )
+        text, language, stats = self.recognize_fixture(model, {}, preferred_languages=["he", "en"])
+        self.assertEqual((text, language), ("תודה רבה", "he"))
+        self.assertEqual(stats["language_corrections"], 1)
+        self.assertEqual([options.get("language") for options in model.calls], [None, "he"])
+
+    def test_format_hotwords_prompt_terminates_with_period(self):
+        self.assertEqual(format_hotwords_prompt(["PEC", " RID ", "", None]), "PEC, RID.")
+        self.assertIsNone(format_hotwords_prompt([]))
 
 
 class RecognitionTests(unittest.TestCase):

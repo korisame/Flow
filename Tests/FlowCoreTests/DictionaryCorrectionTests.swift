@@ -116,5 +116,10 @@ final class DictionaryCorrectionTests: XCTestCase {
             "Breathe fresh air in the air outside"
         )
     }
+
+    func testSafeNonWordASRAliasesFixItalianRealErrors() {
+        XCTAssertEqual(fix("quando arriva l'addevito del mese"), "quando arriva l'addebito del mese")
+        XCTAssertEqual(fix("verifica permessi z dl"), "verifica permessi ZTL")
+    }
 }
 

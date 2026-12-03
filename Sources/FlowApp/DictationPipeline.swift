@@ -92,7 +92,11 @@ final class DictationPipeline: @unchecked Sendable {
                     }
 
                     let chunk = Array(snapshot[flags.3..<splitAt])
-                    guard voiceActivity(in: chunk).hasVoice else {
+                    let chunkActivity = voiceActivity(in: chunk)
+                    guard chunkActivity.hasVoice else {
+                        flowLog(String(format: "[incremental] skipped silent chunk (%.2fs, peak RMS %.4f)",
+                                       Double(chunk.count) / Double(FlowAudio.sampleRate),
+                                       Double(chunkActivity.peakRMS)))
                         self.stateLock.withLock { $0.committedOffset = splitAt }
                         continue
                     }
@@ -385,7 +389,8 @@ final class DictationPipeline: @unchecked Sendable {
                incremental.committedOffset <= rawAudio.count {
                 let tailSlice = Array(rawAudio[incremental.committedOffset...])
                 let tailTrimmed = trimTrailingSilence(tailSlice)
-                if voiceActivity(in: tailTrimmed).hasVoice {
+                let tailActivity = voiceActivity(in: tailTrimmed)
+                if tailActivity.hasVoice {
                     let tailRes = try await transcriber.transcribe(tailTrimmed, language: incremental.lockedLanguage)
                     let combined = ChunkSplitter.stitchTranscripts(incremental.committedTexts + [tailRes.text])
                     result = Transcriber.Result(
@@ -399,6 +404,11 @@ final class DictationPipeline: @unchecked Sendable {
                         recognitionCompleteAt: tailRes.recognitionCompleteAt
                     )
                 } else {
+                    if !tailTrimmed.isEmpty {
+                        flowLog(String(format: "[incremental] skipped silent tail (%.2fs, peak RMS %.4f)",
+                                       Double(tailTrimmed.count) / Double(FlowAudio.sampleRate),
+                                       Double(tailActivity.peakRMS)))
+                    }
                     let combined = ChunkSplitter.stitchTranscripts(incremental.committedTexts)
                     result = Transcriber.Result(
                         text: combined,

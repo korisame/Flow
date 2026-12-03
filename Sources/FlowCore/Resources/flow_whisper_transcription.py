@@ -7,6 +7,14 @@ class UnreliableTranscription(RuntimeError):
     pass
 
 
+_NON_LATIN_LANGUAGES = frozenset({
+    "ar", "be", "bg", "bn", "bo", "el", "fa", "gu", "he", "hi", "hy", "ja",
+    "ka", "kk", "km", "kn", "ko", "lo", "mk", "ml", "mn", "mr", "my", "ne",
+    "pa", "ps", "ru", "sd", "si", "sr", "ta", "te", "tg", "th", "uk", "ur",
+    "yi", "zh",
+})
+
+
 def repetition_loop(text):
     """Reject sustained decode loops, not ordinary repeated words or stutters."""
     words = re.findall(r"\w+", text.casefold())
@@ -59,7 +67,8 @@ def mean_logprob(result):
     return weighted_score / duration if duration else -math.inf
 
 
-def transcribe_with_language_check(model, audio, options, language_scores, synchronize, stats):
+def transcribe_with_language_check(model, audio, options, language_scores, synchronize, stats,
+                                 preferred_languages=None):
     language_scores.clear()
     original = model.generate(audio, **options)
     synchronize()
@@ -67,18 +76,30 @@ def transcribe_with_language_check(model, audio, options, language_scores, synch
         return original
 
     # Whisper can produce fluent foreign text in transcribe mode after a bad
-    # language guess. Compare up to two plausible source languages when both
+    # language guess. Compare up to three plausible source languages when both
     # the acoustic choice and the resulting transcript have weak evidence.
     probabilities = language_scores.copy()
     original_probability = probabilities.get(original.language, 0)
     original_score = mean_logprob(original)
     if not original_probability or original_probability >= 0.8 or original_score >= -0.45:
         return original
+    preferred = [str(code).strip().lower() for code in (preferred_languages or ()) if str(code).strip()]
     candidates = sorted(probabilities, key=probabilities.get, reverse=True)
-    alternatives = [code for code in candidates if code != original.language and probabilities[code] >= 0.08]
+    raw_alternatives = [code for code in candidates if code != original.language and probabilities[code] >= 0.08]
+    if original.language not in _NON_LATIN_LANGUAGES:
+        raw_alternatives = [
+            code for code in raw_alternatives
+            if code not in _NON_LATIN_LANGUAGES or code in preferred or probabilities[code] >= 0.25
+        ]
+    alternatives = raw_alternatives[:2]
+    for code in preferred:
+        if code != original.language and code not in alternatives and probabilities.get(code, 0) >= 0.02:
+            alternatives.append(code)
+            if len(alternatives) >= 3:
+                break
     best = original
     best_score = original_score + 0.1 * math.log(original_probability)
-    for language in alternatives[:2]:
+    for language in alternatives:
         stats["language_retries"] += 1
         result = model.generate(audio, **dict(options, language=language))
         synchronize()
@@ -92,7 +113,8 @@ def transcribe_with_language_check(model, audio, options, language_scores, synch
     return best
 
 
-def recognize(model, path, options, synchronize=lambda: None, *, language_scores=None):
+def recognize(model, path, options, synchronize=lambda: None, *, language_scores=None,
+              preferred_languages=None):
     """Decode in the spoken language and recover incomplete or looping audio."""
     import soundfile as sf
 
@@ -102,7 +124,10 @@ def recognize(model, path, options, synchronize=lambda: None, *, language_scores
     if language_scores is None:
         language_scores = {}
     primary_options = safe_options(options, duration)
-    primary = transcribe_with_language_check(model, path, primary_options, language_scores, synchronize, stats)
+    primary = transcribe_with_language_check(
+        model, path, primary_options, language_scores, synchronize, stats,
+        preferred_languages=preferred_languages,
+    )
     if not repetition_loop(primary.text) and not exhausted_without_timestamps(primary, primary_options, model):
         return primary.text, primary.language, stats
 

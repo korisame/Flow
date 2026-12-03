@@ -5,7 +5,7 @@ import os
 import FlowCore
 
 let APP_NAME = "Flow"
-let APP_VERSION = "2.11.0"
+let APP_VERSION = "2.11.1"
 let KOFI_URL = "https://ko-fi.com/shaungori"
 
 @MainActor
@@ -376,8 +376,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let transcriber = currentTranscriber
         let keepSession = transcriber.supportsLivePreview && cfg.bool("live_preview", default: true)
-        try recorder.start(handsFree: false, keepSessionBuffer: keepSession)
         audioDucker.duckIfNeeded(enabled: cfg.duckAudioWhileRecording)
+        do {
+            try recorder.start(handsFree: false, keepSessionBuffer: keepSession)
+        } catch {
+            audioDucker.restore()
+            throw error
+        }
         runtime.pipeline?.resetFragmentFlag()
         runtime.pipeline?.startIncrementalIfNeeded()
         if keepSession {

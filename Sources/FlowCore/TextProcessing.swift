@@ -14,6 +14,8 @@ public let DICT_ALIASES: [String: String] = [
     "suetoro": "su eToro",
     "gbt": "GPT",
     "toielleria": "gioielleria",
+    "addevito": "addebito",
+    "z dl": "ZTL",
 ]
 
 private enum FlowTextRegex {

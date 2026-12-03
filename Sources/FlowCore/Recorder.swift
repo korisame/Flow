@@ -12,12 +12,30 @@ public enum FlowAudio {
     public static let minTailCaptureS = 0.04
     /// RMS threshold shared by hands-free segmentation and the batch gate.
     public static let speechRMS: Float = 0.018
+    public static let quietSpeechRMS: Float = 0.0075
+    public static let speechNoiseFloorMultiplier: Float = 2.6
     public static let trimRMS: Float = 0.005
     public static let vadWindowMs = 30
     public static let minVoicedWindows = 3
     public static let minConsecutiveVoicedWindows = 2
     public static let silenceSec = 1.5
     public static let minUttSec = 0.4
+
+    /// Computes an adaptive speech threshold anchored to the 10th percentile of
+    /// non-zero 30ms window RMS values so quiet mics with clean SNR still pass
+    /// while noisy environments stay capped at `speechRMS`.
+    public static func adaptiveSpeechThreshold(windowRMS: [Float]) -> Float {
+        let nonZero = windowRMS.filter { $0 > 1e-5 }
+        guard nonZero.count >= 4 else { return speechRMS }
+        let sorted = nonZero.sorted()
+        let idx = Int(Double(sorted.count - 1) * 0.10)
+        return threshold(fromNoiseFloor: sorted[idx])
+    }
+
+    public static func threshold(fromNoiseFloor noiseFloor: Float) -> Float {
+        guard noiseFloor > 1e-5 else { return speechRMS }
+        return min(speechRMS, max(quietSpeechRMS, noiseFloor * speechNoiseFloorMultiplier))
+    }
 }
 
 /// Energy-only voice-activity result used to keep silent captures out of ASR.
@@ -33,7 +51,7 @@ public struct FlowVoiceActivity: Equatable, Sendable {
     }
 }
 
-/// Inspect 16 kHz mono samples with the RMS threshold shared with VAD.
+/// Inspect 16 kHz mono samples with an adaptive noise-floor RMS threshold.
 public func voiceActivity(in audio: [Float]) -> FlowVoiceActivity {
     guard !audio.isEmpty else {
         return FlowVoiceActivity(totalWindows: 0, voicedWindows: 0,
@@ -41,10 +59,8 @@ public func voiceActivity(in audio: [Float]) -> FlowVoiceActivity {
     }
 
     let window = max(1, Int(Double(FlowAudio.sampleRate) * Double(FlowAudio.vadWindowMs) / 1000.0))
-    var totalWindows = 0
-    var voicedWindows = 0
-    var currentVoicedRun = 0
-    var longestVoicedRun = 0
+    var windowRMS: [Float] = []
+    windowRMS.reserveCapacity((audio.count + window - 1) / window)
     var peakRMS: Float = 0
     var start = 0
 
@@ -57,18 +73,25 @@ public func voiceActivity(in audio: [Float]) -> FlowVoiceActivity {
         }
         let rms = sqrt(sum / Float(end - start))
         peakRMS = max(peakRMS, rms)
-        totalWindows += 1
-        if rms >= FlowAudio.speechRMS {
+        windowRMS.append(rms)
+        start = end
+    }
+
+    let threshold = FlowAudio.adaptiveSpeechThreshold(windowRMS: windowRMS)
+    var voicedWindows = 0
+    var currentVoicedRun = 0
+    var longestVoicedRun = 0
+    for rms in windowRMS {
+        if rms >= threshold {
             voicedWindows += 1
             currentVoicedRun += 1
             longestVoicedRun = max(longestVoicedRun, currentVoicedRun)
         } else {
             currentVoicedRun = 0
         }
-        start = end
     }
 
-    return FlowVoiceActivity(totalWindows: totalWindows,
+    return FlowVoiceActivity(totalWindows: windowRMS.count,
                              voicedWindows: voicedWindows,
                              longestVoicedRun: longestVoicedRun,
                              peakRMS: peakRMS)
@@ -86,6 +109,7 @@ public final class Recorder: @unchecked Sendable {
         var lastCbUptime: Double = 0
         var lastSpeechUptime: Double? = nil
         var levelValue: Float = 0
+        var noiseFloorRMS: Float = 0
         var lastUttSpeechT: Double? = nil
         var hadSpeech: Bool = false
     }
@@ -168,6 +192,7 @@ public final class Recorder: @unchecked Sendable {
             $0.lastCbUptime = now
             $0.lastSpeechUptime = nil
             $0.levelValue = 0
+            $0.noiseFloorRMS = 0
             $0.lastUttSpeechT = nil
             $0.hadSpeech = false
         }
@@ -247,6 +272,7 @@ public final class Recorder: @unchecked Sendable {
             state.sessionBuf = []
             state.keepSessionBuffer = false
             state.levelValue = 0
+            state.noiseFloorRMS = 0
             state.lastSpeechUptime = nil
             state.lastUttSpeechT = nil
             state.hadSpeech = false
@@ -447,7 +473,7 @@ public final class Recorder: @unchecked Sendable {
         let rms = sqrt(sum / Float(max(1, count)))
         let now = ProcessInfo.processInfo.systemUptime
 
-        let normalized = min(1, max(0, (rms - 0.004) / 0.16))
+        let normalized = min(1, max(0, (rms - 0.003) / 0.11))
         let flags = flagsLock.withLock { $0 }
 
         let utterancePayload: (([Float]), @Sendable ([Float]) -> Void)? = sampleLock.withLock { state in
@@ -458,7 +484,17 @@ public final class Recorder: @unchecked Sendable {
                 state.sessionBuf.append(chunk)
             }
             state.lastCbUptime = now
-            if rms >= FlowAudio.speechRMS {
+            if rms > 1e-5 {
+                if state.noiseFloorRMS == 0 {
+                    state.noiseFloorRMS = rms
+                } else if rms < state.noiseFloorRMS {
+                    state.noiseFloorRMS = state.noiseFloorRMS * 0.75 + rms * 0.25
+                } else if rms < state.noiseFloorRMS * 2.0 {
+                    state.noiseFloorRMS = state.noiseFloorRMS * 0.99 + rms * 0.01
+                }
+            }
+            let liveThreshold = FlowAudio.threshold(fromNoiseFloor: state.noiseFloorRMS)
+            if rms >= liveThreshold {
                 state.lastSpeechUptime = now
             }
             state.levelValue = normalized > state.levelValue
@@ -466,7 +502,7 @@ public final class Recorder: @unchecked Sendable {
                 : state.levelValue + (normalized - state.levelValue) * 0.18
 
             if flags.handsFree, let cb = flags.onUtterance {
-                if rms > FlowAudio.speechRMS {
+                if rms > liveThreshold {
                     state.lastUttSpeechT = now
                     state.hadSpeech = true
                 }

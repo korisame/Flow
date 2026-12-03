@@ -101,6 +101,8 @@ final class ASRWorkerProcess: @unchecked Sendable {
             var request: [String: Any] = ["audio_path": audio.path]
             if configuration.useDictionary { request["hotwords"] = dictionary }
             if let language { request["language"] = language }
+            let preferred = Self.preferredLanguageCodes()
+            if !preferred.isEmpty { request["preferred_languages"] = preferred }
             let deadline = Date().addingTimeInterval(Self.requestBudget(
                 base: configuration.requestTimeout, audioSeconds: Double(samples.count) / 16000))
             do {
@@ -126,6 +128,23 @@ final class ASRWorkerProcess: @unchecked Sendable {
                 stopNow(); throw error
             }
         }
+    }
+
+    /// Extract up to 3 deduplicated lowercased 2-letter ISO-639-1 language codes.
+    static func preferredLanguageCodes(from preferredLanguages: [String] = Locale.preferredLanguages) -> [String] {
+        var result: [String] = []
+        var seen: Set<String> = []
+        for raw in preferredLanguages {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !trimmed.isEmpty else { continue }
+            let primary = String(trimmed.split(whereSeparator: { $0 == "-" || $0 == "_" }).first ?? "")
+            guard primary.count == 2, primary.allSatisfy({ $0.isASCII && $0.isLetter }) else { continue }
+            if seen.insert(primary).inserted {
+                result.append(primary)
+                if result.count >= 3 { break }
+            }
+        }
+        return result
     }
 
     /// Keep short-request timeouts intact; long recordings and a recovery pass
