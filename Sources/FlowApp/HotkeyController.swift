@@ -323,6 +323,51 @@ final class HotkeyController: @unchecked Sendable {
         }
     }
 
+    func toggleHandsFreeFromUI() {
+        let now = DictationTiming.now
+        hotkeyQueue.async { [weak self] in
+            guard let self else { return }
+            if self.machine.mode == .idle {
+                guard self.callbacks.currentModelReady() else {
+                    self.callbacks.onNotify(
+                        L10n.s(.modelLoadingTitle),
+                        L10n.s(.modelLoadingBody)
+                    )
+                    return
+                }
+            }
+            let action = self.machine.toggleHandsFree(at: now)
+            switch action {
+            case .startHandsFree:
+                self.cancelPendingTimersLocked()
+                self.callbacks.onPreloadRequested()
+                do {
+                    try self.callbacks.onStartRecording(false)
+                    self.callbacks.onPromoteHandsFree()
+                    self.updateEscapeEligibility(isActive: true)
+                    SoundPlayer.shared.play("/System/Library/Sounds/Pop.aiff", enabled: self.callbacks.isSoundEnabled())
+                    self.callbacks.onStateChange("rec_hf")
+                    flowLog("[rec] hands-free started from UI")
+                } catch {
+                    self.machine.reset()
+                    self.cancelPendingTimersLocked()
+                    self.updateEscapeEligibility(isActive: self.callbacks.isPipelineBusy())
+                    flowLog("[rec] UI start failed: \(error)")
+                    self.callbacks.onNotify(L10n.s(.transcriptionErrorTitle), error.localizedDescription)
+                    self.callbacks.onStateChange("idle")
+                }
+            case .stopHandsFree(let requestedAt, let trigger):
+                self.cancelPendingTimersLocked()
+                self.tapLock.withLock { self.tapFnDown = false }
+                SoundPlayer.shared.play("/System/Library/Sounds/Tink.aiff", enabled: self.callbacks.isSoundEnabled())
+                _ = self.callbacks.onStopRecording(requestedAt, trigger, false)
+                flowLog("[rec] hands-free stopped from UI")
+            default:
+                break
+            }
+        }
+    }
+
     // MARK: - State machine handlers (must run on hotkeyQueue)
 
     private func handleFnDownLocked(at now: Double) {
@@ -369,7 +414,7 @@ final class HotkeyController: @unchecked Sendable {
             cancelPendingTimersLocked()
             SoundPlayer.shared.play("/System/Library/Sounds/Tink.aiff", enabled: callbacks.isSoundEnabled())
             _ = callbacks.onStopRecording(requestedAt, trigger, false)
-        case .scheduleDeferredStop, .stopRecording, .discardShortTap, .cancelActive:
+        case .scheduleDeferredStop, .stopRecording, .discardShortTap, .cancelActive, .startHandsFree:
             break
         }
     }
@@ -402,7 +447,7 @@ final class HotkeyController: @unchecked Sendable {
             cancelPendingTimersLocked()
             SoundPlayer.shared.play("/System/Library/Sounds/Tink.aiff", enabled: callbacks.isSoundEnabled())
             _ = callbacks.onStopRecording(requestedAt, stopTrigger, false)
-        case .startRecording, .promoteToHandsFree, .stopHandsFree, .discardShortTap, .cancelActive:
+        case .startRecording, .startHandsFree, .promoteToHandsFree, .stopHandsFree, .discardShortTap, .cancelActive:
             break
         }
     }

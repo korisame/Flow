@@ -55,6 +55,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 }
 
 struct OnboardingView: View {
+    @Environment(\.colorScheme) private var scheme
     @Bindable var model: FlowUIModel
     let onFinish: () -> Void
 
@@ -245,7 +246,7 @@ struct OnboardingView: View {
                                                 .foregroundStyle(FlowTheme.accent)
                                         }
                                     }
-                                    Text("\(L10n.localizedTagline(for: desc.id, lang: lang)) · \(L10n.localizedLanguages(for: desc.id, lang: lang))")
+                                    Text("\(L10n.localizedBadge(for: desc.id, lang: lang)) · \(L10n.localizedLanguages(for: desc.id, lang: lang))")
                                         .font(.system(size: 10.5))
                                         .foregroundStyle(.secondary)
                                 }
@@ -265,10 +266,10 @@ struct OnboardingView: View {
                             .padding(10)
                             .background(
                                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .fill(isSelected ? FlowTheme.accent.opacity(0.11) : Color.primary.opacity(0.05))
+                                    .fill(isSelected ? FlowTheme.accent.opacity(scheme == .dark ? 0.13 : 0.10) : FlowTheme.cardFill(for: scheme))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                            .strokeBorder(isSelected ? FlowTheme.accent.opacity(0.45) : .clear, lineWidth: 1)
+                                            .strokeBorder(isSelected ? FlowTheme.accent.opacity(0.45) : FlowTheme.cardStroke(for: scheme), lineWidth: 0.85)
                                     )
                             )
                             .contentShape(Rectangle())
@@ -370,7 +371,14 @@ struct OnboardingView: View {
                 }
                 .padding(11)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(.quaternary.opacity(0.3)))
+                .background(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(FlowTheme.cardFill(for: scheme))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .strokeBorder(FlowTheme.cardStroke(for: scheme), lineWidth: 0.75)
+                        )
+                )
             }
         }
     }
@@ -413,7 +421,14 @@ struct OnboardingView: View {
             }
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(.quaternary.opacity(0.28)))
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(FlowTheme.cardFill(for: scheme))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(FlowTheme.cardStroke(for: scheme), lineWidth: 0.75)
+                )
+        )
     }
 
     // MARK: - Step 3: Live Dictation Test
@@ -437,17 +452,27 @@ struct OnboardingView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.quaternary.opacity(0.32)))
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(FlowTheme.cardFill(for: scheme))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(FlowTheme.cardStroke(for: scheme), lineWidth: 0.75)
+                    )
+            )
 
             TextEditor(text: $scratchpadText)
                 .font(.system(size: 13))
                 .scrollContentBackground(.hidden)
                 .padding(10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quaternary.opacity(0.38)))
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(FlowTheme.cardFill(for: scheme))
+                )
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                        .strokeBorder(FlowTheme.cardStroke(for: scheme), lineWidth: 1)
                 )
 
             Text(L10n.f(.modelActive, model.asrDisplayName, lang: lang))

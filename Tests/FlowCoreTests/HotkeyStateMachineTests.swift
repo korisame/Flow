@@ -144,4 +144,32 @@ final class HotkeyStateMachineTests: XCTestCase {
         XCTAssertTrue(FlowHotkey.rightControl.isPressed(flagsRaw: 0x00040000 | 0x00002000, keyCode: 62, currentlyDown: false))
         XCTAssertFalse(FlowHotkey.rightControl.isPressed(flagsRaw: 0x00040000 | 0x00000001, keyCode: 59, currentlyDown: false))
     }
+
+    func testToggleHandsFreeStartsFromIdleStopsActiveAndIgnoresExternalIPC() {
+        var machine = HotkeyStateMachine(doublePressWindow: 0.45)
+
+        XCTAssertEqual(machine.toggleHandsFree(at: 1.0), .startHandsFree)
+        XCTAssertEqual(machine.mode, .handsFree)
+        XCTAssertTrue(machine.isHandsFree)
+
+        XCTAssertEqual(
+            machine.toggleHandsFree(at: 4.5),
+            .stopHandsFree(requestedAt: 4.5, trigger: "ui_toggle")
+        )
+        XCTAssertEqual(machine.mode, .idle)
+        XCTAssertFalse(machine.isRecording)
+
+        // Toggle while push-to-talk stops gracefully as well.
+        XCTAssertEqual(machine.fnDown(at: 6.0), .startRecording)
+        XCTAssertEqual(
+            machine.toggleHandsFree(at: 6.8),
+            .stopHandsFree(requestedAt: 6.8, trigger: "ui_toggle")
+        )
+        XCTAssertEqual(machine.mode, .idle)
+
+        // External IPC session cannot be hijacked by UI toggle.
+        XCTAssertTrue(machine.externalStart())
+        XCTAssertEqual(machine.toggleHandsFree(at: 9.0), .none)
+        XCTAssertEqual(machine.mode, .externalRecording)
+    }
 }

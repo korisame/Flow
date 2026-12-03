@@ -2,8 +2,9 @@ import SwiftUI
 import FlowCore
 
 /// Interactive list of built-in CoreML models (plus optional local MLX profile)
-/// with 1-click download progress, activation, and cache cleanup.
+/// with intuitive capability badges, 1-click download progress, activation, and cache cleanup.
 struct ModelSelectorView: View {
+    @Environment(\.colorScheme) private var scheme
     @Bindable var model: FlowUIModel
 
     private var lang: FlowAppLanguage { model.activeLanguage }
@@ -35,10 +36,10 @@ struct ModelSelectorView: View {
                 HStack {
                     Text(L10n.f(.localModelCache, "\(model.totalModelCacheMB)", lang: lang))
                         .font(.system(size: 9.5))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                     Spacer()
                 }
-                .padding(.top, 1)
+                .padding(.top, 2)
             }
         }
     }
@@ -50,24 +51,37 @@ struct ModelSelectorView: View {
         let isDownloading = model.downloadingModelID == desc.id
         let isRecommended = model.recommendedModelID == desc.id
 
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
                 Circle()
-                    .fill(isActive ? FlowTheme.ready : Color.primary.opacity(0.18))
-                    .frame(width: 6, height: 6)
+                    .fill(isActive ? FlowTheme.ready : (scheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.22)))
+                    .frame(width: 6.5, height: 6.5)
 
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2.5) {
                     HStack(spacing: 5) {
                         Text(L10n.localizedModelName(for: desc, lang: lang))
-                            .font(.system(size: 11, weight: isActive ? .semibold : .medium))
+                            .font(.system(size: 11.5, weight: isActive ? .semibold : .medium))
                             .lineLimit(1)
+
+                        Text(L10n.localizedBadge(for: desc.id, lang: lang))
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                Capsule().fill(
+                                    isActive
+                                        ? FlowTheme.ready.opacity(scheme == .dark ? 0.20 : 0.14)
+                                        : FlowTheme.controlFill(for: scheme)
+                                )
+                            )
+                            .foregroundStyle(isActive ? FlowTheme.ready : .secondary)
 
                         if isRecommended {
                             Text(L10n.s(.recommended, lang: lang))
                                 .font(.system(size: 8.5, weight: .semibold))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Capsule().fill(FlowTheme.accent.opacity(0.18)))
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(FlowTheme.accent.opacity(scheme == .dark ? 0.20 : 0.14)))
                                 .foregroundStyle(FlowTheme.accent)
                         }
                     }
@@ -98,17 +112,20 @@ struct ModelSelectorView: View {
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
-                .padding(.leading, 12)
+                .padding(.leading, 14)
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
         .background {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isActive ? FlowTheme.ready.opacity(0.10) : Color.primary.opacity(0.04))
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(isActive ? FlowTheme.ready.opacity(scheme == .dark ? 0.11 : 0.09) : FlowTheme.cardFill(for: scheme))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(isActive ? FlowTheme.ready.opacity(0.35) : .clear, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(
+                            isActive ? FlowTheme.ready.opacity(0.40) : FlowTheme.cardStroke(for: scheme),
+                            lineWidth: 0.75
+                        )
                 )
         }
     }
@@ -138,9 +155,10 @@ struct ModelSelectorView: View {
                 } label: {
                     Text(L10n.s(.useButton, lang: lang))
                         .font(.system(size: 9.5, weight: .semibold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.primary.opacity(0.09)))
+                        .padding(.horizontal, 8.5)
+                        .padding(.vertical, 3.5)
+                        .background(Capsule().fill(FlowTheme.controlFill(for: scheme)))
+                        .overlay(Capsule().strokeBorder(FlowTheme.controlStroke(for: scheme), lineWidth: 0.75))
                 }
                 .buttonStyle(.plain)
                 .disabled(interactionDisabled)
@@ -151,7 +169,7 @@ struct ModelSelectorView: View {
                     } label: {
                         Image(systemName: "trash")
                             .font(.system(size: 9.5))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                             .padding(4)
                     }
                     .buttonStyle(.plain)
@@ -169,9 +187,9 @@ struct ModelSelectorView: View {
                     Text(L10n.s(.downloadButton, lang: lang))
                         .font(.system(size: 9.5, weight: .semibold))
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(FlowTheme.accent.opacity(0.18)))
+                .padding(.horizontal, 8.5)
+                .padding(.vertical, 3.5)
+                .background(Capsule().fill(FlowTheme.accent.opacity(scheme == .dark ? 0.20 : 0.14)))
                 .foregroundStyle(FlowTheme.accent)
             }
             .buttonStyle(.plain)

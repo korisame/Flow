@@ -2,13 +2,16 @@ import AppKit
 import Observation
 import FlowCore
 
-/// Ponte osservabile tra AppDelegate e le viste SwiftUI (barra, HUD, pannello).
+/// Observable state bridge between AppDelegate and SwiftUI views (menu bar, HUD, popover, windows).
 @MainActor
 @Observable
 final class FlowUIModel {
     weak var app: AppDelegate?
 
+    var selectedTab: FlowPanelTab = .home
     var hudVisible: Bool = false
+    var hudFeedback: FlowHUDFeedback? = nil
+    var hudPosition: FlowHUDPosition = .bottomCenter
     var state: FlowState = .loading
     var statusLine: String = L10n.s(.loadingModelEllipsis)
     var recordingSince: Date?
@@ -20,7 +23,25 @@ final class FlowUIModel {
         didSet { reloadSearch() }
     }
     var stats: (count: Int, words: Int, avg: Double) = (0, 0, 0)
+    var topApps: [(name: String, count: Int)] = []
+    var activeSnippetCount: Int = 0
     var hasRecoveryAudio = false
+
+    // Native Flow Hub & Vocabulary Editor state
+    var selectedHubTab: FlowHubTab = .history
+    var hubHistory: [(stamp: String, text: String)] = []
+    var hubSearchResults: [(stamp: String, text: String)] = []
+    var hubSearchQuery: String = "" {
+        didSet { reloadHubSearch() }
+    }
+    var recoveryRecordings: [AudioRecoveryEntry] = []
+
+    var selectedVocabularyTab: VocabularyTab = .dictionary
+    var dictionaryTerms: [String] = []
+    var aliasesMap: [String: String] = [:]
+    var snippetsList: [HistoryDB.Snippet] = []
+    var suggestionResults: [DictionarySuggestion] = []
+    var isScanningSuggestions: Bool = false
 
     private var levelTimer: Timer?
 
@@ -36,7 +57,15 @@ final class FlowUIModel {
         isSearching ? searchResults : Array(history.dropFirst())
     }
 
-    // MARK: - Aggiornamenti di stato
+    var isHubSearching: Bool {
+        !hubSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var displayedHubHistory: [(stamp: String, text: String)] {
+        isHubSearching ? hubSearchResults : hubHistory
+    }
+
+    // MARK: - State updates
 
     func apply(legacyState: String) {
         let new = FlowState(legacy: legacyState)
@@ -52,12 +81,18 @@ final class FlowUIModel {
     }
 
     func reloadHistory() {
-        hasRecoveryAudio = app?.audioRecovery.latest != nil
-        guard let store = app?.store else { return }
-        history = store.recent(limit: 10).map { (stamp: $0.0, text: $0.1) }
+        guard let app else { return }
+        hasRecoveryAudio = app.audioRecovery.latest != nil
+        recoveryRecordings = app.audioRecovery.listRecordings()
+        guard let store = app.store else { return }
+        history = store.recent(limit: 12).map { (stamp: $0.0, text: $0.1) }
+        hubHistory = store.recent(limit: 200).map { (stamp: $0.0, text: $0.1) }
         let s = store.stats()
         stats = (s.count, s.sumChars / 5, s.avgTotal)
+        topApps = s.topApps.map { (name: $0.0, count: $0.1) }
+        activeSnippetCount = s.snippetCount
         if isSearching { reloadSearch() }
+        if isHubSearching { reloadHubSearch() }
     }
 
     func reloadSearch() {
@@ -67,6 +102,15 @@ final class FlowUIModel {
             return
         }
         searchResults = store.search(query: q, limit: 25).map { (stamp: $0.0, text: $0.1) }
+    }
+
+    func reloadHubSearch() {
+        let q = hubSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, let store = app?.store else {
+            hubSearchResults = []
+            return
+        }
+        hubSearchResults = store.search(query: q, limit: 200).map { (stamp: $0.0, text: $0.1) }
     }
 
     private func startLevelPolling() {
@@ -93,7 +137,7 @@ final class FlowUIModel {
     var hasWorkerProfile: Bool = false
     var selectedAsrEngine: String = "profile"
     var isSwitchingEngine: Bool = false
-    var uiLanguagePreference: String = FlowLocalization.preference
+    var uiLanguagePreference: String = FlowLocalization.systemPreference
     var activeLanguage: FlowAppLanguage = FlowLocalization.current
     var hasPermissionWarning: Bool = false
     var selectedHotkey: FlowHotkey = .fn
@@ -127,6 +171,7 @@ final class FlowUIModel {
         activeLanguage = FlowLocalization.current
         selectedHotkey = app.cfg.hotkey
         selectedInputDeviceUID = app.cfg.inputDeviceUID
+        hudPosition = app.cfg.hudPosition
         activeModelID = t.modelID
         isInputHookEnabled = app.isInputHookEnabled
 
@@ -139,6 +184,7 @@ final class FlowUIModel {
         flags = next
         refreshModels()
         refreshAudioDevices()
+        reloadVocabulary()
     }
 
     func refreshAudioDevices() {
@@ -185,6 +231,10 @@ final class FlowUIModel {
         app?.setInputDevice(uid)
     }
 
+    func setHUDPosition(_ position: FlowHUDPosition) {
+        app?.setHUDPosition(position)
+    }
+
     func switchAsrEngine(_ mode: String) {
         app?.switchAsrEngine(mode)
     }
@@ -211,7 +261,127 @@ final class FlowUIModel {
         flags[key] = key == "launch_at_login" ? LaunchAgentManager.isInstalled() : newValue
     }
 
-    // MARK: - Azioni
+    // MARK: - Vocabulary CRUD
+
+    func reloadVocabulary() {
+        guard let app else { return }
+        dictionaryTerms = app.cfg.userDictionary
+        aliasesMap = app.cfg.userAliases
+        let snippets = app.store?.listSnippets() ?? []
+        snippetsList = snippets
+        activeSnippetCount = snippets.count
+    }
+
+    func addDictionaryTerm(_ raw: String) {
+        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, let app else { return }
+        var terms = app.cfg.userDictionary
+        guard !terms.contains(where: { $0.caseInsensitiveCompare(cleaned) == .orderedSame }) else { return }
+        terms.append(cleaned)
+        app.cfg.set("user_dictionary", terms)
+        dictionaryTerms = terms
+    }
+
+    func updateDictionaryTerm(_ oldValue: String, to newValue: String) {
+        let cleaned = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, let app else { return }
+        var terms = app.cfg.userDictionary
+        guard let idx = terms.firstIndex(of: oldValue) else { return }
+        let duplicate = terms.enumerated().contains { offset, existing in
+            offset != idx && existing.caseInsensitiveCompare(cleaned) == .orderedSame
+        }
+        guard !duplicate else { return }
+        terms[idx] = cleaned
+        app.cfg.set("user_dictionary", terms)
+        dictionaryTerms = terms
+    }
+
+    func removeDictionaryTerm(_ term: String) {
+        guard let app else { return }
+        let updated = app.cfg.userDictionary.filter { $0 != term }
+        app.cfg.set("user_dictionary", updated)
+        dictionaryTerms = updated
+    }
+
+    func upsertAlias(spoken: String, replacement: String, replacingOldKey: String? = nil) {
+        let key = spoken.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let val = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty, !val.isEmpty, let app else { return }
+        var updated = app.cfg.userAliases
+        if let replacingOldKey, replacingOldKey.lowercased() != key {
+            updated.removeValue(forKey: replacingOldKey)
+            updated.removeValue(forKey: replacingOldKey.lowercased())
+        }
+        updated[key] = val
+        app.cfg.set("user_aliases", updated)
+        aliasesMap = updated
+    }
+
+    func removeAlias(_ spoken: String) {
+        guard let app else { return }
+        var updated = app.cfg.userAliases
+        updated.removeValue(forKey: spoken)
+        updated.removeValue(forKey: spoken.lowercased())
+        app.cfg.set("user_aliases", updated)
+        aliasesMap = updated
+    }
+
+    func upsertSnippet(phrase: String, replacement: String, replacingOldPhrase: String? = nil) {
+        let p = phrase.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let r = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !p.isEmpty, !r.isEmpty, let store = app?.store else { return }
+        if let replacingOldPhrase, replacingOldPhrase.lowercased() != p {
+            store.deleteSnippet(phrase: replacingOldPhrase)
+        }
+        store.upsertSnippet(phrase: p, replacement: r)
+        reloadVocabulary()
+    }
+
+    func removeSnippet(_ phrase: String) {
+        app?.store?.deleteSnippet(phrase: phrase)
+        reloadVocabulary()
+    }
+
+    func scanSuggestions() {
+        guard let app, let store = app.store, !isScanningSuggestions else { return }
+        isScanningSuggestions = true
+        let existing = app.cfg.userDictionary
+        let aliases = app.cfg.userAliases
+        Task.detached { [weak self] in
+            let transcripts = store.recentTranscripts(limit: 1500)
+            let found = suggestDictionaryTerms(from: transcripts, existing: existing, aliases: aliases)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.suggestionResults = found
+                self.isScanningSuggestions = false
+            }
+        }
+    }
+
+    func approveSuggestion(_ term: String) {
+        addDictionaryTerm(term)
+        suggestionResults.removeAll { $0.term.caseInsensitiveCompare(term) == .orderedSame }
+    }
+
+    func approveAllSuggestions() {
+        guard let app else { return }
+        var terms = app.cfg.userDictionary
+        var seen = Set(terms.map { $0.lowercased() })
+        for suggestion in suggestionResults {
+            if seen.insert(suggestion.term.lowercased()).inserted {
+                terms.append(suggestion.term)
+            }
+        }
+        app.cfg.set("user_dictionary", terms)
+        dictionaryTerms = terms
+        suggestionResults = []
+    }
+
+    // MARK: - Actions
+
+    func toggleHandsFreeRecording() {
+        app?.toggleHandsFreeFromUI()
+    }
 
     func pasteLast() {
         guard let text = history.first?.text else { return }
@@ -229,26 +399,31 @@ final class FlowUIModel {
         }
     }
 
-    func copy(_ text: String) {
+    func copy(_ text: String, silent: Bool = true) {
         app?.paster.stageOnClipboard(text)
-        app?.notify(L10n.s(.copiedTitle), L10n.s(.copiedBody))
+        if !silent {
+            app?.notify(L10n.s(.copiedTitle), L10n.s(.copiedBody))
+        }
     }
 
     func clearHistory() {
         app?.store?.clearHistory()
         searchQuery = ""
+        hubSearchQuery = ""
         reloadHistory()
     }
 
     func freeMemory() { app?.freeMemory() }
-    func openRecoveryAudio() { app?.openRecoveryAudio() }
+    func openRecoveryAudio() { openHub(tab: .audio) }
+    func revealAudioFile(_ url: URL) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     func retranscribeLastAudio() { app?.retranscribeLastAudio() }
+    func retranscribeAudio(_ url: URL) { app?.retranscribeAudio(url) }
     func reset() { app?.emergencyReset() }
-    func openHub() { app?.openHub() }
-    func editDictionary() { app?.editDictionary() }
-    func editAliases() { app?.editAliases() }
-    func editSnippets() { app?.editSnippets() }
-    func suggestDictionary() { app?.suggestDictionary() }
+    func openHub(tab: FlowHubTab = .history) { app?.openHub(tab: tab) }
+    func editDictionary() { app?.openVocabulary(tab: .dictionary) }
+    func editAliases() { app?.openVocabulary(tab: .aliases) }
+    func editSnippets() { app?.openVocabulary(tab: .snippets) }
+    func suggestDictionary() { app?.openVocabulary(tab: .suggestions) }
     func checkForUpdates(manual: Bool = true) { app?.checkForUpdates(manual: manual) }
     func openUpdateRelease() { app?.openUpdateRelease() }
     func dismissUpdateBanner() { availableUpdate = nil }

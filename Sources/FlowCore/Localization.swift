@@ -265,6 +265,64 @@ public enum FlowL10nKey: String, CaseIterable, Sendable {
     case upToDateTitle
     case upToDateBody
     case updateCheckFailedBody
+
+    // Native GUI Redesign (v2.11.0)
+    case tabHome
+    case tabModels
+    case tabSettings
+    case settingsCardDictation
+    case settingsCardTextCommands
+    case settingsCardSystem
+    case stageClickToDictate
+    case stageClickToStop
+    case keycapHold
+    case keycapHandsFree
+    case keycapCancel
+    case hudPositionSection
+    case hudPositionBottomCenter
+    case hudPositionNearCursor
+    case hudPasted
+    case hudCopied
+    case badgeUltraFast
+    case badgeBalanced
+    case badgeHighestAccuracy
+    case badgeEnglishFast
+    case badgeChinesePlus50
+    case badgeLocalMLX
+    case vocabularyWindowTitle
+    case tabDictionary
+    case tabAliases
+    case tabSnippets
+    case tabSuggestions
+    case addButton
+    case doneButton
+    case editButton
+    case deleteButton
+    case dictionaryPlaceholder
+    case aliasSpokenPlaceholder
+    case aliasTargetPlaceholder
+    case snippetTriggerPlaceholder
+    case snippetExpansionPlaceholder
+    case emptyDictionaryHint
+    case emptyAliasesHint
+    case emptySnippetsHint
+    case scanningSuggestions
+    case rescanButton
+    case addAllButton
+    case savedBadge
+    case filterPlaceholder
+    case hubWindowTitle
+    case hubTabHistory
+    case hubTabAudio
+    case hubActiveSnippets
+    case hubRefresh
+    case hubNoAudioYet
+    case hubPlay
+    case hubPause
+    case hubRevealInFinder
+    case hubRetranscribe
+    case hubNoMatchingHistory
+    case hubClearHistoryConfirm
 }
 
 private struct LocalizedEntry: Sendable {
@@ -421,6 +479,17 @@ public enum FlowLocalization: Sendable {
             return string(.modelParakeetV2Name, language: language)
         }
         return descriptor.name
+    }
+
+    public static func modelBadge(for id: FlowModelID, language: FlowAppLanguage = current) -> String {
+        switch id {
+        case .parakeetRedux: return string(.badgeUltraFast, language: language)
+        case .parakeetV3: return string(.badgeBalanced, language: language)
+        case .parakeetUltra: return string(.badgeHighestAccuracy, language: language)
+        case .parakeetV2: return string(.badgeEnglishFast, language: language)
+        case .senseVoice: return string(.badgeChinesePlus50, language: language)
+        case .customProfile: return string(.badgeLocalMLX, language: language)
+        }
     }
 
     // MARK: - Complete 6-language translation table
@@ -669,7 +738,7 @@ public enum FlowLocalization: Sendable {
         case .recentDictations:
             return LocalizedEntry("Recent Dictations", zh: "最近听写", es: "Dictados recientes", fr: "Dictées récentes", de: "Letzte Diktate", it: "Ultime dettature")
         case .paste:
-            return LocalizedEntry("paste", zh: "粘贴", es: "pegar", fr: "coller", de: "einfügen", it: "incolla")
+            return LocalizedEntry("Paste", zh: "粘贴", es: "Pegar", fr: "Coller", de: "Einfügen", it: "Incolla")
         case .copyToClipboard:
             return LocalizedEntry("Copy to clipboard", zh: "复制到剪贴板", es: "Copiar al portapapeles", fr: "Copier dans le presse-papiers", de: "In Zwischenablage kopieren", it: "Copia negli appunti")
         case .copy:
@@ -811,7 +880,7 @@ public enum FlowLocalization: Sendable {
         case .downloadPhaseGeneric:
             return LocalizedEntry("Downloading…", zh: "下载中…", es: "Descargando…", fr: "Téléchargement…", de: "Wird geladen…", it: "Download in corso…")
         case .taglineParakeetUltra:
-            return LocalizedEntry("Highest Parakeet accuracy · ANE", zh: "Parakeet 最高精度 · Neural Engine", es: "Máxima precisión Parakeet · ANE", fr: "Précision Parakeet maximale · ANE", de: "Höchste Parakeet-Genauigkeit · ANE", it: "Massima precisione Parakeet · ANE")
+            return LocalizedEntry("Highest Parakeet accuracy", zh: "Parakeet 最高精度识别", es: "Máxima precisión Parakeet", fr: "Précision Parakeet maximale", de: "Höchste Parakeet-Genauigkeit", it: "Massima precisione Parakeet")
         case .taglineParakeetV3:
             return LocalizedEntry("Balanced speed & accuracy", zh: "速度与精度兼顾", es: "Equilibrio entre velocidad y precisión", fr: "Équilibre vitesse & précision", de: "Balance aus Tempo & Genauigkeit", it: "Equilibrio tra velocità e precisione")
         case .taglineParakeetRedux:
@@ -819,7 +888,7 @@ public enum FlowLocalization: Sendable {
         case .taglineParakeetV2:
             return LocalizedEntry("Fast English-only accuracy", zh: "仅英文高速高精度", es: "Alta velocidad solo en inglés", fr: "Rapide et précis (anglais seul)", de: "Schnell & präzise (nur Englisch)", it: "Massima velocità solo inglese")
         case .taglineSenseVoice:
-            return LocalizedEntry("Compact global multilingual CTC", zh: "支持中文及全球 50+ 语言的轻量模型", es: "Multilingüe compacto (Europa y Asia)", fr: "Multilingue compact (Europe & Asie)", de: "Kompakt & mehrsprachig (EU & Asien)", it: "Multilingua compatto (Europa + Asia)")
+            return LocalizedEntry("Compact global multilingual", zh: "轻量全球多语种识别", es: "Multilingüe compacto global", fr: "Multilingue compact mondial", de: "Kompakt & weltweit mehrsprachig", it: "Multilingua compatto globale")
         case .taglineCustomProfile:
             return LocalizedEntry("Custom local runtime", zh: "自定义本地引擎", es: "Motor local personalizado", fr: "Moteur local personnalisé", de: "Eigene lokale Laufzeit", it: "Runtime locale personalizzato")
         case .langsEuropean25:
@@ -1201,6 +1270,120 @@ public enum FlowLocalization: Sendable {
                 de: "GitHub Releases ist derzeit nicht erreichbar.",
                 it: "Impossibile contattare GitHub Releases in questo momento."
             )
+
+        // Native GUI Redesign (v2.11.0)
+        case .tabHome:
+            return LocalizedEntry("Home", zh: "主页", es: "Inicio", fr: "Accueil", de: "Start", it: "Home")
+        case .tabModels:
+            return LocalizedEntry("Models", zh: "模型", es: "Modelos", fr: "Modèles", de: "Modelle", it: "Modelli")
+        case .tabSettings:
+            return LocalizedEntry("Settings", zh: "设置", es: "Ajustes", fr: "Réglages", de: "Einstellungen", it: "Impostazioni")
+        case .settingsCardDictation:
+            return LocalizedEntry("Dictation", zh: "听写与快捷键", es: "Dictado", fr: "Dictée", de: "Diktat", it: "Dettatura")
+        case .settingsCardTextCommands:
+            return LocalizedEntry("Text & Commands", zh: "文本与指令", es: "Texto y comandos", fr: "Texte et commandes", de: "Text & Befehle", it: "Testo e comandi")
+        case .settingsCardSystem:
+            return LocalizedEntry("System", zh: "系统与语言", es: "Sistema", fr: "Système", de: "System", it: "Sistema")
+        case .stageClickToDictate:
+            return LocalizedEntry("Click mic to dictate", zh: "点击麦克风听写", es: "Pulsa el micro para dictar", fr: "Cliquer pour dicter", de: "Klicken zum Diktieren", it: "Clicca il micro per dettare")
+        case .stageClickToStop:
+            return LocalizedEntry("Click stop or press hotkey to finish", zh: "点击停止或按快捷键结束", es: "Pulsa detener o tu atajo para terminar", fr: "Cliquez sur stop ou votre touche", de: "Klicke Stopp oder die Taste", it: "Clicca stop o ripremi il tasto")
+        case .keycapHold:
+            return LocalizedEntry("Hold", zh: "按住说话", es: "Mantener", fr: "Maintenir", de: "Halten", it: "Tieni")
+        case .keycapHandsFree:
+            return LocalizedEntry("Hands-free", zh: "双击免提", es: "Manos libres", fr: "Mains libres", de: "Freihand", it: "Mani libere")
+        case .keycapCancel:
+            return LocalizedEntry("Cancel", zh: "取消", es: "Cancelar", fr: "Annuler", de: "Abbruch", it: "Annulla")
+        case .hudPositionSection:
+            return LocalizedEntry("Floating HUD position", zh: "悬浮胶囊位置", es: "Posición del HUD", fr: "Position du HUD", de: "HUD-Position", it: "Posizione HUD")
+        case .hudPositionBottomCenter:
+            return LocalizedEntry("Bottom center", zh: "屏幕底部居中", es: "Abajo centrado", fr: "Bas centré", de: "Unten zentriert", it: "In basso al centro")
+        case .hudPositionNearCursor:
+            return LocalizedEntry("Near cursor", zh: "跟随光标附近", es: "Junto al cursor", fr: "Près du curseur", de: "Am Mauszeiger", it: "Vicino al cursore")
+        case .hudPasted:
+            return LocalizedEntry("Pasted", zh: "已粘贴", es: "Pegado", fr: "Collé", de: "Eingefügt", it: "Incollato")
+        case .hudCopied:
+            return LocalizedEntry("Copied", zh: "已复制", es: "Copiado", fr: "Copié", de: "Kopiert", it: "Copiato")
+        case .badgeUltraFast:
+            return LocalizedEntry("Fastest", zh: "极速轻量", es: "Ultrarrápido", fr: "Ultra rapide", de: "Ultraschnell", it: "Velocissimo")
+        case .badgeBalanced:
+            return LocalizedEntry("Balanced", zh: "均衡推荐", es: "Equilibrado", fr: "Équilibré", de: "Ausgewogen", it: "Equilibrato")
+        case .badgeHighestAccuracy:
+            return LocalizedEntry("Highest accuracy", zh: "最高精度", es: "Máxima precisión", fr: "Haute précision", de: "Höchste Präzision", it: "Massima precisione")
+        case .badgeEnglishFast:
+            return LocalizedEntry("English speed", zh: "英文极速", es: "Inglés rápido", fr: "Anglais rapide", de: "Englisch schnell", it: "Inglese rapido")
+        case .badgeChinesePlus50:
+            return LocalizedEntry("Chinese + 50 langs", zh: "中文及 50+ 语言", es: "Chino + 50 idiomas", fr: "Chinois + 50 langues", de: "Chinesisch + 50 Spr.", it: "Cinese + 50 lingue")
+        case .badgeLocalMLX:
+            return LocalizedEntry("Local runtime", zh: "本地自定义引擎", es: "Motor local", fr: "Moteur local", de: "Lokale Laufzeit", it: "Motore locale")
+        case .vocabularyWindowTitle:
+            return LocalizedEntry("Flow Vocabulary", zh: "Flow 词库与短语", es: "Vocabulario de Flow", fr: "Vocabulaire Flow", de: "Flow-Vokabular", it: "Vocabolario Flow")
+        case .tabDictionary:
+            return LocalizedEntry("Dictionary", zh: "词典", es: "Diccionario", fr: "Dictionnaire", de: "Wörterbuch", it: "Dizionario")
+        case .tabAliases:
+            return LocalizedEntry("Aliases", zh: "别名替换", es: "Alias", fr: "Alias", de: "Aliase", it: "Alias")
+        case .tabSnippets:
+            return LocalizedEntry("Snippets", zh: "短语模板", es: "Fragmentos", fr: "Raccourcis", de: "Bausteine", it: "Snippet")
+        case .tabSuggestions:
+            return LocalizedEntry("Suggestions", zh: "智能建议", es: "Sugerencias", fr: "Suggestions", de: "Vorschläge", it: "Suggerimenti")
+        case .addButton:
+            return LocalizedEntry("Add", zh: "添加", es: "Añadir", fr: "Ajouter", de: "Hinzufügen", it: "Aggiungi")
+        case .doneButton:
+            return LocalizedEntry("Done", zh: "完成", es: "Hecho", fr: "Terminé", de: "Fertig", it: "Fatto")
+        case .editButton:
+            return LocalizedEntry("Edit", zh: "编辑", es: "Editar", fr: "Modifier", de: "Bearbeiten", it: "Modifica")
+        case .deleteButton:
+            return LocalizedEntry("Delete", zh: "删除", es: "Eliminar", fr: "Supprimer", de: "Löschen", it: "Elimina")
+        case .dictionaryPlaceholder:
+            return LocalizedEntry("Word, brand, or proper name…", zh: "输入专有名词、品牌或人名…", es: "Palabra, marca o nombre propio…", fr: "Mot, marque ou nom propre…", de: "Wort, Marke oder Eigenname…", it: "Parola, brand o nome proprio…")
+        case .aliasSpokenPlaceholder:
+            return LocalizedEntry("Spoken form (e.g. air)", zh: "口语识别词 (例如 air)", es: "Forma hablada", fr: "Forme dictée", de: "Gesprochen", it: "Forma dettata")
+        case .aliasTargetPlaceholder:
+            return LocalizedEntry("Replaced text (e.g. AIR)", zh: "替换为 (例如 AIR)", es: "Texto final", fr: "Texte remplacé", de: "Ersetzen durch", it: "Testo finale")
+        case .snippetTriggerPlaceholder:
+            return LocalizedEntry("Trigger phrase…", zh: "短语触发词…", es: "Frase clave…", fr: "Expression clé…", de: "Kürzel…", it: "Parola trigger…")
+        case .snippetExpansionPlaceholder:
+            return LocalizedEntry("Expanded text…", zh: "展开后的完整文本…", es: "Texto expandido…", fr: "Texte développé…", de: "Volltext…", it: "Testo esteso…")
+        case .emptyDictionaryHint:
+            return LocalizedEntry("No dictionary words yet. Add names, brands, or technical terms.", zh: "暂无自定义词典，可添加人名、品牌或专业术语。", es: "Aún no hay palabras. Añade nombres, marcas o términos.", fr: "Aucun mot enregistré. Ajoutez noms, marques ou termes.", de: "Noch keine Einträge. Füge Namen oder Fachbegriffe hinzu.", it: "Nessun termine nel dizionario. Aggiungi nomi, brand o termini tecnici.")
+        case .emptyAliasesHint:
+            return LocalizedEntry("No aliases yet. Map misheard words to the exact spelling you want.", zh: "暂无别名规则，可将常见误听词自动替换为指定写法。", es: "Aún no hay alias configurados.", fr: "Aucun alias configuré.", de: "Noch keine Aliase eingerichtet.", it: "Nessun alias configurato.")
+        case .emptySnippetsHint:
+            return LocalizedEntry("No snippets yet. Say a trigger phrase to insert a reusable template.", zh: "暂无短语模板，说出触发词即可插入完整内容。", es: "Aún no hay fragmentos guardados.", fr: "Aucun raccourci texte enregistré.", de: "Noch keine Textbausteine vorhanden.", it: "Nessuno snippet salvato.")
+        case .scanningSuggestions:
+            return LocalizedEntry("Scanning recent transcripts…", zh: "正在分析最近听写记录…", es: "Analizando dictados recientes…", fr: "Analyse de l'historique récent…", de: "Durchsuche letzte Diktate…", it: "Analisi delle trascrizioni recenti…")
+        case .rescanButton:
+            return LocalizedEntry("Rescan", zh: "重新扫描", es: "Reescanear", fr: "Réanalyser", de: "Neu scannen", it: "Analizza di nuovo")
+        case .addAllButton:
+            return LocalizedEntry("Add all", zh: "全部添加", es: "Añadir todos", fr: "Tout ajouter", de: "Alle hinzufügen", it: "Aggiungi tutti")
+        case .savedBadge:
+            return LocalizedEntry("Saved", zh: "已保存", es: "Guardado", fr: "Enregistré", de: "Gespeichert", it: "Salvato")
+        case .filterPlaceholder:
+            return LocalizedEntry("Filter…", zh: "筛选…", es: "Filtrar…", fr: "Filtrer…", de: "Filtern…", it: "Filtra…")
+        case .hubWindowTitle:
+            return LocalizedEntry("Flow Hub", zh: "Flow 中心", es: "Flow Hub", fr: "Flow Hub", de: "Flow Hub", it: "Flow Hub")
+        case .hubTabHistory:
+            return LocalizedEntry("History", zh: "历史记录", es: "Historial", fr: "Historique", de: "Verlauf", it: "Cronologia")
+        case .hubTabAudio:
+            return LocalizedEntry("Recent Audio", zh: "最近录音", es: "Audio reciente", fr: "Audio récent", de: "Letzte Aufnahmen", it: "Audio recenti")
+        case .hubActiveSnippets:
+            return LocalizedEntry("Snippets", zh: "短语模板", es: "Fragmentos", fr: "Raccourcis", de: "Bausteine", it: "Snippet")
+        case .hubRefresh:
+            return LocalizedEntry("Refresh", zh: "刷新", es: "Actualizar", fr: "Actualiser", de: "Aktualisieren", it: "Aggiorna")
+        case .hubNoAudioYet:
+            return LocalizedEntry("No recent audio files stored yet.", zh: "暂无本地保留的录音文件。", es: "No hay grabaciones locales todavía.", fr: "Aucun enregistrement local disponible.", de: "Noch keine lokalen Aufnahmen gespeichert.", it: "Nessun file audio recente salvato.")
+        case .hubPlay:
+            return LocalizedEntry("Play", zh: "播放", es: "Reproducir", fr: "Lire", de: "Abspielen", it: "Riproduci")
+        case .hubPause:
+            return LocalizedEntry("Pause", zh: "暂停", es: "Pausar", fr: "Pause", de: "Pause", it: "Pausa")
+        case .hubRevealInFinder:
+            return LocalizedEntry("Show in Finder", zh: "在访达中显示", es: "Mostrar en Finder", fr: "Afficher dans le Finder", de: "Im Finder zeigen", it: "Mostra nel Finder")
+        case .hubRetranscribe:
+            return LocalizedEntry("Retranscribe", zh: "重新转写", es: "Retranscribir", fr: "Retranscrire", de: "Neu transkribieren", it: "Ritrascrivi")
+        case .hubNoMatchingHistory:
+            return LocalizedEntry("No dictations match this search.", zh: "没有匹配的听写记录。", es: "No hay dictados que coincidan.", fr: "Aucune dictée correspondante.", de: "Keine passenden Diktate gefunden.", it: "Nessuna dettatura trovata.")
+        case .hubClearHistoryConfirm:
+            return LocalizedEntry("Clear all saved dictations?", zh: "确认清空所有历史听写记录？", es: "¿Borrar todo el historial?", fr: "Effacer tout l'historique ?", de: "Gesamten Verlauf löschen?", it: "Cancellare tutta la cronologia?")
         }
     }
 }
@@ -1215,5 +1398,14 @@ public extension FlowHotkey {
         case .rightControl: key = .hotkeyRightControl
         }
         return FlowLocalization.string(key, language: language)
+    }
+}
+
+public extension FlowHUDPosition {
+    func localizedLabel(in language: FlowAppLanguage = FlowLocalization.current) -> String {
+        switch self {
+        case .bottomCenter: return FlowLocalization.string(.hudPositionBottomCenter, language: language)
+        case .nearCursor: return FlowLocalization.string(.hudPositionNearCursor, language: language)
+        }
     }
 }

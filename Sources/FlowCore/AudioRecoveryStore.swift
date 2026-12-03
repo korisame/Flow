@@ -1,4 +1,21 @@
+import AVFoundation
 import Foundation
+
+/// Snapshot metadata for one locally retained recovery recording.
+public struct AudioRecoveryEntry: Sendable, Equatable, Identifiable {
+    public var id: String { url.lastPathComponent }
+    public let url: URL
+    public let createdAt: Date
+    public let durationSeconds: Double
+    public let transcript: String?
+
+    public init(url: URL, createdAt: Date, durationSeconds: Double, transcript: String?) {
+        self.url = url
+        self.createdAt = createdAt
+        self.durationSeconds = durationSeconds
+        self.transcript = transcript
+    }
+}
 
 /// Five recent original recordings, private and durable before recognition.
 /// Audio never enters the history database, logs, or source repository.
@@ -29,6 +46,55 @@ public final class AudioRecoveryStore: @unchecked Sendable {
     }
 
     public var latest: URL? { queue.sync { try? files().first } }
+
+    public func listRecordings() -> [AudioRecoveryEntry] {
+        queue.sync {
+            let urls = (try? files()) ?? []
+            return urls.map { url in
+                let createdAt = Self.parseCreationDate(from: url)
+                let durationSeconds = Self.readDurationSeconds(from: url)
+                let txtURL = url.deletingPathExtension().appendingPathExtension("txt")
+                let transcript = (try? String(contentsOf: txtURL, encoding: .utf8))?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let nonEmptyTranscript = (transcript?.isEmpty == false) ? transcript : nil
+                return AudioRecoveryEntry(
+                    url: url,
+                    createdAt: createdAt,
+                    durationSeconds: durationSeconds,
+                    transcript: nonEmptyTranscript
+                )
+            }
+        }
+    }
+
+    private static func parseCreationDate(from url: URL) -> Date {
+        let stem = url.lastPathComponent
+        if stem.hasPrefix("recording-") {
+            let afterPrefix = stem.dropFirst("recording-".count)
+            if let dash = afterPrefix.firstIndex(of: "-"),
+               let epoch = Double(afterPrefix[..<dash]),
+               epoch > 0 {
+                return Date(timeIntervalSince1970: epoch)
+            }
+        }
+        if let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey]),
+           let date = vals.contentModificationDate {
+            return date
+        }
+        return Date()
+    }
+
+    private static func readDurationSeconds(from url: URL) -> Double {
+        if let file = try? AVAudioFile(forReading: url),
+           file.processingFormat.sampleRate > 0 {
+            return Double(file.length) / file.processingFormat.sampleRate
+        }
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+           let size = attrs[.size] as? Int64 {
+            return Double(max(0, size - 44)) / (16_000.0 * 4.0)
+        }
+        return 0
+    }
 
     @discardableResult
     public func save(_ samples: [Float]) throws -> URL {

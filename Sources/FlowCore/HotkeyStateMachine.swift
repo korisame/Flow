@@ -77,6 +77,7 @@ public struct HotkeyStateMachine: Sendable, Equatable {
     public enum Action: Sendable, Equatable {
         case none
         case startRecording
+        case startHandsFree
         case scheduleDeferredStop(delay: Double)
         case promoteToHandsFree
         case stopRecording(requestedAt: Double, trigger: String)
@@ -160,6 +161,22 @@ public struct HotkeyStateMachine: Sendable, Equatable {
         guard mode != .idle else { return false }
         mode = .idle
         return true
+    }
+
+    public mutating func toggleHandsFree(at now: Double) -> Action {
+        switch mode {
+        case .idle:
+            mode = .handsFree
+            fnHeld = false
+            pressStartedAt = now
+            return .startHandsFree
+        case .handsFree, .pushToTalk, .deferredStop:
+            mode = .idle
+            fnHeld = false
+            return .stopHandsFree(requestedAt: now, trigger: "ui_toggle")
+        case .externalRecording:
+            return .none
+        }
     }
 
     public mutating func reset() {

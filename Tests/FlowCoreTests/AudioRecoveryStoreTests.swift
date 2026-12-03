@@ -44,4 +44,25 @@ final class AudioRecoveryStoreTests: XCTestCase {
         XCTAssertEqual(store.latest, saved)
         XCTAssertThrowsError(try store.saveTranscript("Reject unrelated path", for: directory.appendingPathComponent("unrelated.wav")))
     }
+
+    func testListRecordingsOrdersNewestFirstWithDurationsAndTranscripts() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("FlowAudioTest-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AudioRecoveryStore(directory: directory, limit: 5)
+        let samplesHalfSecond = [Float](repeating: 0.1, count: 8_000)
+        let first = try store.save(samplesHalfSecond)
+        try store.saveTranscript("First utterance", for: first)
+        Thread.sleep(forTimeInterval: 0.01)
+        let samplesOneSecond = [Float](repeating: -0.1, count: 16_000)
+        let second = try store.save(samplesOneSecond)
+
+        let list = store.listRecordings()
+        XCTAssertEqual(list.count, 2)
+        XCTAssertEqual(list[0].url, second)
+        XCTAssertEqual(list[0].durationSeconds, 1.0, accuracy: 0.05)
+        XCTAssertNil(list[0].transcript)
+        XCTAssertEqual(list[1].url, first)
+        XCTAssertEqual(list[1].durationSeconds, 0.5, accuracy: 0.05)
+        XCTAssertEqual(list[1].transcript, "First utterance")
+    }
 }

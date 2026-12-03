@@ -1,19 +1,87 @@
 import FlowCore
 import SwiftUI
 
-/// Linguaggio visivo di Flow, allineato a Claude Usage Bar:
-/// materiale di sistema, accenti caldi, tipografia rounded, animazioni molleggiate.
+/// Tabs for the main menu bar popover.
+enum FlowPanelTab: String, CaseIterable, Identifiable {
+    case home, models, settings
+    var id: String { rawValue }
+
+    func title(in lang: FlowAppLanguage) -> String {
+        switch self {
+        case .home: return L10n.s(.tabHome, lang: lang)
+        case .models: return L10n.s(.tabModels, lang: lang)
+        case .settings: return L10n.s(.tabSettings, lang: lang)
+        }
+    }
+}
+
+/// Tabs for the native SwiftUI Vocabulary Editor window.
+enum VocabularyTab: String, CaseIterable, Identifiable {
+    case dictionary, aliases, snippets, suggestions
+    var id: String { rawValue }
+
+    func title(in lang: FlowAppLanguage) -> String {
+        switch self {
+        case .dictionary: return L10n.s(.tabDictionary, lang: lang)
+        case .aliases: return L10n.s(.tabAliases, lang: lang)
+        case .snippets: return L10n.s(.tabSnippets, lang: lang)
+        case .suggestions: return L10n.s(.tabSuggestions, lang: lang)
+        }
+    }
+}
+
+/// Tabs for the native Flow Hub window.
+enum FlowHubTab: String, CaseIterable, Identifiable {
+    case history, audio
+    var id: String { rawValue }
+
+    func title(in lang: FlowAppLanguage) -> String {
+        switch self {
+        case .history: return L10n.s(.hubTabHistory, lang: lang)
+        case .audio: return L10n.s(.hubTabAudio, lang: lang)
+        }
+    }
+}
+
+/// Micro-confirmation badge shown briefly in the HUD on completed delivery.
+enum FlowHUDFeedback: String, Sendable, Equatable {
+    case pasted, copied
+}
+
+/// Unified Flow visual tokens: single warm coral brand accent plus pure semantic states,
+/// adaptive Light & Dark contrast surfaces, rounded typography, and physical keycaps.
 enum FlowTheme {
-    static let accent  = Color(red: 0.85, green: 0.47, blue: 0.34)   // coral
-    static let live    = Color(red: 0.94, green: 0.30, blue: 0.33)   // rosso registrazione
-    static let ready   = Color(red: 0.18, green: 0.80, blue: 0.66)   // teal
-    static let think   = Color(red: 0.52, green: 0.60, blue: 0.98)   // indaco elaborazione
-    static let warn    = Color(red: 0.96, green: 0.72, blue: 0.31)
+    static let accent  = Color(red: 0.87, green: 0.44, blue: 0.32)   // Flow coral
+    static let live    = Color(red: 0.94, green: 0.29, blue: 0.32)   // recording red
+    static let ready   = Color(red: 0.18, green: 0.74, blue: 0.48)   // Apple green
+    static let think   = accent                                      // keep processing in brand coral
+    static let warn    = Color(red: 0.95, green: 0.67, blue: 0.22)   // warning amber
 
-    static let track = Color.primary.opacity(0.16)
-    static let barTrack = Color.primary.opacity(0.28)
+    static func cardFill(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.055) : Color.white.opacity(0.82)
+    }
 
-    /// Colore e simbolo per ogni stato della pipeline.
+    static func cardStroke(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.10)
+    }
+
+    static func controlFill(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.085) : Color.black.opacity(0.065)
+    }
+
+    static func controlStroke(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.11)
+    }
+
+    static func keycapFill(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.11) : Color.white.opacity(0.96)
+    }
+
+    static func keycapStroke(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.20)
+    }
+
+    /// Semantic state color, SF Symbol, and localized label for pipeline stages.
     static func look(
         for state: FlowState,
         language: FlowAppLanguage = FlowLocalization.current
@@ -23,7 +91,7 @@ enum FlowTheme {
         case .idle:         (ready, "mic.fill", L10n.s(.stateReady, lang: language))
         case .recording:    (live, "mic.fill", L10n.s(.stateListening, lang: language))
         case .handsFree:    (live, "infinity", L10n.s(.stateHandsFree, lang: language))
-        case .transcribing: (think, "waveform", L10n.s(.stateTranscribing, lang: language))
+        case .transcribing: (accent, "waveform", L10n.s(.stateTranscribing, lang: language))
         case .cleaning:     (accent, "sparkles", L10n.s(.statePolishing, lang: language))
         }
     }
@@ -35,9 +103,14 @@ enum FlowTheme {
         if m > 0 { return "\(m)m \(sec)s" }
         return "\(sec)s"
     }
+
+    static func clockDuration(_ seconds: TimeInterval) -> String {
+        let s = max(0, Int(seconds.rounded()))
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
 }
 
-/// Stati della pipeline, mappati sulle stringhe usate dall'AppDelegate.
+/// Pipeline state mapped cleanly from legacy state tokens.
 enum FlowState: String, Sendable, Equatable {
     case loading, idle, recording, handsFree, transcribing, cleaning
 
@@ -56,7 +129,7 @@ enum FlowState: String, Sendable, Equatable {
     var isBusy: Bool { self == .transcribing || self == .cleaning || self == .loading }
 }
 
-// MARK: - Componenti condivisi
+// MARK: - Shared Controls
 
 struct SoftButtonStyle: ButtonStyle {
     var tint: Color
@@ -64,11 +137,15 @@ struct SoftButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5.5)
             .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(tint.opacity(configuration.isPressed ? 0.34 : (prominent ? 0.22 : 0.14)))
+                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                    .fill(tint.opacity(configuration.isPressed ? 0.30 : (prominent ? 0.20 : 0.12)))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                    .strokeBorder(tint.opacity(prominent ? 0.28 : 0.14), lineWidth: 0.75)
             )
             .foregroundStyle(tint)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
@@ -77,6 +154,7 @@ struct SoftButtonStyle: ButtonStyle {
 }
 
 struct Chip: View {
+    @Environment(\.colorScheme) private var scheme
     let label: String
     let selected: Bool
     var tint: Color = FlowTheme.accent
@@ -86,19 +164,249 @@ struct Chip: View {
         Button(action: action) {
             Text(label)
                 .font(.system(size: 10.5, weight: selected ? .semibold : .regular))
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 8.5)
                 .padding(.vertical, 4)
-                .background(Capsule().fill(selected ? tint.opacity(0.22) : Color.primary.opacity(0.06)))
-                .overlay(Capsule().strokeBorder(selected ? tint.opacity(0.5) : .clear, lineWidth: 1))
-                .foregroundStyle(selected ? tint : .secondary)
+                .background(
+                    Capsule().fill(selected ? tint.opacity(scheme == .dark ? 0.22 : 0.16) : FlowTheme.controlFill(for: scheme))
+                )
+                .overlay(
+                    Capsule().strokeBorder(selected ? tint.opacity(0.55) : FlowTheme.controlStroke(for: scheme), lineWidth: 0.75)
+                )
+                .foregroundStyle(selected ? tint : .primary.opacity(0.78))
         }
         .buttonStyle(.plain)
         .animation(.snappy(duration: 0.2), value: selected)
     }
 }
 
-/// Interruttore compatto: riga cliccabile con pallino animato.
+/// Segmented control shared across the Popover, Vocabulary Editor, and Flow Hub.
+struct FlowSegmentedTabs<Tab: Identifiable & Hashable>: View {
+    @Environment(\.colorScheme) private var scheme
+    let tabs: [Tab]
+    @Binding var selection: Tab
+    let label: (Tab) -> String
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(tabs) { tab in
+                let isSelected = selection == tab
+                Button {
+                    withAnimation(.snappy(duration: 0.22)) {
+                        selection = tab
+                    }
+                } label: {
+                    Text(label(tab))
+                        .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5.5)
+                        .padding(.horizontal, 8)
+                        .background {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                                    .fill(scheme == .dark ? Color.white.opacity(0.14) : Color.white)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                                            .strokeBorder(FlowTheme.controlStroke(for: scheme), lineWidth: 0.75)
+                                    )
+                                    .shadow(color: .black.opacity(scheme == .dark ? 0.25 : 0.08), radius: 2, y: 1)
+                            }
+                        }
+                        .foregroundStyle(isSelected ? .primary : .secondary)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(FlowTheme.controlFill(for: scheme))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(FlowTheme.controlStroke(for: scheme), lineWidth: 0.75)
+                )
+        )
+    }
+}
+
+/// Physical macOS keycap pill for keyboard shortcuts in the Home stage.
+struct KeycapBadge: View {
+    @Environment(\.colorScheme) private var scheme
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+            .padding(.horizontal, 5.5)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(FlowTheme.keycapFill(for: scheme))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(FlowTheme.keycapStroke(for: scheme), lineWidth: 0.85)
+            )
+            .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.10), radius: 0.5, y: 1)
+            .foregroundStyle(.primary.opacity(0.88))
+    }
+}
+
+/// Copy icon button that confirms locally with a 1.2s green checkmark instead of spawning a system banner.
+struct CopyIconButton: View {
+    @Environment(\.colorScheme) private var scheme
+    var icon: String = "doc.on.clipboard"
+    var fontSize: CGFloat = 10
+    var padding: CGFloat = 7
+    var withSurface: Bool = true
+    let help: String
+    let action: () -> Void
+
+    @State private var copied = false
+    @State private var resetTask: Task<Void, Never>?
+
+    var body: some View {
+        Button {
+            action()
+            copied = true
+            resetTask?.cancel()
+            resetTask = Task {
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                guard !Task.isCancelled else { return }
+                copied = false
+            }
+        } label: {
+            Image(systemName: copied ? "checkmark" : icon)
+                .font(.system(size: fontSize, weight: .semibold))
+                .foregroundStyle(copied ? FlowTheme.ready : .secondary)
+                .frame(width: fontSize + 4, height: fontSize + 4)
+                .padding(padding)
+                .background {
+                    if withSurface {
+                        RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                            .fill(copied ? FlowTheme.ready.opacity(0.14) : FlowTheme.cardFill(for: scheme))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                    .strokeBorder(
+                                        copied ? FlowTheme.ready.opacity(0.38) : FlowTheme.cardStroke(for: scheme),
+                                        lineWidth: 0.75
+                                    )
+                            )
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .animation(.snappy(duration: 0.2), value: copied)
+        .help(help)
+    }
+}
+
+/// Compact horizontal metrics strip replacing heavy stat boxes.
+struct StatsStrip: View {
+    @Environment(\.colorScheme) private var scheme
+    let count: Int
+    let words: Int
+    let avgSeconds: Double
+    let lang: FlowAppLanguage
+
+    private var formattedWords: String {
+        words > 999 ? String(format: "%.1fk", Double(words) / 1000.0) : "\(words)"
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            metric(
+                icon: "text.quote",
+                value: "\(count)",
+                label: L10n.s(.tileDictations, lang: lang)
+            )
+            divider
+            metric(
+                icon: "character.textbox",
+                value: formattedWords,
+                label: L10n.s(.tileWords, lang: lang)
+            )
+            divider
+            metric(
+                icon: "bolt",
+                value: String(format: "%.1fs", avgSeconds),
+                label: L10n.s(.tileAvg, lang: lang)
+            )
+        }
+        .padding(.vertical, 7.5)
+        .padding(.horizontal, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(FlowTheme.cardFill(for: scheme))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(FlowTheme.cardStroke(for: scheme), lineWidth: 0.75)
+                )
+        )
+    }
+
+    private func metric(icon: String, value: String, label: String) -> some View {
+        HStack(spacing: 5.5) {
+            Image(systemName: icon)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(value)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                Text(label)
+                    .font(.system(size: 9))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(FlowTheme.cardStroke(for: scheme))
+            .frame(width: 1, height: 22)
+    }
+}
+
+/// Thematic card container used to group controls in Settings.
+struct SettingsCard<Content: View>: View {
+    @Environment(\.colorScheme) private var scheme
+    let title: String
+    let icon: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(FlowTheme.accent)
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+            }
+            content()
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(FlowTheme.cardFill(for: scheme))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(FlowTheme.cardStroke(for: scheme), lineWidth: 0.75)
+                )
+        )
+    }
+}
+
+/// Compact clickable toggle row with adaptive Light/Dark contrast.
 struct SwitchRow: View {
+    @Environment(\.colorScheme) private var scheme
     let title: String
     let subtitle: String?
     let isOn: Bool
@@ -110,18 +418,18 @@ struct SwitchRow: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.system(size: 11.5, weight: .medium))
                     if let subtitle {
-                        Text(subtitle).font(.system(size: 9.5)).foregroundStyle(.tertiary)
+                        Text(subtitle).font(.system(size: 9.5)).foregroundStyle(.secondary)
                     }
                 }
                 Spacer(minLength: 6)
                 ZStack(alignment: isOn ? .trailing : .leading) {
                     Capsule()
-                        .fill(isOn ? FlowTheme.ready.opacity(0.55) : Color.primary.opacity(0.14))
+                        .fill(isOn ? FlowTheme.accent : (scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.16)))
                         .frame(width: 28, height: 16)
                     Circle()
                         .fill(.white)
                         .frame(width: 12, height: 12)
-                        .shadow(radius: 1, y: 0.5)
+                        .shadow(color: .black.opacity(0.20), radius: 1, y: 0.5)
                         .padding(.horizontal, 2)
                 }
                 .frame(width: 28, height: 16)
@@ -134,49 +442,23 @@ struct SwitchRow: View {
     }
 }
 
-struct InfoTile: View {
-    let icon: String
-    let label: String
-    let value: String
-    let tint: Color
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 16)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(label.uppercased())
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                Text(value)
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(.quaternary.opacity(0.3)))
-    }
-}
-
-/// Sfondo del pannello: materiale di sistema piu' un velo caldo.
+/// Panel & window background: native material with subtle warm coral glow.
 struct FlowBackdrop: View {
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
         ZStack {
-            Rectangle().fill(.ultraThinMaterial)
-            LinearGradient(colors: [FlowTheme.accent.opacity(0.10), .clear, FlowTheme.think.opacity(0.07)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            Rectangle().fill(scheme == .dark ? .ultraThinMaterial : .regularMaterial)
+            LinearGradient(
+                colors: [FlowTheme.accent.opacity(scheme == .dark ? 0.09 : 0.05), .clear],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
         }
     }
 }
 
-/// Layout a capo automatico per i chip.
+/// Automatic wrapping horizontal layout for filter/setting chips.
 struct FlowWrap: Layout {
     var spacing: CGFloat = 5
 
@@ -207,4 +489,3 @@ struct FlowWrap: Layout {
         }
     }
 }
-

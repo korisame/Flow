@@ -1,5 +1,21 @@
 import Foundation
 
+/// Preferred screen anchor for the floating status HUD pill.
+public enum FlowHUDPosition: String, CaseIterable, Codable, Sendable, Identifiable {
+    case bottomCenter = "bottom_center"
+    case nearCursor = "near_cursor"
+
+    public var id: String { rawValue }
+
+    public static func normalized(_ raw: String?) -> FlowHUDPosition {
+        guard let clean = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              let matched = FlowHUDPosition(rawValue: clean) else {
+            return .bottomCenter
+        }
+        return matched
+    }
+}
+
 /// Thread-safe configuration store backed by ~/.flow/config.json (or a custom URL for tests).
 public final class FlowConfig: @unchecked Sendable {
     public static var flowDir: URL {
@@ -38,6 +54,7 @@ public final class FlowConfig: @unchecked Sendable {
             "ui_language": FlowLocalization.systemPreference,
             "hotkey": FlowHotkey.fn.rawValue,
             "input_device_uid": FlowAudioDevices.systemDefaultUID,
+            "hud_position": FlowHUDPosition.bottomCenter.rawValue,
             "duck_audio_while_recording": true,
             "check_updates": true,
             "onboarding_completed": false,
@@ -171,6 +188,7 @@ public final class FlowConfig: @unchecked Sendable {
         return raw.isEmpty ? FlowAudioDevices.systemDefaultUID : raw
     }
     public var duckAudioWhileRecording: Bool { bool("duck_audio_while_recording", default: true) }
+    public var hudPosition: FlowHUDPosition { FlowHUDPosition.normalized(string("hud_position")) }
     public var checkUpdates: Bool { bool("check_updates", default: true) }
 
     public var preferredAsrEngine: String {

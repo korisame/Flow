@@ -39,7 +39,7 @@ Verifies the SHA-256 checksum, installs `/Applications/FlowSwift.app`, clears ma
 
 ### Option 3: Direct DMG Download
 
-Download **`Flow-2.10.0-arm64.dmg`** from [GitHub Releases](https://github.com/korisame/Flow/releases/latest), drag `FlowSwift.app` into `Applications`, and clear macOS quarantine once (this open-source release is ad-hoc signed without a paid Apple Developer ID certificate):
+Download **`Flow-2.11.0-arm64.dmg`** from [GitHub Releases](https://github.com/korisame/Flow/releases/latest), drag `FlowSwift.app` into `Applications`, and clear macOS quarantine once (this open-source release is ad-hoc signed without a paid Apple Developer ID certificate):
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/FlowSwift.app
@@ -55,21 +55,29 @@ On first launch, Flow automatically matches your macOS language (**English, 简�
   <table>
     <tr>
       <td align="center" width="50%">
-        <img src="docs/assets/panel.png" alt="Flow menu bar panel" width="380" />
+        <img src="docs/assets/panel.png" alt="Flow 3-tab menu bar panel" width="380" />
         <br />
-        <sub><strong>Menu bar control center</strong> — live waveform, stats, history search, and instant paste/copy</sub>
+        <sub><strong>3-Tab Control Center</strong>: clickable mic trigger with keycap shortcuts, organic waveform, hairline stats, and searchable history with inline copy confirmation</sub>
       </td>
       <td align="center" width="50%">
         <img src="docs/assets/models.png" alt="Built-in CoreML model selector" width="380" />
         <br />
-        <sub><strong>1-click Model Selector</strong> — download, switch live, or clear model cache</sub>
+        <sub><strong>1-Click Model Selector</strong>: clear capability badges, instant download progress, live switching, and cache cleanup</sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <img src="docs/assets/hub.png" alt="Native Flow Hub window" width="380" />
+        <br />
+        <sub><strong>Native Flow Hub & Vocabulary Editor</strong>: searchable dictation history, top apps, local audio playback + retranscription, and interactive Dictionary/Aliases/Snippets CRUD</sub>
+      </td>
+      <td align="center" width="50%">
+        <img src="docs/assets/hud.png" alt="Flow Dynamic Island HUD pill" width="380" />
+        <br />
+        <sub><strong>Dynamic Island HUD</strong>: anchors at bottom-center or near the cursor with organic live waveform, live preview, and 0.8s Pasted/Copied confirmation</sub>
       </td>
     </tr>
   </table>
-  <br />
-  <img src="docs/assets/hud.png" alt="Flow floating HUD pill" width="430" />
-  <br />
-  <sub><strong>Floating HUD pill</strong> — subtle dark glass status near your cursor with live preview on Parakeet models</sub>
 </div>
 
 ### Pick the right model for your Mac
@@ -78,11 +86,11 @@ No Python or terminal setup needed. Flow downloads CoreML models natively from H
 
 | Model | Size | RAM | Languages | Strengths |
 |---|---:|---:|---|---|
-| **Parakeet Ultra** *(recommended on 16 GB+)* | ~595 MB | 16 GB+ | 25 European langs | Highest Parakeet accuracy + live preview on ANE |
+| **Parakeet Ultra** *(recommended on 16 GB+)* | ~595 MB | 16 GB+ | 25 European langs | Highest accuracy + live preview on Apple Neural Engine |
 | **Parakeet v3** | ~425 MB | 8 GB+ | 25 European langs | Fast everyday balance of speed & quality + live preview |
 | **Parakeet Redux** *(recommended on 8 GB)* | ~180 MB | 8 GB+ | 25 European langs | Ultra-light 2-bit weights, near-instant load + live preview |
 | **Parakeet v2 (English)** | ~425 MB | 8 GB+ | English only | Fastest CoreML accuracy for English-only workflows |
-| **SenseVoice Small** | ~250 MB | 8 GB+ | 50+ (EU & Asia) | Compact CTC coverage for European + Asian languages |
+| **SenseVoice Small** | ~250 MB | 8 GB+ | 50+ (EU & Asia) | Compact multilingual model covering Chinese + European/Asian languages |
 | **Custom Local MLX Profile** *(power users)* | custom | 16 GB+ | 99 languages | Run local MLX Whisper (e.g. Large v3 6-bit) via `asr-profile.json` |
 
 ---
@@ -99,6 +107,8 @@ No Python or terminal setup needed. Flow downloads CoreML models natively from H
 
 ### Everyday dictation polish
 
+- **Native SwiftUI desktop UI**: Predictable 3-tab popover (**Home | Models | Settings**) with adaptive Light/Dark contrast, unified Flow coral accent, clickable mic stage with physical keycap hints, compact stats strip, grouped Settings cards, interactive Vocabulary Editor window (Dictionary, Aliases, Snippets, Auto-Suggestions), and native Flow Hub with built-in playback for your 5 retained recordings.
+- **Dynamic Island HUD & micro-feedback**: Choose between bottom-center or near-cursor placement, watch the organic acoustic waveform, and get a clean `0.8s` **Pasted** / **Copied** pill confirmation (plus inline green copy checkmarks without noisy notification banners).
 - **6-language native experience**: Auto-detects **English, 简体中文, Español, Français, Deutsch, and Italiano** from macOS (with live in-app switching, localized `.lproj` permission prompts, and Chinese-aware `SenseVoice Small` default recommendation).
 - **Customizable hotkeys & hardware controls**: Trigger dictation with **Fn**, **Right ⌥**, **Right ⌘**, or **Right ⌃** (ideal for external/mechanical keyboards), pick a dedicated CoreAudio **Microphone** (preventing Bluetooth AirPods HFP degradation), and automatically duck music/video audio while recording.
 - **Fast capture & speech polish**: Adaptive `40–250ms` tail capture so final syllables never clip, double-tap for hands-free mode, **Esc** anytime to cancel, plus false-start/function-word stutter cleanup and smarter dictionary matching for Parakeet Ultra.
@@ -129,17 +139,20 @@ To build a public ad-hoc signed `.dmg` with `SHA256SUMS.txt`:
 
 Advanced users running external MLX Whisper workers can see [local speech profiles](docs/local-speech-profiles.md) and [RECOVERY.md](RECOVERY.md).
 
-## Validation Summary (`2.10.0`)
+## Validation Summary (`2.11.0`)
 
 - Compiles all four targets (`FlowCore`, `FlowCLI`, `FlowApp`, `FlowCoreTests`) cleanly under `.swiftLanguageMode(.v6)` with `FluidAudio 0.18.5` in both debug and release builds, with `plutil -lint` verified on `Info.plist` and all 6 `.lproj/InfoPlist.strings` bundles.
-- `swift test -j 2`: **99 Swift unit tests passed**, 0 failures (`1` env-gated integration test `TranscriberLifecycleIntegrationTests` skipped unless `FLOW_ASR_QA_AUDIO` is provided; `100` total executed).
-- Python unit tests (`-B -m unittest discover -s Tests/FlowCoreTests`): **25 tests passed**.
-- Note: UI screenshots above and animated `demo.gif` preview card were rendered cleanly from Flow's dark theme and views with demo text; physical microphone capture and foreground Accessibility paste are exercised in interactive desktop sessions.
+- `swift test -j 2`: **101 Swift unit tests passed**, 0 failures (`1` env-gated integration test `TranscriberLifecycleIntegrationTests` skipped unless `FLOW_ASR_QA_AUDIO` is provided; `102` total executed).
+- Python unit tests: **25 tests passed** in the local MLX speech runtime (`7` executed with `2` skipped on stock macOS Python without optional MLX/soundfile deps).
+- Note: UI screenshots above and animated `demo.gif` were rendered directly from Flow's SwiftUI views with sample data; physical microphone capture and foreground Accessibility paste are exercised in interactive desktop sessions.
 
 ---
 
 <details>
-<summary><strong>Release History (v2.9.0 – v2.5.2)</strong></summary>
+<summary><strong>Release History (v2.10.0 to v2.5.2)</strong></summary>
+
+### 2.10.0
+- Added customizable dictation hotkeys (`Fn`, `Right ⌥`, `Right ⌘`, `Right ⌃`), CoreAudio microphone selector, automatic media ducking, 6-language voice snippet triggers, 24-hour GitHub update checker, Parakeet Ultra dictionary/stutter polish, `FluidAudio 0.18.5`, animated `demo.gif`, and automated tag-based DMG releases.
 
 ### 2.9.0
 - Added native **6-language localization** (**English, 简体中文, Español, Français, Deutsch, Italiano**) with automatic macOS language detection, instant in-app switching, `.lproj/InfoPlist.strings` system prompts, Chinese-aware `SenseVoice Small` default recommendation, and expanded multilingual verbal commands/fillers.

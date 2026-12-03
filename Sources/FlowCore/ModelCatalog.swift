@@ -61,7 +61,7 @@ public enum FlowModelCatalog {
         FlowModelDescriptor(
             id: .parakeetUltra,
             name: "Parakeet Ultra",
-            tagline: "Highest Parakeet accuracy · ANE",
+            tagline: "Highest Parakeet accuracy",
             languages: "25 European languages",
             approxDownloadMB: 595,
             recommendedMinRAMGB: 16,
@@ -97,7 +97,7 @@ public enum FlowModelCatalog {
         FlowModelDescriptor(
             id: .senseVoice,
             name: "SenseVoice Small",
-            tagline: "Compact global multilingual CTC",
+            tagline: "Compact global multilingual",
             languages: "50+ languages (EU & Asia)",
             approxDownloadMB: 250,
             recommendedMinRAMGB: 8,

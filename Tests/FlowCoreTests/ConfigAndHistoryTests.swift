@@ -26,6 +26,7 @@ final class ConfigAndHistoryTests: XCTestCase {
         XCTAssertTrue(fresh.bool("live_preview", default: false))
         XCTAssertTrue(fresh.bool("keep_cleanup_warm", default: false))
         XCTAssertTrue(fresh.bool("free_model_idle", default: false))
+        XCTAssertEqual(fresh.hudPosition, .bottomCenter)
         XCTAssertTrue(fresh.userAliases.isEmpty)
 
         // Legacy config with obsolete keys & old backend/model labels
@@ -65,6 +66,12 @@ final class ConfigAndHistoryTests: XCTestCase {
 
         migrated.set("preferred_asr_engine", "bogus")
         XCTAssertEqual(migrated.preferredAsrEngine, "profile")
+
+        XCTAssertEqual(FlowHUDPosition.normalized("near_cursor"), .nearCursor)
+        XCTAssertEqual(FlowHUDPosition.normalized("invalid_pos"), .bottomCenter)
+        migrated.set("hud_position", FlowHUDPosition.nearCursor.rawValue)
+        let reloaded = FlowConfig(configURL: configURL)
+        XCTAssertEqual(reloaded.hudPosition, .nearCursor)
     }
 
     func testHistoryDBSnippetsLifecycleAndSearch() throws {

@@ -2,12 +2,10 @@ import FlowCore
 import SwiftUI
 
 /// Main Flow popover panel opened from the menu bar item.
+/// Uses a predictable 3-tab layout (Home | Models | Settings) to stay compact on any Mac screen.
 struct FlowPanelView: View {
+    @Environment(\.colorScheme) private var scheme
     @Bindable var model: FlowUIModel
-
-    @State private var showSettings = false
-    @State private var showModels = false
-    @State private var showHistory = false
 
     private var lang: FlowAppLanguage { model.activeLanguage }
     private var look: (color: Color, symbol: String, label: String) {
@@ -15,42 +13,65 @@ struct FlowPanelView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 13) {
+        VStack(alignment: .leading, spacing: 11) {
             header
             if let update = model.availableUpdate { updateBanner(update) }
             if model.needsPermission { permissionBanner }
-            stage
-            tiles
-            historySection
-            modelsSection
-            settingsSection
+
+            FlowSegmentedTabs(tabs: FlowPanelTab.allCases, selection: $model.selectedTab) { tab in
+                tab.title(in: lang)
+            }
+            .onChange(of: model.selectedTab) { _, tab in
+                if tab == .models { model.refreshModels() }
+                if tab == .settings { model.refreshAudioDevices() }
+            }
+
+            Group {
+                switch model.selectedTab {
+                case .home: homeTab
+                case .models: modelsTab
+                case .settings: settingsTab
+                }
+            }
+            .frame(height: 392, alignment: .top)
+
             footer
         }
-        .padding(16)
-        .frame(width: 380)
+        .padding(15)
+        .frame(width: 392)
         .background(FlowBackdrop().ignoresSafeArea())
-        .animation(.smooth(duration: 0.3), value: model.state)
+        .animation(.smooth(duration: 0.25), value: model.state)
     }
 
     // MARK: - Header
 
     private var header: some View {
-        HStack(spacing: 10) {
-            FlowMark(tint: look.color, active: model.state.isLive)
-                .frame(width: 28, height: 28)
+        let dotColor: Color = model.needsPermission
+            ? FlowTheme.warn
+            : (model.state == .idle ? FlowTheme.ready : look.color)
+        let statusText: String = (model.state == .idle && !model.needsPermission)
+            ? model.asrDisplayName
+            : model.statusLine
+
+        return HStack(spacing: 10) {
+            FlowMark(
+                tint: model.state.isLive ? FlowTheme.live : (model.needsPermission ? FlowTheme.warn : FlowTheme.accent),
+                active: model.state.isLive
+            )
+            .frame(width: 28, height: 28)
 
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text("Flow").font(.system(size: 14, weight: .semibold))
                     Text(APP_VERSION)
                         .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Capsule().fill(FlowTheme.accent.opacity(0.18)))
+                        .padding(.horizontal, 6).padding(.vertical, 1.5)
+                        .background(Capsule().fill(FlowTheme.accent.opacity(scheme == .dark ? 0.18 : 0.14)))
                         .foregroundStyle(FlowTheme.accent)
                 }
                 HStack(spacing: 5) {
-                    Circle().fill(look.color).frame(width: 5, height: 5)
-                    Text(model.statusLine)
+                    Circle().fill(dotColor).frame(width: 5.5, height: 5.5)
+                    Text(statusText)
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -63,9 +84,18 @@ struct FlowPanelView: View {
             Button { model.openHub() } label: {
                 Image(systemName: "chart.bar.doc.horizontal")
                     .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(FlowTheme.controlFill(for: scheme))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(FlowTheme.controlStroke(for: scheme), lineWidth: 0.75)
+                            )
+                    )
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
             .help(L10n.s(.openFlowHub, lang: lang))
         }
     }
@@ -89,17 +119,21 @@ struct FlowPanelView: View {
             Button { model.dismissUpdateBanner() } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(FlowTheme.ready.opacity(0.8))
+                    .foregroundStyle(FlowTheme.ready.opacity(0.85))
                     .padding(3)
             }
             .buttonStyle(.plain)
         }
         .foregroundStyle(FlowTheme.ready)
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.vertical, 7.5)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(FlowTheme.ready.opacity(0.14))
+                .fill(FlowTheme.ready.opacity(scheme == .dark ? 0.14 : 0.11))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(FlowTheme.ready.opacity(0.28), lineWidth: 0.75)
+                )
         )
     }
 
@@ -113,49 +147,129 @@ struct FlowPanelView: View {
                 Image(systemName: "arrow.up.forward.app").font(.system(size: 10))
             }
             .foregroundStyle(FlowTheme.warn)
-            .padding(10)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(FlowTheme.warn.opacity(0.14)))
+            .padding(9)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(FlowTheme.warn.opacity(scheme == .dark ? 0.14 : 0.11))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(FlowTheme.warn.opacity(0.30), lineWidth: 0.75)
+                    )
+            )
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: - Palco
+    // MARK: - Home Tab
 
-    private var stage: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                ZStack {
-                    Circle().fill(look.color.opacity(0.16))
-                    Image(systemName: look.symbol)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(look.color)
-                    if model.state.isBusy { BusyHalo(tint: look.color) }
+    private var homeTab: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            interactiveStage
+            StatsStrip(
+                count: model.stats.count,
+                words: model.stats.words,
+                avgSeconds: model.stats.avg,
+                lang: lang
+            )
+            historyBlock
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var interactiveStage: some View {
+        let isLive = model.state.isLive
+        let isBusy = model.state.isBusy
+        let controlTint: Color = isLive ? FlowTheme.live : (isBusy ? FlowTheme.warn : FlowTheme.accent)
+        let waveTint: Color = isLive ? FlowTheme.live : FlowTheme.accent
+        let hotkeyLabel = model.selectedHotkey.localizedLabel(in: lang)
+        let micDisabled = isBusy || model.isSwitchingEngine || model.downloadingModelID != nil
+
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 11) {
+                Button {
+                    model.toggleHandsFreeRecording()
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(controlTint.opacity(scheme == .dark ? 0.19 : 0.14))
+                            .overlay(
+                                Circle().strokeBorder(controlTint.opacity(0.35), lineWidth: 1)
+                            )
+                        Image(systemName: isLive ? "stop.fill" : (isBusy ? look.symbol : "mic.fill"))
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(controlTint)
+                        if isBusy { BusyHalo(tint: controlTint) }
+                    }
+                    .frame(width: 38, height: 38)
+                    .contentShape(Circle())
                 }
-                .frame(width: 34, height: 34)
+                .buttonStyle(.plain)
+                .disabled(micDisabled)
+                .help(L10n.s(isLive ? .stageClickToStop : .stageClickToDictate, lang: lang))
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(look.label).font(.system(size: 13, weight: .semibold))
-                    if model.state.isLive, let since = model.recordingSince {
-                        TimelineView(.periodic(from: .now, by: 0.2)) { ctx in
-                            Text(FlowTheme.compactDuration(ctx.date.timeIntervalSince(since)))
-                                .font(.system(size: 11, weight: .medium, design: .rounded))
-                                .monospacedDigit()
+                VStack(alignment: .leading, spacing: 4) {
+                    if isLive {
+                        HStack(spacing: 6) {
+                            Text(look.label)
+                                .font(.system(size: 13, weight: .semibold))
+                            if let since = model.recordingSince {
+                                TimelineView(.periodic(from: .now, by: 0.2)) { ctx in
+                                    Text(FlowTheme.compactDuration(ctx.date.timeIntervalSince(since)))
+                                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                        .monospacedDigit()
+                                        .foregroundStyle(FlowTheme.live)
+                                }
+                            }
+                        }
+                        HStack(spacing: 5) {
+                            KeycapBadge(text: "Esc")
+                            Text(L10n.s(.keycapCancel, lang: lang))
+                                .font(.system(size: 10))
                                 .foregroundStyle(.secondary)
                         }
+                    } else if isBusy {
+                        Text(look.label)
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(hint)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
                     } else {
-                        Text(hint).font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                        Text(L10n.s(.stageClickToDictate, lang: lang))
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                        HStack(spacing: 6) {
+                            HStack(spacing: 3.5) {
+                                KeycapBadge(text: hotkeyLabel)
+                                Text(L10n.s(.keycapHold, lang: lang))
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text("·")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.tertiary)
+                            HStack(spacing: 3.5) {
+                                KeycapBadge(text: "\(hotkeyLabel) ×2")
+                                Text(L10n.s(.keycapHandsFree, lang: lang))
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 }
-                Spacer(minLength: 0)
 
-                Waveform(level: model.micLevel, active: model.state.isLive,
-                         bars: 16, tint: look.color, height: 26)
-                    .frame(width: 92)
-                    .opacity(model.state.isLive ? 1 : 0.35)
+                Spacer(minLength: 4)
+
+                Waveform(
+                    level: model.micLevel,
+                    active: isLive,
+                    bars: 16,
+                    tint: waveTint,
+                    height: 28
+                )
+                .frame(width: 74)
             }
 
-            if !model.preview.isEmpty, model.state.isLive {
+            if !model.preview.isEmpty, isLive {
                 Text(model.preview)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -164,288 +278,319 @@ struct FlowPanelView: View {
                     .transition(.opacity)
             }
         }
-        .padding(12)
-        .background {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(.quaternary.opacity(0.32))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(look.color.opacity(model.state.isLive ? 0.35 : 0.06), lineWidth: 1))
-        }
+        .padding(11)
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(FlowTheme.cardFill(for: scheme))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .strokeBorder(
+                            isLive ? FlowTheme.live.opacity(0.45) : FlowTheme.cardStroke(for: scheme),
+                            lineWidth: isLive ? 1 : 0.75
+                        )
+                )
+        )
     }
 
     private var hint: String {
         switch model.state {
-        case .loading: L10n.s(.hintLoadingModel, lang: lang)
-        case .recording, .handsFree, .transcribing: L10n.s(.hintPressEsc, lang: lang)
-        default: L10n.f(.hintHotkeyShortcuts, model.selectedHotkey.localizedLabel(in: lang), lang: lang)
+        case .loading: return L10n.s(.hintLoadingModel, lang: lang)
+        case .recording, .handsFree, .transcribing: return L10n.s(.hintPressEsc, lang: lang)
+        default: return L10n.f(.hintHotkeyShortcuts, model.selectedHotkey.localizedLabel(in: lang), lang: lang)
         }
     }
 
-    // MARK: - Numeri
-
-    private var tiles: some View {
-        HStack(spacing: 10) {
-            InfoTile(icon: "text.quote", label: L10n.s(.tileDictations, lang: lang),
-                     value: "\(model.stats.count)", tint: FlowTheme.accent)
-            InfoTile(icon: "textformat.abc", label: L10n.s(.tileWords, lang: lang),
-                     value: model.stats.words > 999
-                        ? String(format: "%.1fk", Double(model.stats.words) / 1000)
-                        : "\(model.stats.words)",
-                     tint: FlowTheme.think)
-            InfoTile(icon: "timer", label: L10n.s(.tileAvg, lang: lang),
-                     value: String(format: "%.1fs", model.stats.avg), tint: FlowTheme.ready)
-        }
-    }
-
-    // MARK: - Cronologia
-
-    private var historySection: some View {
+    private var historyBlock: some View {
         VStack(alignment: .leading, spacing: 7) {
-            SectionHeader(title: L10n.s(.recentDictations, lang: lang),
-                          expanded: showHistory,
-                          trailing: model.history.isEmpty ? nil : "\(model.history.count)") {
-                withAnimation(.snappy(duration: 0.26)) { showHistory.toggle() }
+            HStack(spacing: 6) {
+                Text(L10n.s(.recentDictations, lang: lang).uppercased())
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                if !model.history.isEmpty {
+                    Text("\(model.history.count)")
+                        .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(FlowTheme.controlFill(for: scheme)))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+                if model.history.count > 1 && !model.isSearching {
+                    Button(L10n.s(.clearHistory, lang: lang)) { model.clearHistory() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
             }
 
-            if let last = model.history.first {
+            if model.history.count > 1 {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                    TextField(L10n.s(.searchHistoryPlaceholder, lang: lang), text: $model.searchQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11))
+                    if !model.searchQuery.isEmpty {
+                        Button { model.searchQuery = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                        .fill(FlowTheme.controlFill(for: scheme))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                .strokeBorder(FlowTheme.controlStroke(for: scheme), lineWidth: 0.75)
+                        )
+                )
+            }
+
+            if let last = model.history.first, !model.isSearching {
                 HStack(spacing: 6) {
                     Button { model.paste(last.text) } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "arrow.down.doc")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(FlowTheme.accent)
                             Text(last.text)
-                                .font(.system(size: 11))
-                                .lineLimit(1)
+                                .font(.system(size: 11, weight: .medium))
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
                                 .foregroundStyle(.primary)
-                            Spacer(minLength: 0)
+                            Spacer(minLength: 4)
                             Text(L10n.s(.paste, lang: lang))
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.tertiary)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2.5)
+                                .background(Capsule().fill(FlowTheme.accent.opacity(scheme == .dark ? 0.18 : 0.13)))
+                                .foregroundStyle(FlowTheme.accent)
                         }
-                        .padding(.horizontal, 10).padding(.vertical, 7)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(.quaternary.opacity(0.3)))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10.5, style: .continuous)
+                                .fill(FlowTheme.cardFill(for: scheme))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10.5, style: .continuous)
+                                        .strokeBorder(FlowTheme.cardStroke(for: scheme), lineWidth: 0.75)
+                                )
+                        )
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
 
-                    Button { model.copy(last.text) } label: {
-                        Image(systemName: "doc.on.clipboard")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(7)
-                            .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(.quaternary.opacity(0.3)))
+                    CopyIconButton(
+                        icon: "doc.on.clipboard",
+                        fontSize: 10.5,
+                        padding: 8.5,
+                        withSurface: true,
+                        help: L10n.s(.copyToClipboard, lang: lang)
+                    ) {
+                        model.copy(last.text)
                     }
-                    .buttonStyle(.plain)
-                    .help(L10n.s(.copyToClipboard, lang: lang))
                 }
-            } else {
+            } else if model.history.isEmpty {
                 Text(L10n.s(.noDictationsYet, lang: lang))
-                    .font(.system(size: 10.5)).foregroundStyle(.tertiary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 8)
             }
+
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(spacing: 2.5) {
+                    ForEach(Array(model.displayedHistory.enumerated()), id: \.offset) { _, row in
+                        HStack(spacing: 4) {
+                            Button { model.paste(row.text) } label: {
+                                HStack(spacing: 6) {
+                                    Text(row.text)
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4.5)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(HoverRowStyle())
+
+                            CopyIconButton(
+                                icon: "doc.on.doc",
+                                fontSize: 9.5,
+                                padding: 4.5,
+                                withSurface: false,
+                                help: L10n.s(.copy, lang: lang)
+                            ) {
+                                model.copy(row.text)
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: .infinity)
 
             if model.hasRecoveryAudio {
                 HStack(spacing: 12) {
                     Button { model.retranscribeLastAudio() } label: {
-                        Label(L10n.s(.retranscribeLastAudio, lang: lang),
-                              systemImage: "arrow.clockwise")
+                        Label(L10n.s(.retranscribeLastAudio, lang: lang), systemImage: "arrow.clockwise")
                     }
                     .disabled(model.state.isLive || model.state.isBusy)
+
                     Button { model.openRecoveryAudio() } label: {
                         Label(L10n.s(.recentAudio, lang: lang), systemImage: "waveform")
                     }
+                    Spacer()
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 10))
+                .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(FlowTheme.accent)
-                Text(L10n.s(.recoveryPrivacyNote, lang: lang))
-                    .font(.system(size: 9)).foregroundStyle(.tertiary)
-            }
-
-            if showHistory {
-                VStack(spacing: 5) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.tertiary)
-                        TextField(L10n.s(.searchHistoryPlaceholder, lang: lang), text: $model.searchQuery)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 11))
-                        if !model.searchQuery.isEmpty {
-                            Button { model.searchQuery = "" } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 8).padding(.vertical, 5)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(.quaternary.opacity(0.35)))
-
-                    ScrollView {
-                        VStack(spacing: 3) {
-                            ForEach(Array(model.displayedHistory.enumerated()), id: \.offset) { _, row in
-                                HStack(spacing: 4) {
-                                    Button { model.paste(row.text) } label: {
-                                        HStack(spacing: 6) {
-                                            Text(row.text)
-                                                .font(.system(size: 10.5))
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
-                                            Spacer(minLength: 0)
-                                        }
-                                        .padding(.horizontal, 8).padding(.vertical, 4)
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(HoverRowStyle())
-
-                                    Button { model.copy(row.text) } label: {
-                                        Image(systemName: "doc.on.doc")
-                                            .font(.system(size: 9.5))
-                                            .foregroundStyle(.tertiary)
-                                            .padding(4)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help(L10n.s(.copy, lang: lang))
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxHeight: 150)
-
-                    if model.history.count > 1 && !model.isSearching {
-                        HStack {
-                            Spacer()
-                            Button(L10n.s(.clearHistory, lang: lang)) { model.clearHistory() }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 10))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .padding(.top, 2)
-                    }
-                }
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .padding(.top, 2)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    // MARK: - Modelli
+    // MARK: - Models Tab
 
-    private var modelsSection: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            SectionHeader(title: L10n.s(.modelsSection, lang: lang),
-                          expanded: showModels,
-                          trailing: model.asrDisplayName) {
-                if !showModels { model.refreshModels() }
-                withAnimation(.snappy(duration: 0.26)) { showModels.toggle() }
-            }
-
-            if showModels {
-                ModelSelectorView(model: model)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
+    private var modelsTab: some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            ModelSelectorView(model: model)
+                .padding(.trailing, 2)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    // MARK: - Impostazioni
+    // MARK: - Settings Tab (3 thematic cards)
 
-    private var settingsSection: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            SectionHeader(title: L10n.s(.settingsSection, lang: lang), expanded: showSettings, trailing: nil) {
-                if !showSettings { model.refreshAudioDevices() }
-                withAnimation(.snappy(duration: 0.26)) { showSettings.toggle() }
-            }
-
-            if showSettings {
-                VStack(alignment: .leading, spacing: 11) {
-                    labeled(L10n.s(.hotkeySection, lang: lang)) {
-                        ForEach(FlowHotkey.allCases) { key in
-                            Chip(
-                                label: key.localizedLabel(in: lang),
-                                selected: model.selectedHotkey == key
-                            ) { model.setHotkey(key) }
+    private var settingsTab: some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 10) {
+                SettingsCard(title: L10n.s(.settingsCardDictation, lang: lang), icon: "mic.fill") {
+                    VStack(alignment: .leading, spacing: 9) {
+                        labeled(L10n.s(.hotkeySection, lang: lang)) {
+                            ForEach(FlowHotkey.allCases) { key in
+                                Chip(
+                                    label: key.localizedLabel(in: lang),
+                                    selected: model.selectedHotkey == key
+                                ) { model.setHotkey(key) }
+                            }
                         }
-                    }
 
-                    microphoneRow
-
-                    labeled(L10n.s(.languageSection, lang: lang)) {
-                        Chip(
-                            label: L10n.s(.languageAuto, lang: lang),
-                            selected: model.uiLanguagePreference == FlowLocalization.systemPreference
-                        ) { model.setUILanguage(FlowLocalization.systemPreference) }
-                        ForEach(FlowAppLanguage.allCases) { option in
-                            Chip(
-                                label: option.nativeName,
-                                selected: model.uiLanguagePreference == option.rawValue
-                            ) { model.setUILanguage(option.rawValue) }
-                        }
-                    }
-
-                    labeled(L10n.s(.punctuationCleanup, lang: lang)) {
-                        Chip(
-                            label: L10n.s(.punctuationNoneChip, lang: lang),
-                            selected: model.aiBackend == "none"
-                        ) { model.setBackend("none") }
-                        Chip(
-                            label: L10n.s(.punctuationLocalChip, lang: lang),
-                            selected: model.aiBackend == "local"
-                        ) { model.setBackend("local") }
-                    }
-                    Text(L10n.s(.punctuationDescription, lang: lang))
-                        .font(.caption).foregroundStyle(.secondary)
-
-                    VStack(spacing: 6) {
-                        ForEach(FlowPanelView.switchDefinitions, id: \.key) { row in
-                            SwitchRow(
-                                title: L10n.s(row.titleKey, lang: lang),
-                                subtitle: row.subtitleKey.map { L10n.s($0, lang: lang) },
-                                isOn: row.key == "live_preview" && !model.supportsLivePreview ? false : model.flag(row.key)
-                            ) { model.toggle(row.key) }
-                                .disabled(row.key == "live_preview" && !model.supportsLivePreview)
-                        }
-                    }
-
-                    FlowWrap(spacing: 6) {
-                        Button { model.editDictionary() } label: {
-                            Label(L10n.s(.dictionaryButton, lang: lang), systemImage: "character.book.closed")
-                                .font(.system(size: 10.5, weight: .medium))
-                        }
-                        .buttonStyle(SoftButtonStyle(tint: FlowTheme.think))
-                        Button { model.editAliases() } label: {
-                            Label(L10n.s(.aliasesButton, lang: lang), systemImage: "arrow.left.arrow.right")
-                                .font(.system(size: 10.5, weight: .medium))
-                        }
-                        .buttonStyle(SoftButtonStyle(tint: FlowTheme.think))
-                        Button { model.editSnippets() } label: {
-                            Label(L10n.s(.snippetsButton, lang: lang), systemImage: "text.badge.plus")
-                                .font(.system(size: 10.5, weight: .medium))
-                        }
-                        .buttonStyle(SoftButtonStyle(tint: FlowTheme.think))
-                        Button { model.suggestDictionary() } label: {
-                            Label(L10n.s(.suggestButton, lang: lang), systemImage: "wand.and.stars")
-                                .font(.system(size: 10.5, weight: .medium))
-                        }
-                        .buttonStyle(SoftButtonStyle(tint: FlowTheme.think))
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
                         if model.selectedHotkey == .fn {
                             Button { model.openKeyboardSettings() } label: {
                                 HStack(spacing: 5) {
-                                    Image(systemName: "globe")
-                                        .font(.system(size: 10))
-                                    Text(L10n.s(.fnEmojiSettingsLink, lang: lang))
-                                        .font(.system(size: 10))
+                                    Image(systemName: "globe").font(.system(size: 10))
+                                    Text(L10n.s(.fnEmojiSettingsLink, lang: lang)).font(.system(size: 10))
                                 }
                                 .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
                         }
+
+                        microphoneRow
+
+                        labeled(L10n.s(.hudPositionSection, lang: lang)) {
+                            ForEach(FlowHUDPosition.allCases) { pos in
+                                Chip(
+                                    label: pos.localizedLabel(in: lang),
+                                    selected: model.hudPosition == pos
+                                ) { model.setHUDPosition(pos) }
+                            }
+                        }
+
+                        Divider().opacity(0.35)
+
+                        switchList(for: [
+                            "show_hud",
+                            "duck_audio_while_recording",
+                            "live_preview",
+                            "incremental_long_dictation",
+                            "sound_feedback",
+                        ])
+                    }
+                }
+
+                SettingsCard(title: L10n.s(.settingsCardTextCommands, lang: lang), icon: "textformat.abc") {
+                    VStack(alignment: .leading, spacing: 9) {
+                        labeled(L10n.s(.punctuationCleanup, lang: lang)) {
+                            Chip(
+                                label: L10n.s(.punctuationNoneChip, lang: lang),
+                                selected: model.aiBackend == "none"
+                            ) { model.setBackend("none") }
+                            Chip(
+                                label: L10n.s(.punctuationLocalChip, lang: lang),
+                                selected: model.aiBackend == "local"
+                            ) { model.setBackend("local") }
+                        }
+                        Text(L10n.s(.punctuationDescription, lang: lang))
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.secondary)
+
+                        switchList(for: [
+                            "instant_paste",
+                            "verify_paste",
+                            "merge_bursts",
+                            "remove_fillers",
+                            "verbal_commands",
+                            "snippet_expansion",
+                        ])
+
+                        Divider().opacity(0.35)
+
+                        FlowWrap(spacing: 6) {
+                            Button { model.editDictionary() } label: {
+                                Label(L10n.s(.dictionaryButton, lang: lang), systemImage: "character.book.closed")
+                                    .font(.system(size: 10.5, weight: .medium))
+                            }
+                            .buttonStyle(SoftButtonStyle(tint: FlowTheme.accent))
+                            Button { model.editAliases() } label: {
+                                Label(L10n.s(.aliasesButton, lang: lang), systemImage: "arrow.left.arrow.right")
+                                    .font(.system(size: 10.5, weight: .medium))
+                            }
+                            .buttonStyle(SoftButtonStyle(tint: FlowTheme.accent))
+                            Button { model.editSnippets() } label: {
+                                Label(L10n.s(.snippetsButton, lang: lang), systemImage: "text.badge.plus")
+                                    .font(.system(size: 10.5, weight: .medium))
+                            }
+                            .buttonStyle(SoftButtonStyle(tint: FlowTheme.accent))
+                            Button { model.suggestDictionary() } label: {
+                                Label(L10n.s(.suggestButton, lang: lang), systemImage: "wand.and.stars")
+                                    .font(.system(size: 10.5, weight: .medium))
+                            }
+                            .buttonStyle(SoftButtonStyle(tint: FlowTheme.accent))
+                        }
+                    }
+                }
+
+                SettingsCard(title: L10n.s(.settingsCardSystem, lang: lang), icon: "gearshape.2") {
+                    VStack(alignment: .leading, spacing: 9) {
+                        labeled(L10n.s(.languageSection, lang: lang)) {
+                            Chip(
+                                label: L10n.s(.languageAuto, lang: lang),
+                                selected: model.uiLanguagePreference == FlowLocalization.systemPreference
+                            ) { model.setUILanguage(FlowLocalization.systemPreference) }
+                            ForEach(FlowAppLanguage.allCases) { option in
+                                Chip(
+                                    label: option.nativeName,
+                                    selected: model.uiLanguagePreference == option.rawValue
+                                ) { model.setUILanguage(option.rawValue) }
+                            }
+                        }
+
+                        switchList(for: [
+                            "keep_cleanup_warm",
+                            "free_model_idle",
+                            "launch_at_login",
+                        ])
+
+                        Divider().opacity(0.35)
 
                         HStack(spacing: 10) {
                             Button { model.checkForUpdates(manual: true) } label: {
@@ -471,7 +616,22 @@ struct FlowPanelView: View {
                         }
                     }
                 }
-                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            .padding(.trailing, 2)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func switchList(for keys: [String]) -> some View {
+        let rows = keys.compactMap { key in Self.switchDefinitions.first(where: { $0.key == key }) }
+        return VStack(spacing: 7) {
+            ForEach(rows, id: \.key) { row in
+                SwitchRow(
+                    title: L10n.s(row.titleKey, lang: lang),
+                    subtitle: row.subtitleKey.map { L10n.s($0, lang: lang) },
+                    isOn: row.key == "live_preview" && !model.supportsLivePreview ? false : model.flag(row.key)
+                ) { model.toggle(row.key) }
+                    .disabled(row.key == "live_preview" && !model.supportsLivePreview)
             }
         }
     }
@@ -488,7 +648,7 @@ struct FlowPanelView: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(L10n.s(.microphoneSection, lang: lang).uppercased())
                 .font(.system(size: 8.5, weight: .semibold))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
 
             Menu {
                 Button {
@@ -522,16 +682,29 @@ struct FlowPanelView: View {
                     Text(selectedMicLabel)
                         .font(.system(size: 10.5, weight: .medium))
                         .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(.tertiary)
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
             }
             .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .padding(.leading, 9)
+            .padding(.trailing, 24)
+            .padding(.vertical, 5.5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(FlowTheme.controlFill(for: scheme))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(FlowTheme.controlStroke(for: scheme), lineWidth: 0.75)
+                    )
+            )
+            .overlay(alignment: .trailing) {
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 9)
+                    .allowsHitTesting(false)
+            }
         }
     }
 
@@ -556,7 +729,7 @@ struct FlowPanelView: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title.uppercased())
                 .font(.system(size: 8.5, weight: .semibold))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
             FlowWrap(spacing: 5) { content() }
         }
     }
@@ -564,13 +737,12 @@ struct FlowPanelView: View {
     // MARK: - Footer
 
     private var footer: some View {
-        HStack(spacing: 7) {
-            Button { model.pasteLast() } label: {
-                Label(L10n.s(.pasteLast, lang: lang), systemImage: "arrow.down.doc")
-                    .font(.system(size: 11, weight: .medium))
+        HStack(spacing: 6) {
+            Button { model.openHub() } label: {
+                Label(L10n.s(.hubWindowTitle, lang: lang), systemImage: "chart.bar.doc.horizontal")
+                    .font(.system(size: 10.5, weight: .medium))
             }
-            .buttonStyle(SoftButtonStyle(tint: FlowTheme.accent, prominent: true))
-            .disabled(model.history.isEmpty)
+            .buttonStyle(SoftButtonStyle(tint: FlowTheme.accent))
 
             Button { model.freeMemory() } label: {
                 Image(systemName: "memorychip").font(.system(size: 11, weight: .semibold))
@@ -607,46 +779,18 @@ struct FlowPanelView: View {
     }
 }
 
-// MARK: - Pezzi di supporto
-
-struct SectionHeader: View {
-    let title: String
-    let expanded: Bool
-    let trailing: String?
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Text(title.uppercased())
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                if let trailing {
-                    Text(trailing)
-                        .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-                        .padding(.horizontal, 4).padding(.vertical, 1)
-                        .background(Capsule().fill(Color.primary.opacity(0.08)))
-                        .foregroundStyle(.tertiary)
-                }
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 7, weight: .bold))
-                    .foregroundStyle(.quaternary)
-                    .rotationEffect(.degrees(expanded ? 180 : 0))
-                Spacer(minLength: 0)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-}
+// MARK: - Support Views
 
 struct HoverRowStyle: ButtonStyle {
+    @Environment(\.colorScheme) private var scheme
     @State private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(hovering ? Color.primary.opacity(0.07) : .clear))
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(hovering ? FlowTheme.controlFill(for: scheme) : .clear)
+            )
             .onHover { hovering = $0 }
             .opacity(configuration.isPressed ? 0.6 : 1)
     }
@@ -660,7 +804,7 @@ struct FlowMark: View {
     var body: some View {
         ZStack {
             Circle()
-                .fill(LinearGradient(colors: [tint.opacity(0.30), tint.opacity(0.12)],
+                .fill(LinearGradient(colors: [tint.opacity(0.28), tint.opacity(0.12)],
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
             Image(systemName: "waveform")
                 .font(.system(size: 13, weight: .semibold))

@@ -5,7 +5,7 @@ import os
 import FlowCore
 
 let APP_NAME = "Flow"
-let APP_VERSION = "2.10.0"
+let APP_VERSION = "2.11.0"
 let KOFI_URL = "https://ko-fi.com/shaungori"
 
 @MainActor
@@ -63,6 +63,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hud: HudPanel?
     private var menuBar: MenuBarController?
     private var onboardingController: OnboardingWindowController?
+    private var vocabularyController: VocabularyWindowController?
+    private var hubController: FlowHubWindowController?
     private var livePreviewTask: Task<Void, Never>?
     private var sigtermSource: DispatchSourceSignal?
 
@@ -155,6 +157,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             onPlaySound: { [cfg] path in
                 SoundPlayer.shared.play(path, enabled: cfg.soundFeedback)
+            },
+            onDeliveryFeedback: { [weak self] kind in
+                Task { @MainActor [weak self] in
+                    guard let self, let fb = FlowHUDFeedback(rawValue: kind) else { return }
+                    self.hud?.showConfirmation(fb)
+                }
             },
             onIPCEvent: { [weak self] event in
                 self?.runtime.ipcController?.emit(event)
@@ -265,6 +273,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         setState("loading")
         updateStatus(.loading)
+
+        #if DEBUG
+        if let captureDir = ProcessInfo.processInfo.environment["FLOW_CAPTURE_PREVIEWS_DIR"],
+           !captureDir.isEmpty {
+            FlowPreviewCapture.runIfRequested(outputDir: captureDir)
+            NSApp.terminate(nil)
+            return
+        }
+        #endif
 
         let smokeTest = ProcessInfo.processInfo.environment["FLOW_SMOKE_TEST"] == "1"
         if !smokeTest {
@@ -427,6 +444,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = recorder.stop(skipTail: true)
         audioDucker.restore()
         runtime.pipeline?.cancelIncrementalOnly()
+        Task { @MainActor [weak self] in self?.hud?.hideImmediately() }
         discardRecording(ipcContext, reason: "audio_too_short")
     }
 
@@ -449,6 +467,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         audioDucker.restore()
         runtime.ipcController?.clearRecordingContext()
         runtime.pipeline?.cancelCurrent()
+        Task { @MainActor [weak self] in self?.hud?.hideImmediately() }
         setState(modelReadySnapshot ? "idle" : "loading")
         if !(runtime.pipeline?.isBusy ?? false) && !recorder.isRecording {
             runtime.memoryManager?.scheduleAsrIdleUnload()
@@ -558,6 +577,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ui.hasPermissionWarning = kind.isPermissionWarning
         menuBar?.rebuildContextMenu()
         onboardingController?.updateWindowTitle()
+        vocabularyController?.updateWindowTitle(language: lang)
+        hubController?.updateWindowTitle(language: lang)
     }
 
     nonisolated func notify(_ title: String, _ message: String) {
@@ -706,22 +727,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func openRecoveryAudio() {
-        guard let latest = audioRecovery.latest else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([latest])
+        openHub(tab: .audio)
     }
 
     func retranscribeLastAudio() {
         guard let latest = audioRecovery.latest else { return }
+        retranscribeAudio(latest)
+    }
+
+    func retranscribeAudio(_ url: URL) {
         guard !recorder.isRecording, !(runtime.pipeline?.isBusy ?? false) else { return }
         setState("proc")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
             do {
-                let samples = try WavIO.loadAsFlowSamples(latest)
+                let samples = try WavIO.loadAsFlowSamples(url)
                 self.runtime.pipeline?.enqueue(
                     audio: samples,
                     pasteOutput: false,
-                    recoveryURL: latest,
+                    recoveryURL: url,
                     copyOutput: true
                 )
             } catch {
@@ -735,28 +759,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         runtime.hotkeyController?.emergencyReset()
     }
 
-    func editDictionary() {
-        DictionaryPanels.editDictionary(cfg: cfg) { [weak self] title, msg in
-            self?.notify(title, msg)
+    func toggleHandsFreeFromUI() {
+        closePanel()
+        NSApp.hide(nil)
+        let delay: TimeInterval = recorder.isRecording ? 0.12 : 0.04
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.runtime.hotkeyController?.toggleHandsFreeFromUI()
         }
     }
 
-    func editAliases() {
-        DictionaryPanels.editAliases(cfg: cfg) { [weak self] title, msg in
-            self?.notify(title, msg)
-        }
-    }
-
-    func editSnippets() {
-        DictionaryPanels.editSnippets(store: store) { [weak self] title, msg in
-            self?.notify(title, msg)
-        }
+    func openVocabulary(tab: VocabularyTab) {
+        closePanel()
+        let controller = vocabularyController ?? VocabularyWindowController()
+        vocabularyController = controller
+        controller.show(model: ui, tab: tab)
     }
 
     func setHotkey(_ hotkey: FlowHotkey) {
         cfg.set("hotkey", hotkey.rawValue)
         runtime.hotkeyController?.setHotkey(hotkey)
         ui.selectedHotkey = hotkey
+    }
+
+    func setHUDPosition(_ position: FlowHUDPosition) {
+        cfg.set("hud_position", position.rawValue)
+        ui.hudPosition = position
     }
 
     func setInputDevice(_ uid: String) {
@@ -811,14 +838,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.open(url)
     }
 
-    func suggestDictionary() {
-        DictionaryPanels.suggestDictionary(cfg: cfg, store: store) { [weak self] title, msg in
-            self?.notify(title, msg)
-        }
-    }
-
-    func openHub() {
-        DictionaryPanels.openHub(store: store)
+    func openHub(tab: FlowHubTab = .history) {
+        closePanel()
+        let controller = hubController ?? FlowHubWindowController()
+        hubController = controller
+        controller.show(model: ui, tab: tab)
     }
 
     func openKeyboardSettings() {

@@ -30,6 +30,7 @@ final class DictationPipeline: @unchecked Sendable {
         var onBusyChanged: @Sendable (_ isBusy: Bool) -> Void
         var onNotify: @Sendable (_ title: String, _ message: String) -> Void
         var onPlaySound: @Sendable (_ path: String) -> Void
+        var onDeliveryFeedback: @Sendable (_ feedback: String) -> Void = { _ in }
         var onIPCEvent: @Sendable (_ event: FlowIPCEvent) -> Void
         var isIPCCancelled: @Sendable (_ correlationID: String) -> Bool
         var finishIPCCorrelation: @Sendable (_ correlationID: String) -> Void
@@ -642,10 +643,13 @@ final class DictationPipeline: @unchecked Sendable {
         emitTiming(rec, loadS: timing["load_s"] ?? 0)
         if copyOutput {
             paster.stageOnClipboard(finalText)
+            hooks.onDeliveryFeedback("copied")
             hooks.onNotify(
                 FlowLocalization.string(.audioRetranscribedTitle),
                 FlowLocalization.string(.audioRetranscribedBody)
             )
+        } else if pasteOutput, pasteResult?.ok != false {
+            hooks.onDeliveryFeedback("pasted")
         }
     }
 

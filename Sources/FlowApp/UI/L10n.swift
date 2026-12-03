@@ -27,4 +27,8 @@ enum L10n: Sendable {
     static func localizedModelName(for desc: FlowModelDescriptor, lang: FlowAppLanguage = FlowLocalization.current) -> String {
         FlowLocalization.modelDisplayName(for: desc, language: lang)
     }
+
+    static func localizedBadge(for id: FlowModelID, lang: FlowAppLanguage = FlowLocalization.current) -> String {
+        FlowLocalization.modelBadge(for: id, language: lang)
+    }
 }
