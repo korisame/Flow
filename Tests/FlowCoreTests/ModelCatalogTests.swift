@@ -171,4 +171,69 @@ final class ModelCatalogTests: XCTestCase {
         let explicit = FlowConfig(configURL: explicitURL)
         XCTAssertFalse(explicit.onboardingCompleted)
     }
+
+    func testCustomProfileSizeSafetyAndDeletionBehavior() throws {
+        let modelDir = tempDir.appendingPathComponent("models/whisper-test", isDirectory: true)
+        try FileManager.default.createDirectory(at: modelDir, withIntermediateDirectories: true)
+        let weightsURL = modelDir.appendingPathComponent("model.safetensors")
+        let payload = Data(repeating: 0xAB, count: 4096)
+        try payload.write(to: weightsURL)
+
+        let binaryURL = tempDir.appendingPathComponent("FlowMockSpeech")
+        try "#!/bin/sh\nexit 0\n".write(to: binaryURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binaryURL.path)
+
+        let profileURL = TranscriberConfiguration.profileURL
+        func writeProfile(modelPath: String) throws {
+            let profile: [String: Any] = [
+                "version": 1,
+                "display_name": "Whisper Large v3 ·6bit",
+                "model_label": "whisper-test",
+                "selection_id": "whisper-test",
+                "executable": binaryURL.path,
+                "worker_kind": "mlx-whisper",
+                "engine_config": ["model_path": modelPath],
+            ]
+            try JSONSerialization.data(withJSONObject: profile).write(to: profileURL, options: .atomic)
+        }
+
+        try writeProfile(modelPath: modelDir.path)
+        XCTAssertEqual(FlowModelCatalog.customProfileModelDirectory(profileURL: profileURL)?.path, modelDir.standardizedFileURL.path)
+        XCTAssertEqual(FlowModelCatalog.diskUsageBytes(for: .customProfile), 4096)
+
+        XCTAssertTrue(FlowModelCatalog.isSafeDeletableModelDirectory(modelDir))
+        XCTAssertFalse(FlowModelCatalog.isSafeDeletableModelDirectory(URL(fileURLWithPath: "/", isDirectory: true)))
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        XCTAssertFalse(FlowModelCatalog.isSafeDeletableModelDirectory(home))
+        XCTAssertFalse(FlowModelCatalog.isSafeDeletableModelDirectory(home.appendingPathComponent("Desktop", isDirectory: true)))
+        XCTAssertFalse(FlowModelCatalog.isSafeDeletableModelDirectory(FlowConfig.flowDir))
+
+        // Removing profile only leaves model weights on disk intact.
+        try FlowModelCatalog.deleteCustomProfile(deleteModelFiles: false, profileURL: profileURL) { _ in
+            XCTFail("trashHandler must not be called when deleteModelFiles is false")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: profileURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: weightsURL.path))
+
+        // Removing with deleteModelFiles passes the exact modelDir to trashHandler and unlinks profile.
+        try writeProfile(modelPath: modelDir.path)
+        var trashedURLs: [URL] = []
+        try FlowModelCatalog.deleteCustomProfile(deleteModelFiles: true, profileURL: profileURL) { url in
+            trashedURLs.append(url)
+            try FileManager.default.removeItem(at: url)
+        }
+        XCTAssertEqual(trashedURLs.map(\.path), [modelDir.standardizedFileURL.path])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: profileURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: modelDir.path))
+
+        // Protected directory refuses deletion and preserves both profile and directory.
+        try writeProfile(modelPath: FlowConfig.flowDir.path)
+        XCTAssertThrowsError(
+            try FlowModelCatalog.deleteCustomProfile(deleteModelFiles: true, profileURL: profileURL) { _ in
+                XCTFail("trashHandler must not run for protected directories")
+            }
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: profileURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: FlowConfig.flowDir.path))
+    }
 }

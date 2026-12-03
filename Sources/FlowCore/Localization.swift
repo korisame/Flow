@@ -161,6 +161,12 @@ public enum FlowL10nKey: String, CaseIterable, Sendable {
     case active
     case useButton
     case deleteDownloadedModel
+    case removeCustomProfile
+    case removeCustomProfileTitle
+    case removeCustomProfileWithFilesBody
+    case removeCustomProfileOnlyBody
+    case removeProfileAndTrashFilesButton
+    case removeProfileOnlyButton
     case downloadButton
     case localModelCache
     case downloadPhasePreparing
@@ -867,6 +873,32 @@ public enum FlowLocalization: Sendable {
             return LocalizedEntry("Use", zh: "使用", es: "Usar", fr: "Utiliser", de: "Nutzen", it: "Usa")
         case .deleteDownloadedModel:
             return LocalizedEntry("Delete downloaded model", zh: "删除已下载模型", es: "Eliminar modelo descargado", fr: "Supprimer le modèle téléchargé", de: "Geladenes Modell löschen", it: "Elimina modello scaricato")
+        case .removeCustomProfile:
+            return LocalizedEntry("Remove custom model", zh: "移除自定义模型", es: "Quitar modelo personalizado", fr: "Supprimer le modèle personnalisé", de: "Eigenes Modell entfernen", it: "Rimuovi modello personalizzato")
+        case .removeCustomProfileTitle:
+            return LocalizedEntry("Remove {0}?", zh: "要移除 {0} 吗？", es: "¿Quitar {0}?", fr: "Supprimer {0} ?", de: "{0} entfernen?", it: "Rimuovere {0}?")
+        case .removeCustomProfileWithFilesBody:
+            return LocalizedEntry(
+                "This model points to a local folder ({0}, {1}). Move those model files to the Trash, or only remove this profile from Flow?",
+                zh: "此模型指向本地文件夹（{0}，{1}）。要将模型文件移至废纸篓，还是仅从 Flow 中移除此配置？",
+                es: "Este modelo apunta a una carpeta local ({0}, {1}). ¿Quieres mover esos archivos a la Papelera o solo quitar el perfil de Flow?",
+                fr: "Ce modèle pointe vers un dossier local ({0}, {1}). Déplacer ces fichiers vers la Corbeille ou seulement retirer ce profil de Flow ?",
+                de: "Dieses Modell verweist auf einen lokalen Ordner ({0}, {1}). Dateien in den Papierkorb legen oder nur das Profil aus Flow entfernen?",
+                it: "Questo modello punta a una cartella locale ({0}, {1}). Vuoi spostare questi file nel Cestino o rimuovere solo il profilo da Flow?"
+            )
+        case .removeCustomProfileOnlyBody:
+            return LocalizedEntry(
+                "This removes the custom profile link from Flow. External files on disk will not be deleted.",
+                zh: "此操作仅从 Flow 中移除自定义配置，磁盘上的外部文件不会被删除。",
+                es: "Esto solo elimina el enlace del perfil personalizado en Flow. No se borrarán archivos externos.",
+                fr: "Cela retire uniquement le profil personnalisé de Flow. Les fichiers externes sur le disque ne seront pas supprimés.",
+                de: "Dadurch wird nur die Verknüpfung des eigenen Profils in Flow entfernt. Externe Dateien bleiben erhalten.",
+                it: "Questa azione rimuove solo il collegamento del profilo personalizzato da Flow. I file esterni su disco non verranno eliminati."
+            )
+        case .removeProfileAndTrashFilesButton:
+            return LocalizedEntry("Move files to Trash", zh: "移至废纸篓", es: "Mover archivos a la Papelera", fr: "Mettre les fichiers à la Corbeille", de: "Dateien in Papierkorb", it: "Sposta file nel Cestino")
+        case .removeProfileOnlyButton:
+            return LocalizedEntry("Remove from Flow only", zh: "仅从 Flow 移除", es: "Quitar solo de Flow", fr: "Retirer seulement de Flow", de: "Nur aus Flow entfernen", it: "Rimuovi solo da Flow")
         case .downloadButton:
             return LocalizedEntry("Download", zh: "下载", es: "Descargar", fr: "Télécharger", de: "Laden", it: "Scarica")
         case .localModelCache:

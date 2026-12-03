@@ -183,12 +183,62 @@ public enum FlowModelCatalog {
         return false
     }
 
-    public static func diskUsageBytes(for id: FlowModelID) -> Int64? {
-        guard id != .customProfile,
-              isDownloaded(id),
-              let dir = cacheDirectory(for: id) else {
+    public static func customProfileModelDirectory(
+        profileURL: URL = TranscriberConfiguration.profileURL
+    ) -> URL? {
+        guard let cfg = try? ASRWorkerConfiguration(url: profileURL),
+              let path = cfg.parameters["model_path"] as? String else {
             return nil
         }
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: trimmed, isDirectory: &isDir),
+              isDir.boolValue else {
+            return nil
+        }
+        return URL(fileURLWithPath: trimmed, isDirectory: true).standardizedFileURL
+    }
+
+    public static func isSafeDeletableModelDirectory(_ dir: URL) -> Bool {
+        let resolved = dir.standardizedFileURL.resolvingSymlinksInPath()
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDir),
+              isDir.boolValue else {
+            return false
+        }
+        guard resolved.pathComponents.count >= 4 else { return false }
+
+        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.resolvingSymlinksInPath()
+        let protectedPaths: Set<String> = [
+            "/",
+            "/Users",
+            "/Applications",
+            "/System",
+            "/Library",
+            home.path,
+            home.appendingPathComponent("Desktop", isDirectory: true).standardizedFileURL.resolvingSymlinksInPath().path,
+            home.appendingPathComponent("Documents", isDirectory: true).standardizedFileURL.resolvingSymlinksInPath().path,
+            home.appendingPathComponent("Downloads", isDirectory: true).standardizedFileURL.resolvingSymlinksInPath().path,
+            home.appendingPathComponent("Library", isDirectory: true).standardizedFileURL.resolvingSymlinksInPath().path,
+            FlowConfig.flowDir.standardizedFileURL.resolvingSymlinksInPath().path,
+        ]
+        return !protectedPaths.contains(resolved.path)
+    }
+
+    public static func diskUsageBytes(for id: FlowModelID) -> Int64? {
+        guard isDownloaded(id) else { return nil }
+        let dir: URL?
+        if id == .customProfile {
+            dir = customProfileModelDirectory()
+        } else {
+            dir = cacheDirectory(for: id)
+        }
+        guard let dir else { return nil }
+        return directorySizeBytes(at: dir)
+    }
+
+    private static func directorySizeBytes(at dir: URL) -> Int64? {
         let fm = FileManager.default
         guard let enumerator = fm.enumerator(
             at: dir,
@@ -210,7 +260,6 @@ public enum FlowModelCatalog {
 
     public static func totalCacheBytes() -> Int64 {
         FlowModelID.allCases
-            .filter { $0 != .customProfile }
             .compactMap { diskUsageBytes(for: $0) }
             .reduce(0, +)
     }
@@ -244,8 +293,44 @@ public enum FlowModelCatalog {
         }
     }
 
+    public static func deleteCustomProfile(
+        deleteModelFiles: Bool,
+        profileURL: URL = TranscriberConfiguration.profileURL
+    ) throws {
+        try deleteCustomProfile(
+            deleteModelFiles: deleteModelFiles,
+            profileURL: profileURL,
+            trashHandler: { url in
+                try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            }
+        )
+    }
+
+    static func deleteCustomProfile(
+        deleteModelFiles: Bool,
+        profileURL: URL = TranscriberConfiguration.profileURL,
+        trashHandler: (URL) throws -> Void
+    ) throws {
+        let modelDir = customProfileModelDirectory(profileURL: profileURL)
+        if deleteModelFiles,
+           let modelDir,
+           FileManager.default.fileExists(atPath: modelDir.path) {
+            guard isSafeDeletableModelDirectory(modelDir) else {
+                throw ASRWorkerError.reported("Refusing to delete protected directory: \(modelDir.path)")
+            }
+            try trashHandler(modelDir)
+        }
+        if FileManager.default.fileExists(atPath: profileURL.path) {
+            try FileManager.default.removeItem(at: profileURL)
+        }
+    }
+
     public static func deleteCache(for id: FlowModelID) throws {
-        guard id != .customProfile, let dir = cacheDirectory(for: id) else { return }
+        if id == .customProfile {
+            try deleteCustomProfile(deleteModelFiles: false)
+            return
+        }
+        guard let dir = cacheDirectory(for: id) else { return }
         if FileManager.default.fileExists(atPath: dir.path) {
             try FileManager.default.removeItem(at: dir)
         }

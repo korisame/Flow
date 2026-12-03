@@ -5,7 +5,7 @@ import os
 import FlowCore
 
 let APP_NAME = "Flow"
-let APP_VERSION = "2.11.1"
+let APP_VERSION = "2.11.2"
 let KOFI_URL = "https://ko-fi.com/shaungori"
 
 @MainActor
@@ -702,9 +702,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !recorder.isRecording, !(runtime.pipeline?.isBusy ?? false), !ui.isSwitchingEngine else {
             return
         }
+        if id == .customProfile {
+            confirmAndDeleteCustomProfile()
+            return
+        }
         do {
             try FlowModelCatalog.deleteCache(for: id)
             ui.refreshModels()
+        } catch {
+            notify(L10n.s(.deleteFailedTitle), error.localizedDescription)
+        }
+    }
+
+    private func confirmAndDeleteCustomProfile() {
+        let displayName = FlowModelCatalog.descriptor(for: .customProfile)?.name ?? "Custom Local Profile"
+        let modelDir = FlowModelCatalog.customProfileModelDirectory()
+        let canTrashFiles = modelDir.map { FlowModelCatalog.isSafeDeletableModelDirectory($0) } ?? false
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L10n.f(.removeCustomProfileTitle, displayName)
+
+        let deleteFiles: Bool
+        NSApp.activate(ignoringOtherApps: true)
+        if canTrashFiles, let modelDir {
+            let bytes = FlowModelCatalog.diskUsageBytes(for: .customProfile) ?? 0
+            let sizeText = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+            alert.informativeText = L10n.f(.removeCustomProfileWithFilesBody, modelDir.path, sizeText)
+            let trashButton = alert.addButton(withTitle: L10n.s(.removeProfileAndTrashFilesButton))
+            trashButton.hasDestructiveAction = true
+            alert.addButton(withTitle: L10n.s(.removeProfileOnlyButton))
+            alert.addButton(withTitle: L10n.s(.cancel))
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                deleteFiles = true
+            case .alertSecondButtonReturn:
+                deleteFiles = false
+            default:
+                return
+            }
+        } else {
+            alert.informativeText = L10n.s(.removeCustomProfileOnlyBody)
+            alert.addButton(withTitle: L10n.s(.removeProfileOnlyButton))
+            alert.addButton(withTitle: L10n.s(.cancel))
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            deleteFiles = false
+        }
+
+        do {
+            try FlowModelCatalog.deleteCustomProfile(deleteModelFiles: deleteFiles)
+            ui.hasWorkerProfile = TranscriberConfiguration.hasWorkerProfile
+            ui.refreshModels()
+            flowLog("[model] removed custom profile (deleteFiles=\(deleteFiles))")
         } catch {
             notify(L10n.s(.deleteFailedTitle), error.localizedDescription)
         }

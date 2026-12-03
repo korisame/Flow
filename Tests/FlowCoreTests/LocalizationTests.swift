@@ -39,6 +39,11 @@ final class LocalizationTests: XCTestCase {
             .snippetsUpdatedBody,
             .updateAvailableBanner,
             .upToDateBody,
+            .removeCustomProfileTitle,
+        ]
+
+        let twoArgKeys: Set<FlowL10nKey> = [
+            .removeCustomProfileWithFilesBody,
         ]
 
         for lang in FlowAppLanguage.allCases {
@@ -56,6 +61,12 @@ final class LocalizationTests: XCTestCase {
                     let formatted = FlowLocalization.format(key, ["VALUE"], language: lang)
                     XCTAssertTrue(formatted.contains("VALUE"))
                     XCTAssertFalse(formatted.contains("{0}"))
+                }
+                if twoArgKeys.contains(key) {
+                    XCTAssertTrue(raw.contains("{0}") && raw.contains("{1}"))
+                    let formatted = FlowLocalization.format(key, ["ARG0", "ARG1"], language: lang)
+                    XCTAssertTrue(formatted.contains("ARG0") && formatted.contains("ARG1"))
+                    XCTAssertFalse(formatted.contains("{0}") || formatted.contains("{1}"))
                 }
             }
         }

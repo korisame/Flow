@@ -163,19 +163,17 @@ struct ModelSelectorView: View {
                 .buttonStyle(.plain)
                 .disabled(interactionDisabled)
 
-                if !desc.isCustomProfile {
-                    Button {
-                        model.deleteModelCache(desc.id)
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(.secondary)
-                            .padding(4)
-                    }
-                    .buttonStyle(.plain)
-                    .help(L10n.s(.deleteDownloadedModel, lang: lang))
-                    .disabled(interactionDisabled)
+                Button {
+                    model.deleteModelCache(desc.id)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary)
+                        .padding(4)
                 }
+                .buttonStyle(.plain)
+                .help(L10n.s(desc.isCustomProfile ? .removeCustomProfile : .deleteDownloadedModel, lang: lang))
+                .disabled(interactionDisabled)
             }
         } else {
             Button {
@@ -202,7 +200,11 @@ struct ModelSelectorView: View {
             L10n.localizedLanguages(for: desc.id, lang: lang),
         ]
         if isDownloaded, let mb = model.modelSizesMB[desc.id] {
-            parts.append("\(mb) MB")
+            if mb >= 1024 {
+                parts.append(String(format: "%.1f GB", Double(mb) / 1024.0))
+            } else {
+                parts.append("\(mb) MB")
+            }
         } else if desc.approxDownloadMB > 0 {
             parts.append("~\(desc.approxDownloadMB) MB")
         }
