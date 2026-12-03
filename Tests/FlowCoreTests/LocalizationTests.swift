@@ -32,6 +32,13 @@ final class LocalizationTests: XCTestCase {
             .dictionaryUpdatedBody,
             .aliasesUpdatedBody,
             .suggestedTermsMessage,
+            .hintHotkeyShortcuts,
+            .grantPermissionsSubtitleDynamic,
+            .inputMonitoringSubtitleDynamic,
+            .tryFirstDictationSubtitleDynamic,
+            .snippetsUpdatedBody,
+            .updateAvailableBanner,
+            .upToDateBody,
         ]
 
         for lang in FlowAppLanguage.allCases {

@@ -1,7 +1,7 @@
 import Foundation
 
 private let SNIPPET_TRIGGER_REGEX = try! NSRegularExpression(
-    pattern: "^(?:snippet|inserisci snippet|espandi snippet)\\s+(.+)$",
+    pattern: "^(?:(?:snippet|insert snippet|expand snippet|inserisci snippet|espandi snippet|insertar fragmento|expandir fragmento|fragmento|insérer raccourci|déplier raccourci|raccourci|textbaustein einfügen|textbaustein)\\s+|(?:插入短语|展开短语|快捷短语)\\s*)(.+)$",
     options: [.caseInsensitive]
 )
 

@@ -5,7 +5,7 @@ import os
 import FlowCore
 
 let APP_NAME = "Flow"
-let APP_VERSION = "2.9.0"
+let APP_VERSION = "2.10.0"
 let KOFI_URL = "https://ko-fi.com/shaungori"
 
 @MainActor
@@ -47,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let cfg = FlowConfig()
     let store = HistoryDB()
     let recorder = Recorder()
+    let audioDucker = FlowAudioDucker()
     let audioRecovery = AudioRecoveryStore()
     let paster = Paster()
     let cleanupModel: LocalCleanupModel
@@ -101,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         paster.verifyPaste = cfg.bool("verify_paste", default: true)
+        recorder.preferredInputDeviceUID = cfg.inputDeviceUID
 
         let memoryManager = MemoryLifecycleManager(
             cfg: cfg,
@@ -226,6 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         ))
         runtime.hotkeyController = hotkeyController
+        hotkeyController.setHotkey(cfg.hotkey)
 
         let ipcController = IPCController(
             statusProvider: IPCController.StatusProvider(
@@ -314,6 +317,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if needsOnboarding {
                 openOnboarding()
             }
+            Task.detached(priority: .utility) { [weak self] in
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                guard let self else { return }
+                let info = await FlowUpdateChecker.checkIfDue(currentVersion: APP_VERSION, cfg: self.cfg, force: false)
+                await MainActor.run { [weak self] in
+                    self?.ui.availableUpdate = info
+                }
+            }
         }
         ipcController.startServer()
 
@@ -349,6 +360,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let transcriber = currentTranscriber
         let keepSession = transcriber.supportsLivePreview && cfg.bool("live_preview", default: true)
         try recorder.start(handsFree: false, keepSessionBuffer: keepSession)
+        audioDucker.duckIfNeeded(enabled: cfg.duckAudioWhileRecording)
         runtime.pipeline?.resetFragmentFlag()
         runtime.pipeline?.startIncrementalIfNeeded()
         if keepSession {
@@ -369,6 +381,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         stopLivePreview()
         let ipcContext = runtime.ipcController?.takeRecordingContext()
         let capturedAudio = recorder.stop(skipTail: skipTail)
+        audioDucker.restore()
         latency.recordingComplete = DictationTiming.now
 
         let audio = trimTrailingSilence(capturedAudio)
@@ -412,6 +425,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         stopLivePreview()
         let ipcContext = runtime.ipcController?.takeRecordingContext()
         _ = recorder.stop(skipTail: true)
+        audioDucker.restore()
         runtime.pipeline?.cancelIncrementalOnly()
         discardRecording(ipcContext, reason: "audio_too_short")
     }
@@ -432,6 +446,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private nonisolated func cancelActive(trigger: String) {
         stopLivePreview()
         _ = recorder.stop(skipTail: true)
+        audioDucker.restore()
         runtime.ipcController?.clearRecordingContext()
         runtime.pipeline?.cancelCurrent()
         setState(modelReadySnapshot ? "idle" : "loading")
@@ -732,6 +747,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func editSnippets() {
+        DictionaryPanels.editSnippets(store: store) { [weak self] title, msg in
+            self?.notify(title, msg)
+        }
+    }
+
+    func setHotkey(_ hotkey: FlowHotkey) {
+        cfg.set("hotkey", hotkey.rawValue)
+        runtime.hotkeyController?.setHotkey(hotkey)
+        ui.selectedHotkey = hotkey
+    }
+
+    func setInputDevice(_ uid: String) {
+        let trimmed = uid.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved = trimmed.isEmpty ? FlowAudioDevices.systemDefaultUID : trimmed
+        cfg.set("input_device_uid", resolved)
+        recorder.preferredInputDeviceUID = resolved
+        ui.selectedInputDeviceUID = resolved
+    }
+
+    func checkForUpdates(manual: Bool) {
+        guard !ui.isCheckingUpdates else { return }
+        ui.isCheckingUpdates = true
+        Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self else { return }
+            do {
+                let info = try await FlowUpdateChecker.checkLatest(currentVersion: APP_VERSION)
+                self.cfg.set("last_update_check", Date().timeIntervalSince1970)
+                if let info {
+                    self.cfg.set("available_update_version", info.version)
+                    self.cfg.set("available_update_url", info.releaseURL.absoluteString)
+                } else {
+                    self.cfg.set("available_update_version", "")
+                    self.cfg.set("available_update_url", "")
+                }
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.ui.isCheckingUpdates = false
+                    self.ui.availableUpdate = info
+                    if manual {
+                        if let info {
+                            self.notify(APP_NAME, L10n.f(.updateAvailableBanner, info.version))
+                        } else {
+                            self.notify(L10n.s(.upToDateTitle), L10n.f(.upToDateBody, APP_VERSION))
+                        }
+                    }
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.ui.isCheckingUpdates = false
+                    if manual {
+                        self.notify(APP_NAME, L10n.s(.updateCheckFailedBody))
+                    }
+                }
+            }
+        }
+    }
+
+    func openUpdateRelease() {
+        guard let url = ui.availableUpdate?.releaseURL else { return }
+        NSWorkspace.shared.open(url)
+    }
+
     func suggestDictionary() {
         DictionaryPanels.suggestDictionary(cfg: cfg, store: store) { [weak self] title, msg in
             self?.notify(title, msg)
@@ -799,6 +878,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         stopLivePreview()
         runtime.pipeline?.cancelCurrent()
         if recorder.isRecording { _ = recorder.stop(skipTail: true) }
+        audioDucker.restore()
         runtime.ipcController?.stopServer()
     }
 }

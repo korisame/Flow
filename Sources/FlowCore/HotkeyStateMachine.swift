@@ -1,6 +1,69 @@
 import Foundation
 
-/// Pure state machine governing Fn push-to-talk, double-press hands-free,
+/// Selectable dictation trigger modifier supported by `HotkeyController`.
+public enum FlowHotkey: String, CaseIterable, Codable, Sendable, Identifiable {
+    case fn = "fn"
+    case rightOption = "right_option"
+    case rightCommand = "right_command"
+    case rightControl = "right_control"
+
+    public var id: String { rawValue }
+
+    public var keyCode: Int64? {
+        switch self {
+        case .fn: return nil
+        case .rightOption: return 61
+        case .rightCommand: return 54
+        case .rightControl: return 62
+        }
+    }
+
+    public var deviceMask: UInt64 {
+        switch self {
+        case .fn: return 0x800000
+        case .rightOption: return 0x00000040
+        case .rightCommand: return 0x00000010
+        case .rightControl: return 0x00002000
+        }
+    }
+
+    public var generalMask: UInt64 {
+        switch self {
+        case .fn: return 0x800000
+        case .rightOption: return 0x00080000
+        case .rightCommand: return 0x00100000
+        case .rightControl: return 0x00040000
+        }
+    }
+
+    public static func normalized(_ raw: String?) -> FlowHotkey {
+        guard let clean = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              let matched = FlowHotkey(rawValue: clean) else {
+            return .fn
+        }
+        return matched
+    }
+
+    /// Resolve pressed state from `CGEvent.flagsChanged`, preferring the
+    /// hardware right-modifier flag and falling back to right keyCode.
+    public func isPressed(flagsRaw: UInt64, keyCode: Int64, currentlyDown: Bool) -> Bool {
+        if self == .fn {
+            return (flagsRaw & deviceMask) != 0
+        }
+        if (flagsRaw & deviceMask) != 0 {
+            return true
+        }
+        if (flagsRaw & generalMask) == 0 {
+            return false
+        }
+        if keyCode == self.keyCode {
+            return !currentlyDown
+        }
+        return currentlyDown
+    }
+}
+
+/// Pure state machine governing push-to-talk, double-press hands-free,
 /// accidental short-tap skip, Escape cancellation, and external IPC triggers.
 public struct HotkeyStateMachine: Sendable, Equatable {
     public enum Mode: String, Sendable, Equatable {

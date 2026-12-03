@@ -1,5 +1,7 @@
-import Foundation
+import AudioToolbox
 import AVFoundation
+import CoreAudio
+import Foundation
 import os
 
 public enum FlowAudio {
@@ -98,6 +100,15 @@ public final class Recorder: @unchecked Sendable {
     private let utteranceQueue = DispatchQueue(label: "flow.recorder.utterance")
     private let sampleLock = OSAllocatedUnfairLock(initialState: SampleState())
     private let flagsLock = OSAllocatedUnfairLock(initialState: LifecycleFlags())
+    private let preferredDeviceUIDLock = OSAllocatedUnfairLock(initialState: FlowAudioDevices.systemDefaultUID)
+
+    public var preferredInputDeviceUID: String {
+        get { preferredDeviceUIDLock.withLock { $0 } }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            preferredDeviceUIDLock.withLock { $0 = trimmed.isEmpty ? FlowAudioDevices.systemDefaultUID : trimmed }
+        }
+    }
 
     private var engine: AVAudioEngine?
     private var configObserver: NSObjectProtocol?
@@ -284,6 +295,27 @@ public final class Recorder: @unchecked Sendable {
             do {
                 let e = AVAudioEngine()
                 let input = e.inputNode
+                let uid = preferredInputDeviceUID
+                if uid != FlowAudioDevices.systemDefaultUID {
+                    if let devID = FlowAudioDevices.deviceID(forUID: uid), let unit = input.audioUnit {
+                        var mutableID = devID
+                        let status = AudioUnitSetProperty(
+                            unit,
+                            kAudioOutputUnitProperty_CurrentDevice,
+                            kAudioUnitScope_Global,
+                            0,
+                            &mutableID,
+                            UInt32(MemoryLayout<AudioDeviceID>.size)
+                        )
+                        if status == noErr {
+                            flowLog("[rec] using selected input device uid=\(uid) id=\(devID)")
+                        } else {
+                            flowLog("[rec] failed selecting input device uid=\(uid) (osstatus=\(status)); falling back to default")
+                        }
+                    } else {
+                        flowLog("[rec] selected input device unavailable (uid=\(uid)); falling back to default")
+                    }
+                }
                 let inFormat = input.inputFormat(forBus: 0)
                 guard inFormat.sampleRate > 0 else {
                     throw NSError(domain: "Flow", code: 10,

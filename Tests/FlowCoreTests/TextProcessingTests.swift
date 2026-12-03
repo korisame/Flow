@@ -109,4 +109,44 @@ final class TextProcessingTests: XCTestCase {
             "第一段\n\n第二段."
         )
     }
+
+    func testStutterCleanupAndSixLanguageSnippetVoiceTriggers() throws {
+        // False-start aborted fragment & repeated function word cleanup
+        XCTAssertEqual(
+            stripSpeechStutters("di orecchini fammi un pd fammi un html"),
+            "di orecchini fammi un html"
+        )
+        XCTAssertEqual(
+            stripSpeechStutters("send an em send an email"),
+            "send an email"
+        )
+        XCTAssertEqual(
+            processText("in in poco tempo", verbalCommands: true, removeFillers: true),
+            "in poco tempo"
+        )
+        // Guard against rewriting legitimate phrases
+        XCTAssertEqual(stripSpeechStutters("giorno dopo giorno lavoriamo"), "giorno dopo giorno lavoriamo")
+        XCTAssertEqual(stripSpeechStutters("We had had enough"), "We had had enough")
+
+        // 6-language voice snippet expansion triggers
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("FlowSnippetTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let store = try XCTUnwrap(HistoryDB(path: tmpDir.appendingPathComponent("flow.sqlite").path))
+        store.upsertSnippet(phrase: "mail", replacement: "shaun@example.com")
+
+        for trigger in [
+            "insert snippet mail",
+            "inserisci snippet mail",
+            "insertar fragmento mail",
+            "insérer raccourci mail",
+            "textbaustein mail",
+            "插入短语 mail",
+            "插入短语mail",
+        ] {
+            let (expanded, count) = applySnippets(trigger, store: store, enabled: true)
+            XCTAssertEqual(expanded, "shaun@example.com", trigger)
+            XCTAssertEqual(count, 1, trigger)
+        }
+    }
 }

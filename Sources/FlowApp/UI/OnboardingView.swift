@@ -308,10 +308,11 @@ struct OnboardingView: View {
     // MARK: - Step 2: Permissions
 
     private var permissionsStep: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        let hotkeyLabel = model.selectedHotkey.localizedLabel(in: lang)
+        return VStack(alignment: .leading, spacing: 11) {
             Text(L10n.s(.grantPermissionsTitle, lang: lang))
                 .font(.system(size: 14, weight: .semibold))
-            Text(L10n.s(.grantPermissionsSubtitle, lang: lang))
+            Text(L10n.f(.grantPermissionsSubtitleDynamic, hotkeyLabel, lang: lang))
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
 
@@ -345,30 +346,32 @@ struct OnboardingView: View {
             permissionRow(
                 icon: "keyboard",
                 title: L10n.s(.inputMonitoring, lang: lang),
-                subtitle: L10n.s(.inputMonitoringSubtitle, lang: lang),
+                subtitle: L10n.f(.inputMonitoringSubtitleDynamic, hotkeyLabel, lang: lang),
                 granted: model.isInputHookEnabled,
                 buttonTitle: L10n.s(.openSettings, lang: lang)
             ) {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
             }
 
-            VStack(alignment: .leading, spacing: 5) {
-                Label(
-                    L10n.s(.fnTipTitle, lang: lang),
-                    systemImage: "globe"
-                )
-                .font(.system(size: 11, weight: .semibold))
-                Text(L10n.s(.fnTipBody, lang: lang))
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                Button(L10n.s(.openKeyboardSettings, lang: lang)) {
-                    model.openKeyboardSettings()
+            if model.selectedHotkey == .fn {
+                VStack(alignment: .leading, spacing: 5) {
+                    Label(
+                        L10n.s(.fnTipTitle, lang: lang),
+                        systemImage: "globe"
+                    )
+                    .font(.system(size: 11, weight: .semibold))
+                    Text(L10n.s(.fnTipBody, lang: lang))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                    Button(L10n.s(.openKeyboardSettings, lang: lang)) {
+                        model.openKeyboardSettings()
+                    }
+                    .buttonStyle(SoftButtonStyle(tint: FlowTheme.think))
                 }
-                .buttonStyle(SoftButtonStyle(tint: FlowTheme.think))
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(.quaternary.opacity(0.3)))
             }
-            .padding(11)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(.quaternary.opacity(0.3)))
         }
     }
 
@@ -417,10 +420,11 @@ struct OnboardingView: View {
 
     private var testStep: some View {
         let look = FlowTheme.look(for: model.state, language: lang)
+        let hotkeyLabel = model.selectedHotkey.localizedLabel(in: lang)
         return VStack(alignment: .leading, spacing: 12) {
             Text(L10n.s(.tryFirstDictation, lang: lang))
                 .font(.system(size: 14, weight: .semibold))
-            Text(L10n.s(.tryFirstDictationSubtitle, lang: lang))
+            Text(L10n.f(.tryFirstDictationSubtitleDynamic, hotkeyLabel, lang: lang))
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
 

@@ -240,6 +240,31 @@ public enum FlowL10nKey: String, CaseIterable, Sendable {
     case pasteUnconfirmedBody
     case audioRetranscribedTitle
     case audioRetranscribedBody
+
+    // Hotkey, Snippets, Microphone & Updates (v2.10.0)
+    case hotkeySection
+    case hotkeyFn
+    case hotkeyRightOption
+    case hotkeyRightCommand
+    case hotkeyRightControl
+    case hintHotkeyShortcuts
+    case grantPermissionsSubtitleDynamic
+    case inputMonitoringSubtitleDynamic
+    case tryFirstDictationSubtitleDynamic
+    case snippetsButton
+    case snippetsTitle
+    case snippetsMessage
+    case snippetsUpdatedTitle
+    case snippetsUpdatedBody
+    case microphoneSection
+    case systemDefaultMic
+    case switchDuckAudioTitle
+    case switchDuckAudioSubtitle
+    case updateAvailableBanner
+    case checkUpdatesButton
+    case upToDateTitle
+    case upToDateBody
+    case updateCheckFailedBody
 }
 
 private struct LocalizedEntry: Sendable {
@@ -1065,6 +1090,130 @@ public enum FlowLocalization: Sendable {
                 de: "Vollständiger Text in die Zwischenablage kopiert und im Verlauf gespeichert.",
                 it: "Il testo completo è negli appunti e nella cronologia."
             )
+
+        // Hotkey, Snippets, Microphone & Updates (v2.10.0)
+        case .hotkeySection:
+            return LocalizedEntry("Dictation key", zh: "听写快捷键", es: "Tecla de dictado", fr: "Touche de dictée", de: "Diktattaste", it: "Tasto dettatura")
+        case .hotkeyFn:
+            return LocalizedEntry("Fn", zh: "Fn", es: "Fn", fr: "Fn", de: "Fn", it: "Fn")
+        case .hotkeyRightOption:
+            return LocalizedEntry("Right ⌥", zh: "右 ⌥", es: "⌥ derecha", fr: "⌥ droite", de: "Rechte ⌥", it: "⌥ destra")
+        case .hotkeyRightCommand:
+            return LocalizedEntry("Right ⌘", zh: "右 ⌘", es: "⌘ derecha", fr: "⌘ droite", de: "Rechte ⌘", it: "⌘ destra")
+        case .hotkeyRightControl:
+            return LocalizedEntry("Right ⌃", zh: "右 ⌃", es: "⌃ derecha", fr: "⌃ droite", de: "Rechte ⌃", it: "⌃ destra")
+        case .hintHotkeyShortcuts:
+            return LocalizedEntry(
+                "Hold {0} to dictate · Double-tap {0} for hands-free",
+                zh: "按住 {0} 听写 · 双击 {0} 免提",
+                es: "Mantén {0} para dictar · Doble toque {0} manos libres",
+                fr: "Maintenir {0} : dicter · Double-tap {0} : mains libres",
+                de: "{0} halten: diktieren · 2× {0}: Freihand",
+                it: "{0} premuto = detta · doppio {0} = mani libere"
+            )
+        case .grantPermissionsSubtitleDynamic:
+            return LocalizedEntry(
+                "Flow only listens while you hold {0} and types locally into your active app.",
+                zh: "Flow 仅在你按住 {0} 键时聆听，并在本地将文字输入到当前应用。",
+                es: "Flow solo escucha mientras mantienes {0} y escribe en local en tu app activa.",
+                fr: "Flow n'écoute que lorsque vous maintenez {0} et saisit le texte localement.",
+                de: "Flow hört nur zu, solange du {0} gedrückt hältst, und fügt Text lokal ein.",
+                it: "Flow ascolta solo mentre tieni premuto {0} e incolla localmente nell'app attiva."
+            )
+        case .inputMonitoringSubtitleDynamic:
+            return LocalizedEntry(
+                "Detects the global {0} hold / double-tap shortcut.",
+                zh: "用于检测全局 {0} 长按和双击快捷键。",
+                es: "Detecta mantener o pulsar dos veces {0}.",
+                fr: "Détecte le raccourci global {0} (maintien / double appui).",
+                de: "Erkennt den globalen {0}-Kurzbefehl (Halten / Doppeltippen).",
+                it: "Rileva la scorciatoia globale di {0}."
+            )
+        case .tryFirstDictationSubtitleDynamic:
+            return LocalizedEntry(
+                "Click in the box below, hold {0} while speaking (or double-tap {0} for hands-free), then release.",
+                zh: "点击下方文本框，按住 {0} 说话（或双击 {0} 开启免提模式），说完松开即可。",
+                es: "Haz clic en el recuadro, mantén {0} mientras hablas (o doble toque {0} manos libres) y suelta.",
+                fr: "Cliquez ci-dessous, maintenez {0} en parlant (ou double-tapez {0} en mains libres), puis relâchez.",
+                de: "Klicke unten ins Feld, halte {0} beim Sprechen (oder 2× {0} für Freihand) und lass wieder los.",
+                it: "Clicca nel riquadro qui sotto, tieni premuto {0} mentre parli (o doppio {0} per mani libere), poi rilascia."
+            )
+        case .snippetsButton:
+            return LocalizedEntry("Snippets", zh: "短语模板", es: "Fragmentos", fr: "Raccourcis", de: "Bausteine", it: "Snippet")
+        case .snippetsTitle:
+            return LocalizedEntry("Text Snippets", zh: "文本短语模板", es: "Fragmentos de texto", fr: "Raccourcis texte", de: "Textbausteine", it: "Snippet di testo")
+        case .snippetsMessage:
+            return LocalizedEntry(
+                "Say the trigger phrase (or \"snippet <name>\") to expand it (one per line: trigger = expanded text).",
+                zh: "说出触发词（或“插入短语 <名称>”）即可自动展开（每行一条：触发词 = 完整文本）。",
+                es: "Di la frase clave (o «insertar fragmento <nombre>») para expandirla (una por línea: clave = texto).",
+                fr: "Dites l'expression (ou « raccourci <nom> ») pour l'insérer (une par ligne : clé = texte complet).",
+                de: "Sprich das Kürzel (oder „Textbaustein <Name>“) zum Einfügen (eine pro Zeile: Kürzel = Volltext).",
+                it: "Pronuncia la frase (o \"snippet <nome>\") per espanderla (una per riga: trigger = testo completo)."
+            )
+        case .snippetsUpdatedTitle:
+            return LocalizedEntry("Snippets updated", zh: "短语模板已更新", es: "Fragmentos actualizados", fr: "Raccourcis mis à jour", de: "Bausteine aktualisiert", it: "Snippet aggiornati")
+        case .snippetsUpdatedBody:
+            return LocalizedEntry(
+                "{0} snippets saved.",
+                zh: "已保存 {0} 条短语模板。",
+                es: "{0} fragmentos guardados.",
+                fr: "{0} raccourcis enregistrés.",
+                de: "{0} Textbausteine gespeichert.",
+                it: "{0} snippet salvati."
+            )
+        case .microphoneSection:
+            return LocalizedEntry("Microphone", zh: "麦克风输入", es: "Micrófono", fr: "Microphone", de: "Mikrofon", it: "Microfono")
+        case .systemDefaultMic:
+            return LocalizedEntry("System Default", zh: "系统默认", es: "Predeterminado", fr: "Par défaut", de: "Systemstandard", it: "Predefinito di sistema")
+        case .switchDuckAudioTitle:
+            return LocalizedEntry("Lower audio while dictating", zh: "听写时自动降低媒体音量", es: "Bajar volumen al dictar", fr: "Baisser le son pendant la dictée", de: "Audio beim Diktieren absenken", it: "Abbassa l'audio mentre detti")
+        case .switchDuckAudioSubtitle:
+            return LocalizedEntry("ducks music & video output during capture", zh: "录音期间自动调低播放声音，结束后恢复", es: "atenúa música o vídeos mientras hablas", fr: "baisse la musique/vidéo durant la capture", de: "regelt Musik & Videos leiser und stellt sie wieder her", it: "riduce musica/video durante l'ascolto e poi ripristina")
+        case .updateAvailableBanner:
+            return LocalizedEntry(
+                "Flow v{0} available — click to download",
+                zh: "发现新版本 Flow v{0} — 点击前往下载",
+                es: "Flow v{0} disponible — clic para descargar",
+                fr: "Flow v{0} disponible — cliquer pour télécharger",
+                de: "Flow v{0} verfügbar — zum Laden klicken",
+                it: "Flow v{0} disponibile — clicca per scaricare"
+            )
+        case .checkUpdatesButton:
+            return LocalizedEntry("Check updates…", zh: "检查更新…", es: "Buscar actualizaciones…", fr: "Mises à jour…", de: "Nach Updates suchen…", it: "Cerca aggiornamenti…")
+        case .upToDateTitle:
+            return LocalizedEntry("Flow is up to date", zh: "Flow 已是最新版本", es: "Flow está actualizado", fr: "Flow est à jour", de: "Flow ist aktuell", it: "Flow è aggiornato")
+        case .upToDateBody:
+            return LocalizedEntry(
+                "You are running the latest release (v{0}).",
+                zh: "你当前使用的已是最新版本 (v{0})。",
+                es: "Ya tienes la última versión (v{0}).",
+                fr: "Vous utilisez déjà la dernière version (v{0}).",
+                de: "Du verwendest bereits die neueste Version (v{0}).",
+                it: "Stai già usando l'ultima versione (v{0})."
+            )
+        case .updateCheckFailedBody:
+            return LocalizedEntry(
+                "Could not reach GitHub Releases right now.",
+                zh: "暂时无法连接到 GitHub Releases。",
+                es: "No se pudo conectar con GitHub Releases ahora mismo.",
+                fr: "Impossible de joindre GitHub Releases pour le moment.",
+                de: "GitHub Releases ist derzeit nicht erreichbar.",
+                it: "Impossibile contattare GitHub Releases in questo momento."
+            )
         }
+    }
+}
+
+public extension FlowHotkey {
+    func localizedLabel(in language: FlowAppLanguage = FlowLocalization.current) -> String {
+        let key: FlowL10nKey
+        switch self {
+        case .fn: key = .hotkeyFn
+        case .rightOption: key = .hotkeyRightOption
+        case .rightCommand: key = .hotkeyRightCommand
+        case .rightControl: key = .hotkeyRightControl
+        }
+        return FlowLocalization.string(key, language: language)
     }
 }

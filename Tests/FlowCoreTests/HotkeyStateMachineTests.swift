@@ -118,4 +118,30 @@ final class HotkeyStateMachineTests: XCTestCase {
         XCTAssertTrue(machine.externalCancel())
         XCTAssertEqual(machine.mode, .idle)
     }
+
+    func testCustomHotkeysMatchOnlyConfiguredRightModifiersAndIgnoreLeftModifiers() {
+        XCTAssertEqual(FlowHotkey.normalized("right_option"), .rightOption)
+        XCTAssertEqual(FlowHotkey.normalized("RIGHT_COMMAND"), .rightCommand)
+        XCTAssertEqual(FlowHotkey.normalized("right_control"), .rightControl)
+        XCTAssertEqual(FlowHotkey.normalized("unknown_key"), .fn)
+
+        // Fn uses kCGEventFlagMaskSecondaryFn (0x800000)
+        XCTAssertTrue(FlowHotkey.fn.isPressed(flagsRaw: 0x800000, keyCode: 63, currentlyDown: false))
+        XCTAssertFalse(FlowHotkey.fn.isPressed(flagsRaw: 0x0, keyCode: 63, currentlyDown: true))
+
+        // Right Option (0x00080000 | 0x00000040, keyCode 61) vs Left Option (0x00080000 | 0x00000020, keyCode 58)
+        XCTAssertTrue(FlowHotkey.rightOption.isPressed(flagsRaw: 0x00080000 | 0x00000040, keyCode: 61, currentlyDown: false))
+        XCTAssertFalse(FlowHotkey.rightOption.isPressed(flagsRaw: 0x00080000 | 0x00000020, keyCode: 58, currentlyDown: false))
+        XCTAssertFalse(FlowHotkey.rightOption.isPressed(flagsRaw: 0x0, keyCode: 61, currentlyDown: true))
+        // Fallback when virtual keyboard emits only generalMask + keyCode 61
+        XCTAssertTrue(FlowHotkey.rightOption.isPressed(flagsRaw: 0x00080000, keyCode: 61, currentlyDown: false))
+
+        // Right Command (0x00100000 | 0x00000010, keyCode 54) vs Left Command (keyCode 55, 0x00000008)
+        XCTAssertTrue(FlowHotkey.rightCommand.isPressed(flagsRaw: 0x00100000 | 0x00000010, keyCode: 54, currentlyDown: false))
+        XCTAssertFalse(FlowHotkey.rightCommand.isPressed(flagsRaw: 0x00100000 | 0x00000008, keyCode: 55, currentlyDown: false))
+
+        // Right Control (0x00040000 | 0x00002000, keyCode 62) vs Left Control (keyCode 59, 0x00000001)
+        XCTAssertTrue(FlowHotkey.rightControl.isPressed(flagsRaw: 0x00040000 | 0x00002000, keyCode: 62, currentlyDown: false))
+        XCTAssertFalse(FlowHotkey.rightControl.isPressed(flagsRaw: 0x00040000 | 0x00000001, keyCode: 59, currentlyDown: false))
+    }
 }

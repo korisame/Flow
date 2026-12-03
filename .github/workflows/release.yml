@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Check Swift toolchain
+        run: swift --version
+
+      - name: Validate scripts & localization plists
+        run: |
+          bash -n make-app.sh install.sh scripts/make-dmg.sh
+          plutil -lint Resources/Info.plist Resources/*.lproj/InfoPlist.strings
+
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@v6
+        with:
+          path: .build
+          key: ${{ runner.os }}-release-spm-${{ hashFiles('Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-release-spm-
+
+      - name: Run Swift & Python test suites
+        run: |
+          swift test -j 2
+          python3 -B -m unittest discover -s Tests/FlowCoreTests -p "test_*.py"
+
+      - name: Build distributable DMG
+        run: /bin/bash scripts/make-dmg.sh
+
+      - name: Verify SHA-256 checksum
+        run: (cd .build/release-dist && shasum -a 256 -c SHA256SUMS.txt)
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ -z "$TAG" ] || [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)
+            TAG="v${VERSION}"
+          fi
+          DMG=$(ls .build/release-dist/Flow-*-arm64.dmg | head -n 1)
+          SUMS=".build/release-dist/SHA256SUMS.txt"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG" "$SUMS" --clobber
+          else
+            gh release create "$TAG" "$DMG" "$SUMS" --title "Flow $TAG" --generate-notes
+          fi

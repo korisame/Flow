@@ -12,11 +12,14 @@
     <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square" alt="Swift 6" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-8599FA?style=flat-square" alt="MIT License" /></a>
   </p>
+
+  <br />
+  <img src="docs/assets/demo.gif" alt="Flow — 100% Offline Voice Dictation Demo" width="760" />
 </div>
 
 ---
 
-Hold **Fn** in any app, speak naturally, and release — or double-tap **Fn** for hands-free mode. Flow transcribes completely on-device with CoreML / Apple Neural Engine and pastes straight where your cursor is, with zero accounts, zero subscriptions, and zero cloud audio uploads.
+Hold **Fn** (or **Right ⌥ / Right ⌘ / Right ⌃**) in any app, speak naturally, and release — or double-tap for hands-free mode. Flow transcribes completely on-device with CoreML / Apple Neural Engine and pastes straight where your cursor is, with zero accounts, zero subscriptions, and zero cloud audio uploads.
 
 ## Install in 10 seconds
 
@@ -36,7 +39,7 @@ Verifies the SHA-256 checksum, installs `/Applications/FlowSwift.app`, clears ma
 
 ### Option 3: Direct DMG Download
 
-Download **`Flow-2.9.0-arm64.dmg`** from [GitHub Releases](https://github.com/korisame/Flow/releases/latest), drag `FlowSwift.app` into `Applications`, and clear macOS quarantine once (this open-source release is ad-hoc signed without a paid Apple Developer ID certificate):
+Download **`Flow-2.10.0-arm64.dmg`** from [GitHub Releases](https://github.com/korisame/Flow/releases/latest), drag `FlowSwift.app` into `Applications`, and clear macOS quarantine once (this open-source release is ad-hoc signed without a paid Apple Developer ID certificate):
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/FlowSwift.app
@@ -97,12 +100,12 @@ No Python or terminal setup needed. Flow downloads CoreML models natively from H
 ### Everyday dictation polish
 
 - **6-language native experience**: Auto-detects **English, 简体中文, Español, Français, Deutsch, and Italiano** from macOS (with live in-app switching, localized `.lproj` permission prompts, and Chinese-aware `SenseVoice Small` default recommendation).
-- **Fast capture mechanics**: Hold **Fn** for push-to-talk (adaptive `40–250ms` tail capture so final syllables never clip), double-tap **Fn** for hands-free mode, or press **Esc** anytime to cancel immediately.
-- **Custom dictionary & personal aliases**: Teach Flow your project names, colleagues, and custom rules (e.g. `claudio -> Claude`), plus auto-discover recurring capitalized terms from your local history.
-- **Smart filler removal & verbal commands**: Strips hesitation fillers (`um`, `uh`, `uhm`, `ehm`, `euh`, `ähm`, `äh`) and converts spoken formatting across all 6 languages (`new line`, `punto interrogativo`, `nueva línea`, `问号`, `fragezeichen`, with Italian/Spanish/German natural-phrase guards).
+- **Customizable hotkeys & hardware controls**: Trigger dictation with **Fn**, **Right ⌥**, **Right ⌘**, or **Right ⌃** (ideal for external/mechanical keyboards), pick a dedicated CoreAudio **Microphone** (preventing Bluetooth AirPods HFP degradation), and automatically duck music/video audio while recording.
+- **Fast capture & speech polish**: Adaptive `40–250ms` tail capture so final syllables never clip, double-tap for hands-free mode, **Esc** anytime to cancel, plus false-start/function-word stutter cleanup and smarter dictionary matching for Parakeet Ultra.
+- **Custom dictionary, aliases & Snippets editor**: Teach Flow your project names, colleagues, rewrite aliases (e.g. `claudio -> Claude`), and voice-expanded **Snippets** across all 6 languages directly inside Settings, plus auto-discover recurring terms from local history.
 - **Resilient pasting everywhere**: Single fast Accessibility snapshot with fallback `ax-char-count-delta` confirmation for Electron/Monaco editors, non-blocking clipboard restoration, and automatic clipboard retention if paste isn't confirmed.
-- **Incremental long dictation & recovery**: Optional silence-aligned `[22s, 28s]` chunked decoding cuts wait time on long monologues; the last 5 audio clips are stored privately (`0600`) in `~/.flow/audio-recovery` for one-click retranscription.
-- **Optional offline punctuation cleanup**: Runs FullStop locally when configured without rewriting your wording.
+- **Incremental long dictation & recovery**: Powered by FluidAudio `0.18.5` CoreML + ANE; optional silence-aligned `[22s, 28s]` chunked decoding cuts wait time on long monologues; the last 5 audio clips are stored privately (`0600`) in `~/.flow/audio-recovery` for one-click retranscription.
+- **Optional offline punctuation & update alerts**: Runs FullStop locally without rewriting your wording, and quietly checks GitHub Releases once a day for new versions.
 
 ---
 
@@ -126,17 +129,20 @@ To build a public ad-hoc signed `.dmg` with `SHA256SUMS.txt`:
 
 Advanced users running external MLX Whisper workers can see [local speech profiles](docs/local-speech-profiles.md) and [RECOVERY.md](RECOVERY.md).
 
-## Validation Summary (`2.9.0`)
+## Validation Summary (`2.10.0`)
 
-- Compiles all four targets (`FlowCore`, `FlowCLI`, `FlowApp`, `FlowCoreTests`) cleanly under `.swiftLanguageMode(.v6)` in both debug and release builds, with `plutil -lint` verified on `Info.plist` and all 6 `.lproj/InfoPlist.strings` bundles.
-- `swift test -j 2`: **94 Swift unit tests passed**, 0 failures (`1` env-gated integration test `TranscriberLifecycleIntegrationTests` skipped unless `FLOW_ASR_QA_AUDIO` is provided; `95` total executed).
+- Compiles all four targets (`FlowCore`, `FlowCLI`, `FlowApp`, `FlowCoreTests`) cleanly under `.swiftLanguageMode(.v6)` with `FluidAudio 0.18.5` in both debug and release builds, with `plutil -lint` verified on `Info.plist` and all 6 `.lproj/InfoPlist.strings` bundles.
+- `swift test -j 2`: **99 Swift unit tests passed**, 0 failures (`1` env-gated integration test `TranscriberLifecycleIntegrationTests` skipped unless `FLOW_ASR_QA_AUDIO` is provided; `100` total executed).
 - Python unit tests (`-B -m unittest discover -s Tests/FlowCoreTests`): **25 tests passed**.
-- Note: UI screenshots above were rendered in v2.8.0 directly from Flow's SwiftUI views with synthetic demo data; physical microphone capture and foreground Accessibility paste are exercised in interactive desktop sessions.
+- Note: UI screenshots above and animated `demo.gif` preview card were rendered cleanly from Flow's dark theme and views with demo text; physical microphone capture and foreground Accessibility paste are exercised in interactive desktop sessions.
 
 ---
 
 <details>
-<summary><strong>Release History (v2.8.0 – v2.5.2)</strong></summary>
+<summary><strong>Release History (v2.9.0 – v2.5.2)</strong></summary>
+
+### 2.9.0
+- Added native **6-language localization** (**English, 简体中文, Español, Français, Deutsch, Italiano**) with automatic macOS language detection, instant in-app switching, `.lproj/InfoPlist.strings` system prompts, Chinese-aware `SenseVoice Small` default recommendation, and expanded multilingual verbal commands/fillers.
 
 ### 2.8.0
 - Added built-in CoreML Model Selector (`Parakeet Ultra`, `Parakeet v3`, `Parakeet Redux`, `Parakeet v2`, `SenseVoice Small`, plus optional custom MLX worker profile) with 1-click download progress, live switching, cache deletion, and RAM-aware default recommendations.

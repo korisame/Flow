@@ -48,7 +48,6 @@ final class HotkeyController: @unchecked Sendable {
         var onTapStatusChanged: @Sendable (_ enabled: Bool) -> Void = { _ in }
     }
 
-    private static let hotkeyFlag: UInt64 = 0x800000 // kCGEventFlagMaskSecondaryFn
     private static let escapeKeyCode: Int64 = 53
     private static let coldPreloadDelayS: Double = 0.20
 
@@ -60,6 +59,7 @@ final class HotkeyController: @unchecked Sendable {
 
     private let tapLock = NSLock()
     private var eventTap: CFMachPort?
+    private var activeHotkey: FlowHotkey = .fn
     private var tapFnDown = false
     private var tapPermissionNotified = false
     private let activeForEscapeLock = OSAllocatedUnfairLock(initialState: false)
@@ -73,6 +73,21 @@ final class HotkeyController: @unchecked Sendable {
         tapLock.withLock {
             guard let tap = eventTap else { return false }
             return CGEvent.tapIsEnabled(tap: tap)
+        }
+    }
+
+    func setHotkey(_ hotkey: FlowHotkey) {
+        let wasDown = tapLock.withLock { () -> Bool in
+            let prev = tapFnDown
+            activeHotkey = hotkey
+            tapFnDown = false
+            return prev
+        }
+        if wasDown {
+            let now = DictationTiming.now
+            hotkeyQueue.async { [weak self] in
+                self?.handleFnUpLocked(at: now, trigger: "hotkey_changed")
+            }
         }
     }
 
@@ -193,21 +208,24 @@ final class HotkeyController: @unchecked Sendable {
         }
 
         guard type == .flagsChanged else { return Unmanaged.passUnretained(event) }
-        let fnNow = (event.flags.rawValue & Self.hotkeyFlag) != 0
-        let changed: (Bool, Bool) = tapLock.withLock {
+        let flagsRaw = event.flags.rawValue
+        let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+        let changed: (Bool, Bool, Bool) = tapLock.withLock {
             let prev = tapFnDown
-            if fnNow != prev { tapFnDown = fnNow }
-            return (fnNow != prev, prev)
+            let pressed = activeHotkey.isPressed(flagsRaw: flagsRaw, keyCode: keyCode, currentlyDown: prev)
+            if pressed != prev { tapFnDown = pressed }
+            return (pressed != prev, prev, pressed)
         }
         if callbacks.isDebugLoggingEnabled() {
             let src = event.getIntegerValueField(.eventSourceUserData)
-            flowLog(String(format: "[tap] flags=0x%llX fn=%@ was=%@ src=%lld",
-                           event.flags.rawValue, fnNow ? "1" : "0", changed.1 ? "1" : "0", src))
+            flowLog(String(format: "[tap] hotkey=%@ flags=0x%llX key=%lld pressed=%@ was=%@ src=%lld",
+                           activeHotkey.rawValue, flagsRaw, keyCode,
+                           changed.2 ? "1" : "0", changed.1 ? "1" : "0", src))
         }
         guard changed.0 else { return Unmanaged.passUnretained(event) }
 
         let now = DictationTiming.now
-        if fnNow {
+        if changed.2 {
             hotkeyQueue.async { [weak self] in
                 self?.handleFnDownLocked(at: now)
             }

@@ -65,6 +65,14 @@ private enum FlowTextRegex {
     static let spaceAfterOpenParen = try! NSRegularExpression(pattern: "([(\\[])\\s+")
     static let spaceBeforeCloseParen = try! NSRegularExpression(pattern: "\\s+([)\\]])")
     static let capitalizeAfterSentence = try! NSRegularExpression(pattern: "(?<=[.!?]\\s)([\(lowerUnicode)])")
+    static let abortedFalseStart = try! NSRegularExpression(
+        pattern: "\\b([A-Za-zÀ-ÿ]+(?:\\s+[A-Za-zÀ-ÿ]+){1,2})\\s+([A-Za-zÀ-ÿ]{1,4})\\s+\\1\\b(?=\\s+[A-Za-zÀ-ÿ]{2,})",
+        options: [.caseInsensitive]
+    )
+    static let functionWordStutter = try! NSRegularExpression(
+        pattern: "\\b(in|di|a|da|il|la|le|lo|gli|un|una|che|e|per|con|the|a|an|to|of|on|is|and|de|el|en|les|une|der|die|das|und)\\s+\\1\\b",
+        options: [.caseInsensitive]
+    )
 }
 
 private func editDistance(_ a: String, _ b: String, maxd: Int) -> Int {
@@ -100,7 +108,21 @@ private let FUZZY_BLOCKLIST: Set<String> = [
     "python", "claude", "codex", "codes", "coded", "flora", "clara", "chiara", "grazie",
 ]
 
-private let AMBIGUOUS_LOWERCASE: Set<String> = ["subito", "air", "photon", "carrelli"]
+private let AMBIGUOUS_LOWERCASE: Set<String> = ["subito", "photon", "carrelli"]
+private let AIR_ENGLISH_CONTEXT_WORDS: Set<String> = [
+    "the", "a", "an", "in", "of", "by", "on", "fresh", "open", "clean",
+    "cold", "hot", "warm", "thin", "mid", "night", "mountain", "sea",
+    "compressed", "conditioned", "pure", "dry", "humid", "cool",
+    "outdoor", "indoor", "ambient",
+]
+private let ABORTED_FRAGMENT_BLOCKLIST: Set<String> = [
+    "and", "or", "but", "for", "nor", "yet", "so", "to", "by", "of", "in", "on", "at", "with", "from",
+    "e", "o", "ma", "ed", "od", "di", "a", "da", "con", "su", "per", "tra", "fra", "che", "non",
+    "y", "u", "ni", "de", "en", "por", "et", "ou", "mais", "à", "par", "pour", "sur",
+    "und", "oder", "aber", "mit", "für", "von", "zu", "auf",
+    "dopo", "più", "meno", "than", "more", "less",
+    "is", "are", "was", "were", "be", "do", "did", "è", "ha", "ho", "hai", "sono",
+]
 
 private func fuzzySingleWord(_ low: String, canon: [String: String],
                              canonNWords: [String: Int]) -> String? {
@@ -111,8 +133,10 @@ private func fuzzySingleWord(_ low: String, canon: [String: String],
     var ambiguous = false
     for (key, _) in canon {
         guard canonNWords[key] == 1, key.count >= 5, key.first == first else { continue }
-        guard abs(key.count - low.count) <= 1 else { continue }
-        let maxd = key.count >= 12 ? 2 : 1
+        let allowExtended = key.count >= 8 && low.count >= 6 && low.prefix(2) == key.prefix(2)
+        let maxLenDelta = allowExtended ? 2 : 1
+        guard abs(key.count - low.count) <= maxLenDelta else { continue }
+        let maxd = (key.count >= 12 || allowExtended) ? 2 : 1
         let d = editDistance(low, key, maxd: maxd)
         if d <= maxd && d < bestD { bestKey = key; bestD = d; ambiguous = false }
         else if d <= maxd && d == bestD { ambiguous = true }
@@ -156,12 +180,16 @@ public func correctDictionaryTerms(_ text: String, terms: [String], aliases: [St
     if canon.isEmpty { return text }
     let keys = Array(canon.keys)
 
-    func lookup(_ s: String, fuzzy: Bool = true, nwords: Int = 1) -> String? {
+    func lookup(_ s: String, fuzzy: Bool = true, nwords: Int = 1, previousWord: String? = nil) -> String? {
         let low = s.lowercased()
         if let hit = canon[low] {
-            if nwords == 1, AMBIGUOUS_LOWERCASE.contains(low),
-               !(s.first?.isUppercase ?? false) {
-                return nil
+            if nwords == 1, !(s.first?.isUppercase ?? false) {
+                if AMBIGUOUS_LOWERCASE.contains(low) {
+                    return nil
+                }
+                if low == "air", let prev = previousWord, AIR_ENGLISH_CONTEXT_WORDS.contains(prev) {
+                    return nil
+                }
             }
             if hit.lowercased() == low, (s.first?.isUppercase ?? false),
                !(hit.first?.isUppercase ?? false) {
@@ -236,11 +264,12 @@ public func correctDictionaryTerms(_ text: String, terms: [String], aliases: [St
         }
         var matched = false
         var n = min(maxWords, widx.count - j)
+        let prevWord = j > 0 ? parts[widx[j - 1]].lowercased() : nil
         while n > 0 {
             let window = Array(widx[j..<(j + n)])
             guard contiguousWords(window) else { n -= 1; continue }
             let joined = window.map { parts[$0] }.joined()
-            if let hit = lookup(joined, nwords: n) {
+            if let hit = lookup(joined, nwords: n, previousWord: prevWord) {
                 spans.append((window[0], window[window.count - 1], hit))
                 j += n
                 matched = true
@@ -331,6 +360,33 @@ func regexReplace(_ s: String, re: NSRegularExpression,
     return result
 }
 
+/// Collapse aborted false-start restarts (e.g. "fammi un pd fammi un html" -> "fammi un html")
+/// and immediate function-word stutters (e.g. "in in poco" -> "in poco").
+public func stripSpeechStutters(_ input: String) -> String {
+    guard !input.isEmpty else { return input }
+    var out = input
+    for _ in 0..<4 {
+        let next = regexReplace(out, re: FlowTextRegex.abortedFalseStart) { match, ns in
+            let repeated = ns.substring(with: match.range(at: 1))
+            let middle = ns.substring(with: match.range(at: 2))
+            if ABORTED_FRAGMENT_BLOCKLIST.contains(middle.lowercased()) {
+                return ns.substring(with: match.range)
+            }
+            return repeated
+        }
+        if next == out { break }
+        out = next
+    }
+    for _ in 0..<4 {
+        let next = regexReplace(out, re: FlowTextRegex.functionWordStutter) { match, ns in
+            ns.substring(with: match.range(at: 1))
+        }
+        if next == out { break }
+        out = next
+    }
+    return out
+}
+
 // MARK: - Main text pipeline
 
 public func processText(_ input: String, verbalCommands: Bool, removeFillers: Bool) -> String {
@@ -382,6 +438,7 @@ public func processText(_ input: String, verbalCommands: Bool, removeFillers: Bo
         text = regexReplace(text, re: FlowTextRegex.commaFramedFiller, with: " ")
         text = regexReplace(text, re: FlowTextRegex.trailingClauseFiller, with: "")
         text = regexReplace(text, re: FlowTextRegex.inlineFiller, with: " ")
+        text = stripSpeechStutters(text)
     }
 
     // 3. Normalize whitespace (preserve intentional newlines)

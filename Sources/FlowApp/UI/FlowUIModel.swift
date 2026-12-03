@@ -96,6 +96,11 @@ final class FlowUIModel {
     var uiLanguagePreference: String = FlowLocalization.preference
     var activeLanguage: FlowAppLanguage = FlowLocalization.current
     var hasPermissionWarning: Bool = false
+    var selectedHotkey: FlowHotkey = .fn
+    var inputDevices: [FlowAudioInputDevice] = []
+    var selectedInputDeviceUID: String = FlowAudioDevices.systemDefaultUID
+    var availableUpdate: FlowUpdateInfo? = nil
+    var isCheckingUpdates: Bool = false
 
     // Model selector & download state
     var models: [FlowModelDescriptor] = []
@@ -120,6 +125,8 @@ final class FlowUIModel {
         selectedAsrEngine = app.cfg.preferredAsrEngine
         uiLanguagePreference = app.cfg.uiLanguage
         activeLanguage = FlowLocalization.current
+        selectedHotkey = app.cfg.hotkey
+        selectedInputDeviceUID = app.cfg.inputDeviceUID
         activeModelID = t.modelID
         isInputHookEnabled = app.isInputHookEnabled
 
@@ -131,6 +138,11 @@ final class FlowUIModel {
         }
         flags = next
         refreshModels()
+        refreshAudioDevices()
+    }
+
+    func refreshAudioDevices() {
+        inputDevices = FlowAudioDevices.listInputDevices()
     }
 
     func refreshModels() {
@@ -163,6 +175,14 @@ final class FlowUIModel {
 
     func setUILanguage(_ pref: String) {
         app?.setUILanguage(pref)
+    }
+
+    func setHotkey(_ hotkey: FlowHotkey) {
+        app?.setHotkey(hotkey)
+    }
+
+    func setInputDevice(_ uid: String) {
+        app?.setInputDevice(uid)
     }
 
     func switchAsrEngine(_ mode: String) {
@@ -227,7 +247,11 @@ final class FlowUIModel {
     func openHub() { app?.openHub() }
     func editDictionary() { app?.editDictionary() }
     func editAliases() { app?.editAliases() }
+    func editSnippets() { app?.editSnippets() }
     func suggestDictionary() { app?.suggestDictionary() }
+    func checkForUpdates(manual: Bool = true) { app?.checkForUpdates(manual: manual) }
+    func openUpdateRelease() { app?.openUpdateRelease() }
+    func dismissUpdateBanner() { availableUpdate = nil }
     func openKeyboardSettings() { app?.openKeyboardSettings() }
     func kofi() { NSWorkspace.shared.open(URL(string: KOFI_URL)!) }
     func restart() { app?.restartApp() }

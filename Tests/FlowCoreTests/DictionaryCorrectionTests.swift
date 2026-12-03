@@ -104,5 +104,17 @@ final class DictionaryCorrectionTests: XCTestCase {
         )
         XCTAssertEqual(suggestions.map(\.term), ["AcmeCorp"])
     }
+
+    func testParakeetPrecisionImprovementsForExtendedNamesAndContextualAIR() {
+        let dictionary = terms + ["Nathalie"]
+        XCTAssertEqual(
+            correctDictionaryTerms("Per Natali allora fammi una selezione di orecchini air", terms: dictionary),
+            "Per Nathalie allora fammi una selezione di orecchini AIR"
+        )
+        XCTAssertEqual(
+            correctDictionaryTerms("Breathe fresh air in the air outside", terms: dictionary),
+            "Breathe fresh air in the air outside"
+        )
+    }
 }
 

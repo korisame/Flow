@@ -17,6 +17,7 @@ struct FlowPanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
             header
+            if let update = model.availableUpdate { updateBanner(update) }
             if model.needsPermission { permissionBanner }
             stage
             tiles
@@ -67,6 +68,39 @@ struct FlowPanelView: View {
             .foregroundStyle(.secondary)
             .help(L10n.s(.openFlowHub, lang: lang))
         }
+    }
+
+    private func updateBanner(_ update: FlowUpdateInfo) -> some View {
+        HStack(spacing: 8) {
+            Button { model.openUpdateRelease() } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "arrow.down.app.fill")
+                    Text(L10n.f(.updateAvailableBanner, update.version, lang: lang))
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button { model.dismissUpdateBanner() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(FlowTheme.ready.opacity(0.8))
+                    .padding(3)
+            }
+            .buttonStyle(.plain)
+        }
+        .foregroundStyle(FlowTheme.ready)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(FlowTheme.ready.opacity(0.14))
+        )
     }
 
     private var permissionBanner: some View {
@@ -143,7 +177,7 @@ struct FlowPanelView: View {
         switch model.state {
         case .loading: L10n.s(.hintLoadingModel, lang: lang)
         case .recording, .handsFree, .transcribing: L10n.s(.hintPressEsc, lang: lang)
-        default: L10n.s(.hintFnShortcuts, lang: lang)
+        default: L10n.f(.hintHotkeyShortcuts, model.selectedHotkey.localizedLabel(in: lang), lang: lang)
         }
     }
 
@@ -322,11 +356,23 @@ struct FlowPanelView: View {
     private var settingsSection: some View {
         VStack(alignment: .leading, spacing: 9) {
             SectionHeader(title: L10n.s(.settingsSection, lang: lang), expanded: showSettings, trailing: nil) {
+                if !showSettings { model.refreshAudioDevices() }
                 withAnimation(.snappy(duration: 0.26)) { showSettings.toggle() }
             }
 
             if showSettings {
                 VStack(alignment: .leading, spacing: 11) {
+                    labeled(L10n.s(.hotkeySection, lang: lang)) {
+                        ForEach(FlowHotkey.allCases) { key in
+                            Chip(
+                                label: key.localizedLabel(in: lang),
+                                selected: model.selectedHotkey == key
+                            ) { model.setHotkey(key) }
+                        }
+                    }
+
+                    microphoneRow
+
                     labeled(L10n.s(.languageSection, lang: lang)) {
                         Chip(
                             label: L10n.s(.languageAuto, lang: lang),
@@ -375,6 +421,11 @@ struct FlowPanelView: View {
                                 .font(.system(size: 10.5, weight: .medium))
                         }
                         .buttonStyle(SoftButtonStyle(tint: FlowTheme.think))
+                        Button { model.editSnippets() } label: {
+                            Label(L10n.s(.snippetsButton, lang: lang), systemImage: "text.badge.plus")
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .buttonStyle(SoftButtonStyle(tint: FlowTheme.think))
                         Button { model.suggestDictionary() } label: {
                             Label(L10n.s(.suggestButton, lang: lang), systemImage: "wand.and.stars")
                                 .font(.system(size: 10.5, weight: .medium))
@@ -382,30 +433,105 @@ struct FlowPanelView: View {
                         .buttonStyle(SoftButtonStyle(tint: FlowTheme.think))
                     }
 
-                    HStack(spacing: 10) {
-                        Button { model.openKeyboardSettings() } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "globe")
-                                    .font(.system(size: 10))
-                                Text(L10n.s(.fnEmojiSettingsLink, lang: lang))
-                                    .font(.system(size: 10))
+                    VStack(alignment: .leading, spacing: 6) {
+                        if model.selectedHotkey == .fn {
+                            Button { model.openKeyboardSettings() } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "globe")
+                                        .font(.system(size: 10))
+                                    Text(L10n.s(.fnEmojiSettingsLink, lang: lang))
+                                        .font(.system(size: 10))
+                                }
+                                .foregroundStyle(.secondary)
                             }
-                            .foregroundStyle(.secondary)
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
 
-                        Spacer(minLength: 0)
+                        HStack(spacing: 10) {
+                            Button { model.checkForUpdates(manual: true) } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "arrow.triangle.2.circlepath")
+                                        .font(.system(size: 9.5))
+                                    Text(L10n.s(.checkUpdatesButton, lang: lang))
+                                        .font(.system(size: 10))
+                                }
+                                .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(model.isCheckingUpdates)
 
-                        Button { model.openOnboarding() } label: {
-                            Text(L10n.s(.setupGuideLink, lang: lang))
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(FlowTheme.accent)
+                            Spacer(minLength: 0)
+
+                            Button { model.openOnboarding() } label: {
+                                Text(L10n.s(.setupGuideLink, lang: lang))
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(FlowTheme.accent)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
+        }
+    }
+
+    private var selectedMicLabel: String {
+        if model.selectedInputDeviceUID == FlowAudioDevices.systemDefaultUID {
+            return L10n.s(.systemDefaultMic, lang: lang)
+        }
+        return model.inputDevices.first(where: { $0.id == model.selectedInputDeviceUID })?.name
+            ?? L10n.s(.systemDefaultMic, lang: lang)
+    }
+
+    private var microphoneRow: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(L10n.s(.microphoneSection, lang: lang).uppercased())
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundStyle(.tertiary)
+
+            Menu {
+                Button {
+                    model.setInputDevice(FlowAudioDevices.systemDefaultUID)
+                } label: {
+                    if model.selectedInputDeviceUID == FlowAudioDevices.systemDefaultUID {
+                        Label(L10n.s(.systemDefaultMic, lang: lang), systemImage: "checkmark")
+                    } else {
+                        Text(L10n.s(.systemDefaultMic, lang: lang))
+                    }
+                }
+                if !model.inputDevices.isEmpty {
+                    Divider()
+                    ForEach(model.inputDevices) { device in
+                        Button {
+                            model.setInputDevice(device.id)
+                        } label: {
+                            if model.selectedInputDeviceUID == device.id {
+                                Label(device.name, systemImage: "checkmark")
+                            } else {
+                                Text(device.name)
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "mic")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(FlowTheme.accent)
+                    Text(selectedMicLabel)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+            }
+            .menuStyle(.borderlessButton)
         }
     }
 
@@ -414,6 +540,7 @@ struct FlowPanelView: View {
         ("instant_paste", .switchInstantPasteTitle, .switchInstantPasteSubtitle),
         ("merge_bursts", .switchMergeBurstsTitle, .switchMergeBurstsSubtitle),
         ("live_preview", .switchLivePreviewTitle, nil),
+        ("duck_audio_while_recording", .switchDuckAudioTitle, .switchDuckAudioSubtitle),
         ("remove_fillers", .switchRemoveFillersTitle, nil),
         ("verbal_commands", .switchVerbalCommandsTitle, nil),
         ("snippet_expansion", .switchSnippetsTitle, nil),

@@ -38,25 +38,59 @@ enum DictionaryPanels {
             text: current
         ) { newText in
             guard let newText else { return }
-            var updated: [String: String] = [:]
-            for line in newText.split(whereSeparator: \.isNewline) {
-                let raw = line.trimmingCharacters(in: .whitespaces)
-                guard !raw.isEmpty, !raw.hasPrefix("#") else { continue }
-                let sep: String.Index? = raw.firstIndex(of: "=") ?? raw.range(of: "->")?.lowerBound
-                guard let idx = sep else { continue }
-                let lhs = String(raw[..<idx]).trimmingCharacters(in: .whitespaces)
-                let rhsStart = raw[idx] == "=" ? raw.index(after: idx) : raw.index(idx, offsetBy: 2)
-                let rhs = String(raw[rhsStart...]).trimmingCharacters(in: .whitespaces)
-                if !lhs.isEmpty && !rhs.isEmpty {
-                    updated[lhs.lowercased()] = rhs
-                }
-            }
+            let updated = parseKeyValueLines(newText)
             cfg.set("user_aliases", updated)
             onNotify(
                 L10n.s(.aliasesUpdatedTitle),
                 L10n.f(.aliasesUpdatedBody, "\(updated.count)")
             )
         }
+    }
+
+    static func editSnippets(store: HistoryDB?, onNotify: @escaping (String, String) -> Void) {
+        guard let store else { return }
+        let existing = store.listSnippets()
+        let sorted = existing.sorted { $0.phrase.localizedCaseInsensitiveCompare($1.phrase) == .orderedAscending }
+        let current = sorted.map { "\($0.phrase) = \($0.replacement)" }.joined(separator: "\n")
+        promptMultiline(
+            title: L10n.s(.snippetsTitle),
+            message: L10n.s(.snippetsMessage),
+            text: current
+        ) { newText in
+            guard let newText else { return }
+            let updated = parseKeyValueLines(newText)
+            let keepKeys = Set(updated.keys)
+            for item in existing {
+                let norm = item.phrase.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if !keepKeys.contains(norm) {
+                    store.deleteSnippet(phrase: item.phrase)
+                }
+            }
+            for (phrase, replacement) in updated {
+                store.upsertSnippet(phrase: phrase, replacement: replacement)
+            }
+            onNotify(
+                L10n.s(.snippetsUpdatedTitle),
+                L10n.f(.snippetsUpdatedBody, "\(updated.count)")
+            )
+        }
+    }
+
+    private static func parseKeyValueLines(_ text: String) -> [String: String] {
+        var parsed: [String: String] = [:]
+        for line in text.split(whereSeparator: \.isNewline) {
+            let raw = line.trimmingCharacters(in: .whitespaces)
+            guard !raw.isEmpty, !raw.hasPrefix("#") else { continue }
+            let sep: String.Index? = raw.firstIndex(of: "=") ?? raw.range(of: "->")?.lowerBound
+            guard let idx = sep else { continue }
+            let lhs = String(raw[..<idx]).trimmingCharacters(in: .whitespaces)
+            let rhsStart = raw[idx] == "=" ? raw.index(after: idx) : raw.index(idx, offsetBy: 2)
+            let rhs = String(raw[rhsStart...]).trimmingCharacters(in: .whitespaces)
+            if !lhs.isEmpty && !rhs.isEmpty {
+                parsed[lhs.lowercased()] = rhs
+            }
+        }
+        return parsed
     }
 
     static func suggestDictionary(

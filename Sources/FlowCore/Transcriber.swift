@@ -59,6 +59,26 @@ public final class Transcriber: @unchecked Sendable {
                 displayName = "Parakeet v2 (EN)"
                 selectionID = FlowModelID.parakeetV2.rawValue
                 modelID = .parakeetV2
+            case .phonon2:
+                modelLabel = "FluidInference/phonon-2-coreml"
+                displayName = "Phonon 2"
+                selectionID = "phonon-2"
+                modelID = nil
+            case .phonon25:
+                modelLabel = "FluidInference/phonon-2.5-coreml"
+                displayName = "Phonon 2.5"
+                selectionID = "phonon-2.5"
+                modelID = nil
+            case .bark3:
+                modelLabel = "FluidInference/bark-3-coreml"
+                displayName = "Bark 3"
+                selectionID = "bark-3"
+                modelID = nil
+            case .bark3Clean:
+                modelLabel = "FluidInference/bark-3-clean-coreml"
+                displayName = "Bark 3 Clean"
+                selectionID = "bark-3-clean"
+                modelID = nil
             case .tdtCtc110m:
                 modelLabel = "FluidInference/parakeet-tdt-ctc-110m-coreml"
                 displayName = "Parakeet 110M"

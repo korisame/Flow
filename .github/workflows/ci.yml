@@ -12,16 +12,18 @@ jobs:
     runs-on: macos-15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Check Swift toolchain
         run: swift --version
 
-      - name: Validate shell scripts
-        run: bash -n make-app.sh install.sh scripts/make-dmg.sh
+      - name: Validate shell scripts & plist bundles
+        run: |
+          bash -n make-app.sh install.sh scripts/make-dmg.sh
+          plutil -lint Resources/Info.plist Resources/*.lproj/InfoPlist.strings
 
       - name: Cache SwiftPM build artifacts
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .build
           key: ${{ runner.os }}-spm-${{ hashFiles('Package.resolved') }}
@@ -33,3 +35,6 @@ jobs:
 
       - name: Run Swift unit tests
         run: swift test -j 2
+
+      - name: Run Python unit tests
+        run: python3 -B -m unittest discover -s Tests/FlowCoreTests -p "test_*.py"

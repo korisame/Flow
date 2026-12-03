@@ -36,6 +36,10 @@ public final class FlowConfig: @unchecked Sendable {
             "free_model_idle": true,
             "preferred_asr_engine": FlowModelID.customProfile.rawValue,
             "ui_language": FlowLocalization.systemPreference,
+            "hotkey": FlowHotkey.fn.rawValue,
+            "input_device_uid": FlowAudioDevices.systemDefaultUID,
+            "duck_audio_while_recording": true,
+            "check_updates": true,
             "onboarding_completed": false,
             "user_dictionary": [String](),
             "user_aliases": [String: String](),
@@ -161,6 +165,13 @@ public final class FlowConfig: @unchecked Sendable {
     public var incrementalLongDictation: Bool { bool("incremental_long_dictation", default: true) }
     public var onboardingCompleted: Bool { bool("onboarding_completed", default: false) }
     public var uiLanguage: String { FlowLocalization.normalizePreference(string("ui_language")) }
+    public var hotkey: FlowHotkey { FlowHotkey.normalized(string("hotkey")) }
+    public var inputDeviceUID: String {
+        let raw = string("input_device_uid")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return raw.isEmpty ? FlowAudioDevices.systemDefaultUID : raw
+    }
+    public var duckAudioWhileRecording: Bool { bool("duck_audio_while_recording", default: true) }
+    public var checkUpdates: Bool { bool("check_updates", default: true) }
 
     public var preferredAsrEngine: String {
         let raw = string("preferred_asr_engine")?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
