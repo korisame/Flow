@@ -64,4 +64,49 @@ final class TextProcessingTests: XCTestCase {
             "prima riga\nseconda riga"
         )
     }
+
+    func testMultilingualFillersAndVerbalCommandsAcrossSixLanguages() {
+        // French & German fillers + Unicode capitalization
+        XCTAssertEqual(processText("euh bonjour à tous", verbalCommands: true, removeFillers: true), "Bonjour à tous")
+        XCTAssertEqual(processText("Euh, étape suivante", verbalCommands: true, removeFillers: true), "Étape suivante")
+        XCTAssertEqual(processText("Ähm, übermorgen geht es los", verbalCommands: true, removeFillers: true), "Übermorgen geht es los")
+        XCTAssertEqual(processText("Das ist, ähm, gut", verbalCommands: true, removeFillers: true), "Das ist gut")
+
+        // Spanish verbal commands & natural phrase guard
+        XCTAssertEqual(processText("borra eso.", verbalCommands: true, removeFillers: false), DELETE_SENTINEL)
+        XCTAssertEqual(
+            processText("hola nueva línea qué tal signo de interrogación", verbalCommands: true, removeFillers: false),
+            "hola\nqué tal?"
+        )
+        XCTAssertEqual(
+            processText("tengo dos puntos de vista distintos", verbalCommands: true, removeFillers: false),
+            "tengo dos puntos de vista distintos"
+        )
+        XCTAssertEqual(
+            processText("nota dos puntos importante", verbalCommands: true, removeFillers: false),
+            "nota: importante"
+        )
+
+        // German verbal commands & guard
+        XCTAssertEqual(processText("lösch das!", verbalCommands: true, removeFillers: false), DELETE_SENTINEL)
+        XCTAssertEqual(
+            processText("hallo komma welt fragezeichen", verbalCommands: true, removeFillers: false),
+            "hallo, welt?"
+        )
+        XCTAssertEqual(
+            processText("ohne komma bitte", verbalCommands: true, removeFillers: false),
+            "ohne komma bitte"
+        )
+
+        // Chinese verbal commands (CJK punctuation & standalone delete)
+        XCTAssertEqual(processText("删除刚才。", verbalCommands: true, removeFillers: false), DELETE_SENTINEL)
+        XCTAssertEqual(
+            processText("你好换行谢谢问号", verbalCommands: true, removeFillers: false),
+            "你好\n谢谢?"
+        )
+        XCTAssertEqual(
+            processText("第一段新段落第二段句号", verbalCommands: true, removeFillers: false),
+            "第一段\n\n第二段."
+        )
+    }
 }

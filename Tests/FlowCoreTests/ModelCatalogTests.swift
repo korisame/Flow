@@ -27,19 +27,51 @@ final class ModelCatalogTests: XCTestCase {
         let ram16GB: UInt64 = 16 * 1024 * 1024 * 1024
 
         XCTAssertEqual(
-            FlowModelCatalog.recommendedDefaultModelID(physicalMemoryBytes: ram8GB, hasWorkerProfile: false),
+            FlowModelCatalog.recommendedDefaultModelID(
+                physicalMemoryBytes: ram8GB,
+                hasWorkerProfile: false,
+                preferredLanguages: ["en-US"]
+            ),
             .parakeetRedux
         )
         XCTAssertEqual(
-            FlowModelCatalog.recommendedDefaultModelID(physicalMemoryBytes: ram16GB, hasWorkerProfile: false),
+            FlowModelCatalog.recommendedDefaultModelID(
+                physicalMemoryBytes: ram16GB,
+                hasWorkerProfile: false,
+                preferredLanguages: ["en-US"]
+            ),
             .parakeetUltra
         )
         XCTAssertEqual(
-            FlowModelCatalog.recommendedDefaultModelID(physicalMemoryBytes: ram8GB, hasWorkerProfile: true),
+            FlowModelCatalog.recommendedDefaultModelID(
+                physicalMemoryBytes: ram16GB,
+                hasWorkerProfile: false,
+                preferredLanguages: ["zh-Hans-CN"]
+            ),
+            .senseVoice
+        )
+        XCTAssertEqual(
+            FlowModelCatalog.recommendedDefaultModelID(
+                physicalMemoryBytes: ram8GB,
+                hasWorkerProfile: false,
+                preferredLanguages: ["zh-Hant-TW"]
+            ),
+            .senseVoice
+        )
+        XCTAssertEqual(
+            FlowModelCatalog.recommendedDefaultModelID(
+                physicalMemoryBytes: ram8GB,
+                hasWorkerProfile: true,
+                preferredLanguages: ["zh-Hans-CN"]
+            ),
             .customProfile
         )
         XCTAssertEqual(
-            FlowModelCatalog.recommendedDefaultModelID(physicalMemoryBytes: ram16GB, hasWorkerProfile: true),
+            FlowModelCatalog.recommendedDefaultModelID(
+                physicalMemoryBytes: ram16GB,
+                hasWorkerProfile: true,
+                preferredLanguages: ["en-US"]
+            ),
             .customProfile
         )
     }
@@ -86,12 +118,27 @@ final class ModelCatalogTests: XCTestCase {
             XCTAssertEqual(t.supportsLivePreview, modelID != .senseVoice)
         }
 
-        // Without an asr-profile.json in FLOW_DATA_DIR, "profile" falls back to RAM recommendation.
-        let fallback8 = Transcriber(configuration: .configured(preferredEngine: "profile", physicalMemoryBytes: ram8GB))
+        // Without an asr-profile.json in FLOW_DATA_DIR, "profile" falls back to RAM & locale recommendation.
+        let fallback8 = Transcriber(configuration: .configured(
+            preferredEngine: "profile",
+            physicalMemoryBytes: ram8GB,
+            preferredLanguages: ["en-US"]
+        ))
         XCTAssertEqual(fallback8.modelID, .parakeetRedux)
 
-        let fallback16 = Transcriber(configuration: .configured(preferredEngine: "profile", physicalMemoryBytes: ram16GB))
+        let fallback16 = Transcriber(configuration: .configured(
+            preferredEngine: "profile",
+            physicalMemoryBytes: ram16GB,
+            preferredLanguages: ["en-US"]
+        ))
         XCTAssertEqual(fallback16.modelID, .parakeetUltra)
+
+        let fallbackChinese = Transcriber(configuration: .configured(
+            preferredEngine: "profile",
+            physicalMemoryBytes: ram16GB,
+            preferredLanguages: ["zh-Hans-CN"]
+        ))
+        XCTAssertEqual(fallbackChinese.modelID, .senseVoice)
     }
 
     func testOnboardingMigrationAndPreferredEngineValidation() throws {

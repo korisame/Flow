@@ -7,11 +7,8 @@ enum DictionaryPanels {
     static func editDictionary(cfg: FlowConfig, onNotify: @escaping (String, String) -> Void) {
         let current = cfg.userDictionary.joined(separator: "\n")
         promptMultiline(
-            title: L10n.t("User Dictionary", it: "Dizionario personale"),
-            message: L10n.t(
-                "Words and proper names the recognizer should favor (one per line).",
-                it: "Parole e nomi che il trascrittore deve riconoscere meglio (uno per riga)."
-            ),
+            title: L10n.s(.userDictionaryTitle),
+            message: L10n.s(.userDictionaryMessage),
             text: current
         ) { newText in
             guard let newText else { return }
@@ -26,9 +23,8 @@ enum DictionaryPanels {
             }
             cfg.set("user_dictionary", terms)
             onNotify(
-                L10n.t("Dictionary updated", it: "Dizionario aggiornato"),
-                L10n.t("\(terms.count) terms — active from next dictation.",
-                       it: "\(terms.count) termini — attivi dalla prossima dettatura.")
+                L10n.s(.dictionaryUpdatedTitle),
+                L10n.f(.dictionaryUpdatedBody, "\(terms.count)")
             )
         }
     }
@@ -37,11 +33,8 @@ enum DictionaryPanels {
         let sorted = cfg.userAliases.sorted { $0.key.localizedCaseInsensitiveCompare($1.key) == .orderedAscending }
         let current = sorted.map { "\($0.key) = \($0.value)" }.joined(separator: "\n")
         promptMultiline(
-            title: L10n.t("Custom Aliases", it: "Alias personali"),
-            message: L10n.t(
-                "Automatic replacements (one per line: wrong = correct, e.g. claudio = Claude).",
-                it: "Correzioni automatiche (una per riga nel formato: errore = forma corretta, es. claudio = Claude)."
-            ),
+            title: L10n.s(.customAliasesTitle),
+            message: L10n.s(.customAliasesMessage),
             text: current
         ) { newText in
             guard let newText else { return }
@@ -60,8 +53,8 @@ enum DictionaryPanels {
             }
             cfg.set("user_aliases", updated)
             onNotify(
-                L10n.t("Aliases updated", it: "Alias aggiornati"),
-                L10n.t("\(updated.count) rules saved.", it: "\(updated.count) regole salvate.")
+                L10n.s(.aliasesUpdatedTitle),
+                L10n.f(.aliasesUpdatedBody, "\(updated.count)")
             )
         }
     }
@@ -80,9 +73,8 @@ enum DictionaryPanels {
             await MainActor.run {
                 guard !suggestions.isEmpty else {
                     onNotify(
-                        L10n.t("Dictionary", it: "Dizionario"),
-                        L10n.t("No recurring new terms found in history yet.",
-                               it: "Nessun nuovo termine ricorrente trovato nella cronologia.")
+                        L10n.s(.dictionaryButton),
+                        L10n.s(.noSuggestedTermsBody)
                     )
                     return
                 }
@@ -90,11 +82,8 @@ enum DictionaryPanels {
                 let counts = suggestions.map { "\($0.term) (\($0.count)x)" }.joined(separator: ", ")
                 flowLog("[dict] suggestions: \(counts)")
                 promptMultiline(
-                    title: L10n.t("Suggested Terms", it: "Termini suggeriti"),
-                    message: L10n.t(
-                        "Recurring capitalized words across the last \(transcripts.count) dictations. Remove unwanted entries and press Save.",
-                        it: "Parole maiuscole ricorrenti nelle ultime \(transcripts.count) dettature. Cancella quelle che non vuoi e premi Save."
-                    ),
+                    title: L10n.s(.suggestedTermsTitle),
+                    message: L10n.f(.suggestedTermsMessage, "\(transcripts.count)"),
                     text: body
                 ) { approved in
                     guard let approved else { return }
@@ -109,9 +98,8 @@ enum DictionaryPanels {
                     }
                     cfg.set("user_dictionary", terms)
                     onNotify(
-                        L10n.t("Dictionary updated", it: "Dizionario aggiornato"),
-                        L10n.t("\(terms.count) terms — active from next dictation.",
-                               it: "\(terms.count) termini — attivi dalla prossima dettatura.")
+                        L10n.s(.dictionaryUpdatedTitle),
+                        L10n.f(.dictionaryUpdatedBody, "\(terms.count)")
                     )
                 }
             }
@@ -120,23 +108,24 @@ enum DictionaryPanels {
 
     static func openHub(store: HistoryDB?) {
         guard let store else { return }
+        let lang = FlowLocalization.current
         let s = store.stats()
         let rows = store.recent(limit: 50).map {
             "<tr><td>\(escapeHTML($0.0))</td><td>\(escapeHTML($0.1))</td></tr>"
         }.joined()
         let apps = s.topApps.map { "<li>\(escapeHTML($0.0)): \($0.1)</li>" }.joined()
         let html = """
-        <html><head><meta charset="utf-8"><title>Flow Hub</title>
+        <html lang="\(lang.htmlLang)"><head><meta charset="utf-8"><title>Flow Hub</title>
         <style>body{font-family:-apple-system;margin:36px;color:#222}h1{font-size:22px}
         table{border-collapse:collapse;width:100%}td{border-top:1px solid #eee;padding:6px;font-size:13px}
         .k{display:inline-block;margin-right:28px}</style></head><body>
         <h1>Flow Hub</h1>
-        <p><span class="k"><b>\(s.count)</b> dictations</span>
-        <span class="k"><b>\(s.sumChars / 5)</b> approx words</span>
-        <span class="k"><b>\(String(format: "%.1f", s.avgTotal))s</b> avg total</span>
+        <p><span class="k"><b>\(s.count)</b> \(escapeHTML(L10n.s(.tileDictations, lang: lang)))</span>
+        <span class="k"><b>\(s.sumChars / 5)</b> \(escapeHTML(L10n.s(.hubApproxWords, lang: lang)))</span>
+        <span class="k"><b>\(String(format: "%.1f", s.avgTotal))s</b> \(escapeHTML(L10n.s(.hubAvgTotal, lang: lang)))</span>
         </p>
-        <h2>Top apps</h2><ul>\(apps)</ul>
-        <h2>Recent</h2><table>\(rows)</table>
+        <h2>\(escapeHTML(L10n.s(.hubTopApps, lang: lang)))</h2><ul>\(apps)</ul>
+        <h2>\(escapeHTML(L10n.s(.hubRecent, lang: lang)))</h2><table>\(rows)</table>
         </body></html>
         """
         let url = FlowConfig.flowDir.appendingPathComponent("hub.html")
@@ -162,8 +151,8 @@ enum DictionaryPanels {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: L10n.s(.save))
+        alert.addButton(withTitle: L10n.s(.cancel))
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 380, height: 180))
         let tv = NSTextView(frame: scroll.bounds)
         tv.string = text

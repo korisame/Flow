@@ -36,7 +36,8 @@ final class HotkeyController: @unchecked Sendable {
         var onDiscardShortTap: @Sendable (_ isIPC: Bool) -> Void
         var onCancelActive: @Sendable (_ trigger: String) -> Void
         var onStateChange: @Sendable (_ legacyState: String) -> Void
-        var onStatusLine: @Sendable (_ line: String) -> Void
+        var onPermissionStatusRequired: @Sendable () -> Void
+        var onTapRestored: @Sendable () -> Void
         var onNotify: @Sendable (_ title: String, _ message: String) -> Void
         var currentModelReady: @Sendable () -> Bool
         var currentDisplayName: @Sendable () -> String
@@ -131,12 +132,10 @@ final class HotkeyController: @unchecked Sendable {
             }
             if notifyNeeded {
                 flowLog("[tap] CGEventTap creation FAILED (permissions?)")
-                callbacks.onStatusLine(L10n.t("⚠️  Grant Accessibility & Input Monitoring — click here",
-                                              it: "⚠️  Concedi Accessibilità e Monitoraggio Input — clicca per aprire Impostazioni"))
+                callbacks.onPermissionStatusRequired()
                 callbacks.onNotify(
-                    L10n.t("Flow — Action required", it: "Flow — Azione richiesta"),
-                    L10n.t("System Settings → Privacy & Security → enable Flow in Accessibility and Input Monitoring",
-                           it: "Impostazioni di Sistema → Privacy e Sicurezza → abilita Flow in Accessibilità e Monitoraggio Input")
+                    L10n.s(.actionRequiredTitle),
+                    L10n.s(.actionRequiredPermissionsBody)
                 )
             }
             return false
@@ -151,10 +150,7 @@ final class HotkeyController: @unchecked Sendable {
             return false
         }
         if clearNotice {
-            let ready = callbacks.currentModelReady()
-            callbacks.onStatusLine(ready
-                ? "\(callbacks.currentDisplayName()) · " + L10n.t("ready", it: "pronto")
-                : L10n.t("Loading model…", it: "Caricamento modello…"))
+            callbacks.onTapRestored()
         }
 
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
@@ -303,8 +299,8 @@ final class HotkeyController: @unchecked Sendable {
             self.callbacks.onCancelActive("emergency_reset")
             self.updateEscapeEligibility(isActive: false)
             self.callbacks.onNotify(
-                L10n.t("Reset complete", it: "Reset completato"),
-                L10n.t("Ready.", it: "Pronto.")
+                L10n.s(.resetCompleteTitle),
+                L10n.s(.readySentence)
             )
         }
     }
@@ -315,9 +311,8 @@ final class HotkeyController: @unchecked Sendable {
         if machine.mode == .idle {
             guard callbacks.currentModelReady() else {
                 callbacks.onNotify(
-                    L10n.t("Model loading", it: "Caricamento in corso"),
-                    L10n.t("The speech model is still loading — try again in a moment.",
-                           it: "Il modello si sta caricando — riprova tra un attimo.")
+                    L10n.s(.modelLoadingTitle),
+                    L10n.s(.modelLoadingBody)
                 )
                 return
             }
@@ -340,7 +335,7 @@ final class HotkeyController: @unchecked Sendable {
                 cancelPendingTimersLocked()
                 updateEscapeEligibility(isActive: callbacks.isPipelineBusy())
                 flowLog("[rec] start failed: \(error)")
-                callbacks.onNotify("Errore di trascrizione", error.localizedDescription)
+                callbacks.onNotify(L10n.s(.transcriptionErrorTitle), error.localizedDescription)
                 callbacks.onStateChange("idle")
             }
         case .promoteToHandsFree:

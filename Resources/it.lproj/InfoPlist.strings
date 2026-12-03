@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "Flow necessita del microfono per trascrivere la dettatura in locale.";
+"NSAppleEventsUsageDescription" = "Flow legge il contesto attivo per la dettatura locale.";

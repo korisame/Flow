@@ -6,6 +6,8 @@ import FlowCore
 struct ModelSelectorView: View {
     @Bindable var model: FlowUIModel
 
+    private var lang: FlowAppLanguage { model.activeLanguage }
+
     private var interactionDisabled: Bool {
         model.isSwitchingEngine || model.downloadingModelID != nil || model.state.isLive || model.state.isBusy
     }
@@ -31,8 +33,7 @@ struct ModelSelectorView: View {
 
             if model.totalModelCacheMB > 0 {
                 HStack {
-                    Text(L10n.t("Local model cache: \(model.totalModelCacheMB) MB",
-                                it: "Cache modelli locale: \(model.totalModelCacheMB) MB"))
+                    Text(L10n.f(.localModelCache, "\(model.totalModelCacheMB)", lang: lang))
                         .font(.system(size: 9.5))
                         .foregroundStyle(.tertiary)
                     Spacer()
@@ -57,12 +58,12 @@ struct ModelSelectorView: View {
 
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 5) {
-                        Text(desc.name)
+                        Text(L10n.localizedModelName(for: desc, lang: lang))
                             .font(.system(size: 11, weight: isActive ? .semibold : .medium))
                             .lineLimit(1)
 
                         if isRecommended {
-                            Text(L10n.t("Recommended", it: "Consigliato"))
+                            Text(L10n.s(.recommended, lang: lang))
                                 .font(.system(size: 8.5, weight: .semibold))
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
@@ -92,7 +93,7 @@ struct ModelSelectorView: View {
                     ProgressView(value: min(max(model.downloadProgress, 0.02), 1.0))
                         .progressViewStyle(.linear)
                         .tint(FlowTheme.accent)
-                    Text("\(L10n.formatDownloadPhase(model.downloadPhase)) · \(Int((model.downloadProgress * 100).rounded()))%")
+                    Text("\(L10n.formatDownloadPhase(model.downloadPhase, lang: lang)) · \(Int((model.downloadProgress * 100).rounded()))%")
                         .font(.system(size: 9))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
@@ -126,7 +127,7 @@ struct ModelSelectorView: View {
             HStack(spacing: 3) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 10))
-                Text(L10n.t("Active", it: "Attivo"))
+                Text(L10n.s(.active, lang: lang))
                     .font(.system(size: 9.5, weight: .semibold))
             }
             .foregroundStyle(FlowTheme.ready)
@@ -135,7 +136,7 @@ struct ModelSelectorView: View {
                 Button {
                     model.selectOrDownloadModel(desc.id)
                 } label: {
-                    Text(L10n.t("Use", it: "Usa"))
+                    Text(L10n.s(.useButton, lang: lang))
                         .font(.system(size: 9.5, weight: .semibold))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
@@ -154,7 +155,7 @@ struct ModelSelectorView: View {
                             .padding(4)
                     }
                     .buttonStyle(.plain)
-                    .help(L10n.t("Delete downloaded model", it: "Elimina modello scaricato"))
+                    .help(L10n.s(.deleteDownloadedModel, lang: lang))
                     .disabled(interactionDisabled)
                 }
             }
@@ -165,7 +166,7 @@ struct ModelSelectorView: View {
                 HStack(spacing: 3) {
                     Image(systemName: "arrow.down.circle")
                         .font(.system(size: 9.5))
-                    Text(L10n.t("Download", it: "Scarica"))
+                    Text(L10n.s(.downloadButton, lang: lang))
                         .font(.system(size: 9.5, weight: .semibold))
                 }
                 .padding(.horizontal, 8)
@@ -180,7 +181,7 @@ struct ModelSelectorView: View {
 
     private func subtitle(for desc: FlowModelDescriptor, isDownloaded: Bool) -> String {
         var parts: [String] = [
-            L10n.localizedLanguages(for: desc.id, fallback: desc.languages),
+            L10n.localizedLanguages(for: desc.id, lang: lang),
         ]
         if isDownloaded, let mb = model.modelSizesMB[desc.id] {
             parts.append("\(mb) MB")

@@ -8,8 +8,11 @@ struct FlowHUDView: View {
     var level: Double
     var preview: String
     var since: Date?
+    var language: FlowAppLanguage = FlowLocalization.current
 
-    private var look: (color: Color, symbol: String, label: String) { FlowTheme.look(for: state) }
+    private var look: (color: Color, symbol: String, label: String) {
+        FlowTheme.look(for: state, language: language)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -84,7 +87,8 @@ private struct FlowHUDRootView: View {
                     state: model.state,
                     level: model.micLevel,
                     preview: model.state.isLive ? model.preview : "",
-                    since: model.recordingSince
+                    since: model.recordingSince,
+                    language: model.activeLanguage
                 )
             } else {
                 Color.clear.frame(width: 1, height: 1)

@@ -5,13 +5,23 @@
 <key>CFBundleIdentifier</key><string>com.shaun.flowswift</string>
 <key>CFBundleName</key><string>FlowSwift</string>
 <key>CFBundleDisplayName</key><string>Flow</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key>
+<array>
+	<string>en</string>
+	<string>zh-Hans</string>
+	<string>es</string>
+	<string>fr</string>
+	<string>de</string>
+	<string>it</string>
+</array>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>2.8.0</string>
-<key>CFBundleVersion</key><string>2.8.0</string>
+<key>CFBundleShortVersionString</key><string>2.9.0</string>
+<key>CFBundleVersion</key><string>2.9.0</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
-<key>NSMicrophoneUsageDescription</key><string>Flow needs the microphone to transcribe your dictation.</string>
-<key>NSAppleEventsUsageDescription</key><string>Flow reads context for local dictation.</string>
+<key>NSMicrophoneUsageDescription</key><string>Flow needs the microphone to transcribe your dictation locally.</string>
+<key>NSAppleEventsUsageDescription</key><string>Flow reads active context for local dictation.</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

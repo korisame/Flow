@@ -10,7 +10,7 @@ final class FlowUIModel {
 
     var hudVisible: Bool = false
     var state: FlowState = .loading
-    var statusLine: String = L10n.t("Loading model…", it: "Caricamento modello…")
+    var statusLine: String = L10n.s(.loadingModelEllipsis)
     var recordingSince: Date?
     var micLevel: Double = 0
     var preview: String = ""
@@ -88,11 +88,14 @@ final class FlowUIModel {
 
     var aiBackend: String = "local"
     var flags: [String: Bool] = [:]
-    var asrDisplayName: String = L10n.t("Local model", it: "Modello locale")
+    var asrDisplayName: String = L10n.s(.localModel)
     var supportsLivePreview: Bool = true
     var hasWorkerProfile: Bool = false
     var selectedAsrEngine: String = "profile"
     var isSwitchingEngine: Bool = false
+    var uiLanguagePreference: String = FlowLocalization.preference
+    var activeLanguage: FlowAppLanguage = FlowLocalization.current
+    var hasPermissionWarning: Bool = false
 
     // Model selector & download state
     var models: [FlowModelDescriptor] = []
@@ -115,11 +118,13 @@ final class FlowUIModel {
         supportsLivePreview = t.supportsLivePreview
         hasWorkerProfile = TranscriberConfiguration.hasWorkerProfile
         selectedAsrEngine = app.cfg.preferredAsrEngine
+        uiLanguagePreference = app.cfg.uiLanguage
+        activeLanguage = FlowLocalization.current
         activeModelID = t.modelID
         isInputHookEnabled = app.isInputHookEnabled
 
         var next: [String: Bool] = [:]
-        for row in FlowPanelView.switches {
+        for row in FlowPanelView.switchDefinitions {
             next[row.key] = row.key == "launch_at_login"
                 ? LaunchAgentManager.isInstalled()
                 : app.cfg.bool(row.key, default: true)
@@ -154,6 +159,10 @@ final class FlowUIModel {
     func setBackend(_ id: String) {
         app?.cfg.set("ai_backend", id)
         aiBackend = id
+    }
+
+    func setUILanguage(_ pref: String) {
+        app?.setUILanguage(pref)
     }
 
     func switchAsrEngine(_ mode: String) {
@@ -202,10 +211,7 @@ final class FlowUIModel {
 
     func copy(_ text: String) {
         app?.paster.stageOnClipboard(text)
-        app?.notify(
-            L10n.t("Copied", it: "Copiato"),
-            L10n.t("Text copied to clipboard.", it: "Testo copiato negli appunti.")
-        )
+        app?.notify(L10n.s(.copiedTitle), L10n.s(.copiedBody))
     }
 
     func clearHistory() {
@@ -233,8 +239,6 @@ final class FlowUIModel {
     }
 
     var needsPermission: Bool {
-        statusLine.contains("⚠")
-            || statusLine.lowercased().contains("grant")
-            || statusLine.lowercased().contains("concedi")
+        hasPermissionWarning || statusLine.contains("⚠")
     }
 }

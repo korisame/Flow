@@ -142,9 +142,15 @@ public enum FlowModelCatalog {
 
     public static func recommendedDefaultModelID(
         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
-        hasWorkerProfile: Bool = TranscriberConfiguration.hasWorkerProfile
+        hasWorkerProfile: Bool = TranscriberConfiguration.hasWorkerProfile,
+        preferredLanguages: [String] = Locale.preferredLanguages
     ) -> FlowModelID {
         if hasWorkerProfile { return .customProfile }
+        let resolvedLang = FlowLocalization.resolve(
+            preference: FlowLocalization.systemPreference,
+            preferredLanguages: preferredLanguages
+        )
+        if resolvedLang == .zhHans { return .senseVoice }
         let thresholdBytes: UInt64 = 12 * 1024 * 1024 * 1024
         return physicalMemoryBytes < thresholdBytes ? .parakeetRedux : .parakeetUltra
     }

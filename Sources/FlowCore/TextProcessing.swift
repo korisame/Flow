@@ -38,30 +38,33 @@ private enum FlowTextRegex {
         return (re, NSRegularExpression.escapedTemplate(for: replacement))
     }
 
+    static let fillerBoundary = "\\b(?:uhm|umm|ehm|hmm|err|um|uh|euh|ähm|äh|like\\s+like)\\b"
+    static let lowerUnicode = "a-zàáâãäåæçèéêëìíîïñòóôõöøùúûüýÿ"
+
     static let fillerOnly = try! NSRegularExpression(
-        pattern: "^(?:uhm|umm|ehm|hmm|err|um|uh|like\\s+like)(?:[\\s,]+\\b(?:uhm|umm|ehm|hmm|err|um|uh|like\\s+like))*[.!?,\\s]*$",
+        pattern: "^\(fillerBoundary)(?:[\\s,]+\(fillerBoundary))*[.!?,\\s]*$",
         options: [.caseInsensitive]
     )
     static let sentenceStartFiller = try! NSRegularExpression(
-        pattern: "(^|[.!?]\\s+)(?:uhm|umm|ehm|hmm|err|um|uh|like\\s+like)(?:[\\s,]+\\b(?:uhm|umm|ehm|hmm|err|um|uh|like\\s+like))*\\b[,\\s]*([a-záàâãéèêíïóôõöúçñüA-Z])",
+        pattern: "(^|[.!?]\\s+)\(fillerBoundary)(?:[\\s,]+\(fillerBoundary))*[,\\s]*([\(lowerUnicode)A-Z])",
         options: [.caseInsensitive]
     )
     static let commaFramedFiller = try! NSRegularExpression(
-        pattern: ",\\s*\\b(?:uhm|umm|ehm|hmm|err|um|uh|like\\s+like)\\b\\s*,",
+        pattern: ",\\s*\(fillerBoundary)\\s*,",
         options: [.caseInsensitive]
     )
     static let trailingClauseFiller = try! NSRegularExpression(
-        pattern: ",?\\s*\\b(?:uhm|umm|ehm|hmm|err|um|uh|like\\s+like)\\b(?=\\s*(?:[.!?]|$))",
+        pattern: ",?\\s*\(fillerBoundary)(?=\\s*(?:[.!?]|$))",
         options: [.caseInsensitive]
     )
     static let inlineFiller = try! NSRegularExpression(
-        pattern: "\\b(?:uhm|umm|ehm|hmm|err|um|uh|like\\s+like)\\b\\s*,?",
+        pattern: "\(fillerBoundary)\\s*,?",
         options: [.caseInsensitive]
     )
     static let spaceBeforePunct = try! NSRegularExpression(pattern: "\\s+([,.;:!?])")
     static let spaceAfterOpenParen = try! NSRegularExpression(pattern: "([(\\[])\\s+")
     static let spaceBeforeCloseParen = try! NSRegularExpression(pattern: "\\s+([)\\]])")
-    static let capitalizeAfterSentence = try! NSRegularExpression(pattern: "(?<=[.!?]\\s)([a-záàâãéèêíïóôõöúçñü])")
+    static let capitalizeAfterSentence = try! NSRegularExpression(pattern: "(?<=[.!?]\\s)([\(lowerUnicode)])")
 }
 
 private func editDistance(_ a: String, _ b: String, maxd: Int) -> Int {
@@ -268,36 +271,35 @@ public func correctDictionaryTerms(_ text: String, terms: [String], aliases: [St
 // MARK: - Fillers and verbal commands
 
 public let FILLER_WORDS = [
-    "um", "uh", "hmm", "umm", "uhm", "ehm", "err", "like like",
+    "um", "uh", "hmm", "umm", "uhm", "ehm", "err", "euh", "ähm", "äh", "like like",
 ]
 
 public let DELETE_SENTINEL = "\u{0}DEL"
 
 /// Verbal commands processed via regex substitution (checked in this order).
-/// Common Italian expressions ("non cambiare una virgola", "ho due punti di vista",
-/// "a capo del progetto") are guarded against false replacement.
+/// Common natural expressions in IT/ES/DE ("non cambiare una virgola", "ho due punti di vista",
+/// "a capo del progetto", "dos puntos de vista", "ohne komma") are guarded against false replacement.
 public let VERBAL_CMDS: [(String, String)] = [
-    ("\\b(delete that|scratch that|cancel that|cancella|annulla|supprime ça|annule ça|efface ça|удали|отмени|احذف ذلك|امسح)\\b", DELETE_SENTINEL),
-    ("\\b(new paragraph|nuovo paragrafo|nouveau paragraphe|новый абзац|فقرة جديدة)\\b", "\n\n"),
-    ("\\b(new line|nuova riga|nuova linea|à la ligne|nouvelle ligne|новая строка|سطر جديد)\\b", "\n"),
+    ("(?:\\b(?:delete that|scratch that|cancel that|cancella|annulla|borra eso|cancela eso|elimina eso|supprime ça|annule ça|efface ça|lösch das|lösche das|abbrechen|удали|отмени|احذف ذلك|امسح)\\b|删除刚才|取消刚才|撤销刚才)", DELETE_SENTINEL),
+    ("(?:\\b(?:new paragraph|nuovo paragrafo|nuevo párrafo|nouveau paragraphe|neuer absatz|новый абзац|فقرة جديدة)\\b|新段落|换段)", "\n\n"),
+    ("(?:\\b(?:new line|nuova riga|nuova linea|nueva línea|salto de línea|à la ligne|nouvelle ligne|neue zeile|zeilenumbruch|новая строка|سطر جديد)\\b|换行|新行)", "\n"),
     ("(?<!\\b(?:da|essere|stare|mettersi|tornare|torniamo|torna|ricominciare|ricomincia|ripartire|riparte|è|era|sia|andare|va|andiamo)\\s)\\ba capo\\b(?!\\s+(?:di|del|della|dei|degli|delle|dello)\\b)", "\n"),
-    ("\\b(exclamation mark|punto esclamativo|point d'exclamation|восклицательный знак|علامة تعجب)\\b", "!"),
-    ("\\b(question mark|punto interrogativo|point d'interrogation|вопросительный знак|علامة استفهام)\\b", "?"),
-    ("\\b(ellipsis|punti di sospensione|points de suspension|многоточие|نقاط الحذف)\\b", "\u{2026}"),
-    ("\\b(em dash|trattino lungo|tiret cadratin|длинное тире|شرطة)\\b", "\u{2014}"),
-    ("\\b(open parenthesis|apri parentesi|ouvrir parenthèse|открыть скобку|قوس مفتوح)\\b", "("),
-    ("\\b(close parenthesis|chiudi parentesi|fermer parenthèse|закрыть скобку|قوس مغلق)\\b", ")"),
-    ("\\b(open quote|virgolette aperte|guillemet ouvert|открыть кавычки|فتح اقتباس)\\b", "\u{201C}"),
-    ("\\b(close quote|virgolette chiuse|guillemet fermé|закрыть кавычки|إغلاق اقتباس)\\b", "\u{201D}"),
-    ("\\b(semicolon|punto e virgola|point-virgule|точка с запятой|فاصلة منقوطة)\\b", ";"),
-    ("\\b(colon|deux points|двоеточие|نقطتان)\\b", ":"),
+    ("(?:\\b(?:exclamation mark|punto esclamativo|signo de exclamación|point d'exclamation|ausrufezeichen|восклицательный знак|علامة تعجب)\\b|感叹号)", "!"),
+    ("(?:\\b(?:question mark|punto interrogativo|signo de interrogación|point d'interrogation|fragezeichen|вопросительный знак|علامة استفهام)\\b|问号)", "?"),
+    ("(?:\\b(?:ellipsis|punti di sospensione|puntos suspensivos|points de suspension|auslassungspunkte|многоточие|نقاط الحذف)\\b|省略号)", "\u{2026}"),
+    ("\\b(em dash|trattino lungo|raya larga|tiret cadratin|gedankenstrich|длинное тире|شرطة)\\b", "\u{2014}"),
+    ("(?:\\b(?:open parenthesis|apri parentesi|abrir paréntesis|ouvrir parenthèse|klammer auf|открыть скобку|قوس مفتوح)\\b|左括号)", "("),
+    ("(?:\\b(?:close parenthesis|chiudi parentesi|cerrar paréntesis|fermer parenthèse|klammer zu|закрыть скобку|قوس مغلق)\\b|右括号)", ")"),
+    ("\\b(open quote|virgolette aperte|abrir comillas|guillemet ouvert|anführungszeichen auf|открыть кавычки|فتح اقتباس)\\b", "\u{201C}"),
+    ("\\b(close quote|virgolette chiuse|cerrar comillas|guillemet fermé|anführungszeichen zu|закрыть кавычки|إغلاق اقتباس)\\b", "\u{201D}"),
+    ("(?:\\b(?:semicolon|punto e virgola|punto y coma|point-virgule|semikolon|strichpunkt|точка с запятой|فاصلة منقوطة)\\b|分号)", ";"),
+    ("(?:\\b(?:colon|deux points|doppelpunkt|двоеточие|نقطتان)\\b|冒号)", ":"),
+    ("(?<!\\b(?:tengo|tiene|tienen|son|eran|faltan|con|de|a|estos|esos|otros|solo|al menos)\\s)\\bdos puntos\\b(?!\\s+(?:de|para|en|por|que|a)\\b)", ":"),
     ("(?<!\\b(?:ho|ha|hai|abbiamo|hanno|sono|erano|mancano|con|di|questi|quelli|altri|soli|ben|almeno|circa)\\s)\\bdue punti\\b(?!\\s+(?:di|per|in|su|che|a|da|tra|fra|percentuali|base)\\b)", ":"),
-    ("\\b(punto fermo)\\b", "."),
-    ("\\b(точка)\\b", "."),
-    ("\\b(نقطة)\\b", "."),
+    ("(?:\\b(?:punto fermo|punto final|punto y seguido|satzende|точка|نقطة)\\b|句号)", "."),
     ("(?<!\\b(?:una|la|della|senza|di|alcuna|nessuna|quella|questa)\\s)\\bvirgola\\b", ","),
-    ("\\b(запятая)\\b", ","),
-    ("\\b(فاصلة)\\b", ","),
+    ("(?<!\\b(?:kein|ohne|ein|das|mit|nach|vor)\\s)\\bkomma\\b", ","),
+    ("(?:\\b(?:запятая|فاصلة)\\b|逗号)", ","),
 ]
 
 // MARK: - Regex helpers
@@ -352,7 +354,7 @@ public func processText(_ input: String, verbalCommands: Bool, removeFillers: Bo
     // 1. Verbal commands
     if verbalCommands {
         let standalone = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: ".!?…"))
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".!?…。！？"))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if let deleteRe = FlowTextRegex.deleteStandalone {
             let ns = standalone as NSString

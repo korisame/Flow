@@ -1,3 +1,4 @@
+import FlowCore
 import SwiftUI
 
 /// Contenuto della voce di Flow nella barra dei menu: glifo di stato,
@@ -6,7 +7,9 @@ struct FlowStatusLabel: View {
     @Bindable var model: FlowUIModel
     var onWidthChange: (CGFloat) -> Void = { _ in }
 
-    private var look: (color: Color, symbol: String, label: String) { FlowTheme.look(for: model.state) }
+    private var look: (color: Color, symbol: String, label: String) {
+        FlowTheme.look(for: model.state, language: model.activeLanguage)
+    }
 
     var body: some View {
         HStack(spacing: 4) {

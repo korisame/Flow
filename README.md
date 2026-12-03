@@ -2,7 +2,7 @@
   <img src="docs/assets/banner.png" alt="Flow — Offline Voice Dictation for macOS" width="800" />
 
   <h1>Flow</h1>
-  <p><strong>Instant, 100% offline voice dictation for macOS — native SwiftUI, Apple Neural Engine, and a built-in CoreML model selector.</strong></p>
+  <p><strong>Instant, 100% offline voice dictation for macOS — native SwiftUI, Apple Neural Engine, built-in CoreML model selector, and 6-language UI.</strong></p>
 
   <p>
     <a href="https://github.com/korisame/Flow/releases/latest"><img src="https://img.shields.io/github/v/release/korisame/Flow?style=flat-square&color=D97857" alt="Latest Release" /></a>
@@ -36,13 +36,13 @@ Verifies the SHA-256 checksum, installs `/Applications/FlowSwift.app`, clears ma
 
 ### Option 3: Direct DMG Download
 
-Download **`Flow-2.8.0-arm64.dmg`** from [GitHub Releases](https://github.com/korisame/Flow/releases/latest), drag `FlowSwift.app` into `Applications`, and clear macOS quarantine once (this open-source release is ad-hoc signed without a paid Apple Developer ID certificate):
+Download **`Flow-2.9.0-arm64.dmg`** from [GitHub Releases](https://github.com/korisame/Flow/releases/latest), drag `FlowSwift.app` into `Applications`, and clear macOS quarantine once (this open-source release is ad-hoc signed without a paid Apple Developer ID certificate):
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/FlowSwift.app
 ```
 
-On first launch, Flow walks you through a **3-step onboarding guide**: choosing and downloading your preferred speech model, granting Microphone / Accessibility / Input Monitoring permissions, and trying your first dictation.
+On first launch, Flow automatically matches your macOS language (**English, 简体中文, Español, Français, Deutsch, Italiano**) and walks you through a **3-step onboarding guide**: choosing and downloading your preferred speech model (with instant switching across all 6 UI languages anytime), granting permissions, and trying your first dictation.
 
 ---
 
@@ -96,9 +96,10 @@ No Python or terminal setup needed. Flow downloads CoreML models natively from H
 
 ### Everyday dictation polish
 
+- **6-language native experience**: Auto-detects **English, 简体中文, Español, Français, Deutsch, and Italiano** from macOS (with live in-app switching, localized `.lproj` permission prompts, and Chinese-aware `SenseVoice Small` default recommendation).
 - **Fast capture mechanics**: Hold **Fn** for push-to-talk (adaptive `40–250ms` tail capture so final syllables never clip), double-tap **Fn** for hands-free mode, or press **Esc** anytime to cancel immediately.
 - **Custom dictionary & personal aliases**: Teach Flow your project names, colleagues, and custom rules (e.g. `claudio -> Claude`), plus auto-discover recurring capitalized terms from your local history.
-- **Smart filler removal & verbal commands**: Strips EN/IT hesitation fillers (`um`, `uh`, `uhm`, `ehm`) and converts spoken formatting (`new line`, `question mark`, Italian punctuation guards against false positives like *"una virgola"* or *"due punti di vista"*).
+- **Smart filler removal & verbal commands**: Strips hesitation fillers (`um`, `uh`, `uhm`, `ehm`, `euh`, `ähm`, `äh`) and converts spoken formatting across all 6 languages (`new line`, `punto interrogativo`, `nueva línea`, `问号`, `fragezeichen`, with Italian/Spanish/German natural-phrase guards).
 - **Resilient pasting everywhere**: Single fast Accessibility snapshot with fallback `ax-char-count-delta` confirmation for Electron/Monaco editors, non-blocking clipboard restoration, and automatic clipboard retention if paste isn't confirmed.
 - **Incremental long dictation & recovery**: Optional silence-aligned `[22s, 28s]` chunked decoding cuts wait time on long monologues; the last 5 audio clips are stored privately (`0600`) in `~/.flow/audio-recovery` for one-click retranscription.
 - **Optional offline punctuation cleanup**: Runs FullStop locally when configured without rewriting your wording.
@@ -125,17 +126,21 @@ To build a public ad-hoc signed `.dmg` with `SHA256SUMS.txt`:
 
 Advanced users running external MLX Whisper workers can see [local speech profiles](docs/local-speech-profiles.md) and [RECOVERY.md](RECOVERY.md).
 
-## Validation Summary (`2.8.0`)
+## Validation Summary (`2.9.0`)
 
-- Compiles all four targets (`FlowCore`, `FlowCLI`, `FlowApp`, `FlowCoreTests`) cleanly under `.swiftLanguageMode(.v6)` in both debug and release builds.
-- `swift test -j 2`: **91 Swift unit tests passed**, 0 failures (`1` env-gated integration test `TranscriberLifecycleIntegrationTests` skipped unless `FLOW_ASR_QA_AUDIO` is provided).
+- Compiles all four targets (`FlowCore`, `FlowCLI`, `FlowApp`, `FlowCoreTests`) cleanly under `.swiftLanguageMode(.v6)` in both debug and release builds, with `plutil -lint` verified on `Info.plist` and all 6 `.lproj/InfoPlist.strings` bundles.
+- `swift test -j 2`: **94 Swift unit tests passed**, 0 failures (`1` env-gated integration test `TranscriberLifecycleIntegrationTests` skipped unless `FLOW_ASR_QA_AUDIO` is provided; `95` total executed).
 - Python unit tests (`-B -m unittest discover -s Tests/FlowCoreTests`): **25 tests passed**.
-- Note: UI screenshots above were rendered directly from Flow's SwiftUI views with synthetic demo data; physical microphone capture and foreground Accessibility paste are exercised in interactive desktop sessions.
+- Note: UI screenshots above were rendered in v2.8.0 directly from Flow's SwiftUI views with synthetic demo data; physical microphone capture and foreground Accessibility paste are exercised in interactive desktop sessions.
 
 ---
 
 <details>
-<summary><strong>Release History (v2.7.0 – v2.5.2)</strong></summary>
+<summary><strong>Release History (v2.8.0 – v2.5.2)</strong></summary>
+
+### 2.8.0
+- Added built-in CoreML Model Selector (`Parakeet Ultra`, `Parakeet v3`, `Parakeet Redux`, `Parakeet v2`, `SenseVoice Small`, plus optional custom MLX worker profile) with 1-click download progress, live switching, cache deletion, and RAM-aware default recommendations.
+- Added 3-step first-run onboarding guide, public DMG / 1-line `install.sh` / Homebrew cask packaging (`korisame/tap/flow`), GitHub Actions CI, and refreshed README screenshots.
 
 ### 2.7.0
 - Enabled Swift 6 language mode across all targets, replaced polling recorder watchdog with generation-scoped `DispatchSourceTimer`, added `AVAudioEngineConfigurationChange` recovery, and extracted `HotkeyStateMachine`.

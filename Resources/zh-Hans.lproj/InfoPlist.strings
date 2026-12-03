@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "Flow 需要访问麦克风以在本地转写你的语音听写。";
+"NSAppleEventsUsageDescription" = "Flow 需要读取当前上下文以支持本地语音听写。";

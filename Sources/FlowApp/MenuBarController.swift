@@ -132,33 +132,37 @@ final class MenuBarController: NSObject {
         menu.addItem(header)
         menu.addItem(.separator())
 
-        let pasteLast = NSMenuItem(title: L10n.t("Paste Last", it: "Incolla ultimo"), action: #selector(cbPasteLast), keyEquivalent: "")
+        let pasteLast = NSMenuItem(title: L10n.s(.pasteLast), action: #selector(cbPasteLast), keyEquivalent: "")
         pasteLast.target = self
         menu.addItem(pasteLast)
 
-        let freeMem = NSMenuItem(title: L10n.t("Free Memory (Unload Models)", it: "Libera memoria (scarica modelli)"), action: #selector(cbFreeMemory), keyEquivalent: "")
+        let freeMem = NSMenuItem(title: L10n.s(.menuFreeMemory), action: #selector(cbFreeMemory), keyEquivalent: "")
         freeMem.target = self
         menu.addItem(freeMem)
 
-        let reset = NSMenuItem(title: L10n.t("Stop / Reset", it: "Stop / Reset"), action: #selector(cbReset), keyEquivalent: "")
+        let reset = NSMenuItem(title: L10n.s(.menuStopReset), action: #selector(cbReset), keyEquivalent: "")
         reset.target = self
         menu.addItem(reset)
 
         menu.addItem(.separator())
 
-        let hub = NSMenuItem(title: L10n.t("Open Flow Hub…", it: "Apri Flow Hub…"), action: #selector(cbOpenHub), keyEquivalent: "")
+        let hub = NSMenuItem(title: L10n.s(.menuOpenHub), action: #selector(cbOpenHub), keyEquivalent: "")
         hub.target = self
         menu.addItem(hub)
 
-        let restart = NSMenuItem(title: L10n.t("Restart Flow", it: "Riavvia Flow"), action: #selector(cbRestart), keyEquivalent: "")
+        let restart = NSMenuItem(title: L10n.s(.restartFlow), action: #selector(cbRestart), keyEquivalent: "")
         restart.target = self
         menu.addItem(restart)
 
-        let quit = NSMenuItem(title: L10n.t("Quit", it: "Esci"), action: #selector(cbQuit), keyEquivalent: "")
+        let quit = NSMenuItem(title: L10n.s(.quit), action: #selector(cbQuit), keyEquivalent: "")
         quit.target = self
         menu.addItem(quit)
 
         return menu
+    }
+
+    func rebuildContextMenu() {
+        contextMenu = buildMinimalContextMenu()
     }
 
     @objc private func cbPasteLast() { actions.onPasteLast() }

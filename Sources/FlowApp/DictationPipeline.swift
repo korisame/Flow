@@ -360,7 +360,10 @@ final class DictationPipeline: @unchecked Sendable {
             if savedAudio == nil { savedAudio = try hooks.audioRecovery().save(rawAudio) }
             hooks.onHistoryChanged()
         } catch {
-            hooks.onNotify("Audio non salvato", "Impossibile conservare l'audio sul Mac. La trascrizione continua.")
+            hooks.onNotify(
+                FlowLocalization.string(.audioNotSavedTitle),
+                FlowLocalization.string(.audioNotSavedBody)
+            )
         }
 
         let transcriber = hooks.currentTranscriber()
@@ -430,8 +433,8 @@ final class DictationPipeline: @unchecked Sendable {
             if showsProgress { hooks.onStateChange("proc") }
             flowLog("[worker] transcription failed: \(error)")
             hooks.onNotify(
-                "Errore di trascrizione",
-                "\(error.localizedDescription)" + (savedAudio == nil ? "" : " L'audio è conservato in Audio recenti.")
+                FlowLocalization.string(.transcriptionErrorTitle),
+                "\(error.localizedDescription)" + (savedAudio == nil ? "" : FlowLocalization.string(.audioSavedInRecentSuffix))
             )
             if let correlationID {
                 hooks.onIPCEvent(.init(type: .error, correlationId: correlationID, message: error.localizedDescription))
@@ -445,8 +448,10 @@ final class DictationPipeline: @unchecked Sendable {
         flowLog("[transcribe] raw: \(raw)")
         if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             hooks.onNotify(
-                "Trascrizione vuota",
-                savedAudio == nil ? "Nessun testo riconosciuto." : "Nessun testo riconosciuto. Puoi ritrascrivere l'audio da Audio recenti."
+                FlowLocalization.string(.emptyTranscriptionTitle),
+                savedAudio == nil
+                    ? FlowLocalization.string(.emptyTranscriptionBody)
+                    : FlowLocalization.string(.emptyTranscriptionSavedBody)
             )
             if let correlationID {
                 hooks.onIPCEvent(.init(type: .error, correlationId: correlationID, message: "empty_transcription"))
@@ -467,8 +472,10 @@ final class DictationPipeline: @unchecked Sendable {
         text = stripRepeatLoop(text)
         if isHallucination(text, expectedLanguage: language) {
             hooks.onNotify(
-                "Trascrizione non affidabile",
-                savedAudio == nil ? "Riconoscimento non riuscito." : "Riconoscimento non riuscito. L'audio è conservato in Audio recenti."
+                FlowLocalization.string(.unreliableTranscriptionTitle),
+                savedAudio == nil
+                    ? FlowLocalization.string(.unreliableTranscriptionBody)
+                    : FlowLocalization.string(.unreliableTranscriptionSavedBody)
             )
             flowLog("[worker] hallucination discarded: \(text)")
             if let correlationID {
@@ -590,7 +597,10 @@ final class DictationPipeline: @unchecked Sendable {
         if pasteResult?.ok == false {
             if draftPasted != nil { paster.stageOnClipboard(finalText) }
             hooks.onPlaySound("/System/Library/Sounds/Basso.aiff")
-            hooks.onNotify("Incolla non confermato", "Testo negli appunti — premi ⌘V per incollare.")
+            hooks.onNotify(
+                FlowLocalization.string(.pasteUnconfirmedTitle),
+                FlowLocalization.string(.pasteUnconfirmedBody)
+            )
         }
 
         // Post-paste metadata (browser URL runs only AFTER paste has landed).
@@ -632,7 +642,10 @@ final class DictationPipeline: @unchecked Sendable {
         emitTiming(rec, loadS: timing["load_s"] ?? 0)
         if copyOutput {
             paster.stageOnClipboard(finalText)
-            hooks.onNotify("Audio ritrascritto", "Il testo completo è negli appunti e nella cronologia.")
+            hooks.onNotify(
+                FlowLocalization.string(.audioRetranscribedTitle),
+                FlowLocalization.string(.audioRetranscribedBody)
+            )
         }
     }
 

@@ -35,6 +35,7 @@ public final class FlowConfig: @unchecked Sendable {
             "keep_cleanup_warm": true,
             "free_model_idle": true,
             "preferred_asr_engine": FlowModelID.customProfile.rawValue,
+            "ui_language": FlowLocalization.systemPreference,
             "onboarding_completed": false,
             "user_dictionary": [String](),
             "user_aliases": [String: String](),
@@ -159,6 +160,7 @@ public final class FlowConfig: @unchecked Sendable {
     public var removeFillers: Bool { bool("remove_fillers", default: true) }
     public var incrementalLongDictation: Bool { bool("incremental_long_dictation", default: true) }
     public var onboardingCompleted: Bool { bool("onboarding_completed", default: false) }
+    public var uiLanguage: String { FlowLocalization.normalizePreference(string("ui_language")) }
 
     public var preferredAsrEngine: String {
         let raw = string("preferred_asr_engine")?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

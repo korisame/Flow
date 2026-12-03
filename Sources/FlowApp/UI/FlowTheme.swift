@@ -1,3 +1,4 @@
+import FlowCore
 import SwiftUI
 
 /// Linguaggio visivo di Flow, allineato a Claude Usage Bar:
@@ -13,14 +14,17 @@ enum FlowTheme {
     static let barTrack = Color.primary.opacity(0.28)
 
     /// Colore e simbolo per ogni stato della pipeline.
-    static func look(for state: FlowState) -> (color: Color, symbol: String, label: String) {
+    static func look(
+        for state: FlowState,
+        language: FlowAppLanguage = FlowLocalization.current
+    ) -> (color: Color, symbol: String, label: String) {
         switch state {
-        case .loading:      (warn, "circle.dotted", L10n.t("Loading model", it: "Caricamento modello"))
-        case .idle:         (ready, "mic.fill", L10n.t("Ready", it: "Pronto"))
-        case .recording:    (live, "mic.fill", L10n.t("Listening", it: "In ascolto"))
-        case .handsFree:    (live, "infinity", L10n.t("Hands-free", it: "Mani libere"))
-        case .transcribing: (think, "waveform", L10n.t("Transcribing", it: "Trascrizione"))
-        case .cleaning:     (accent, "sparkles", L10n.t("Polishing", it: "Rifinitura"))
+        case .loading:      (warn, "circle.dotted", L10n.s(.stateLoadingModel, lang: language))
+        case .idle:         (ready, "mic.fill", L10n.s(.stateReady, lang: language))
+        case .recording:    (live, "mic.fill", L10n.s(.stateListening, lang: language))
+        case .handsFree:    (live, "infinity", L10n.s(.stateHandsFree, lang: language))
+        case .transcribing: (think, "waveform", L10n.s(.stateTranscribing, lang: language))
+        case .cleaning:     (accent, "sparkles", L10n.s(.statePolishing, lang: language))
         }
     }
 
@@ -146,6 +150,8 @@ struct InfoTile: View {
                 Text(label.uppercased())
                     .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 Text(value)
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .monospacedDigit()

@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "Flow benötigt das Mikrofon, um dein Diktat lokal zu transkribieren.";
+"NSAppleEventsUsageDescription" = "Flow liest den aktiven Kontext für das lokale Diktieren.";

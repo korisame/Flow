@@ -66,7 +66,8 @@ public enum TranscriberConfiguration: @unchecked Sendable {
 
     public static func configured(
         preferredEngine: String = FlowModelID.customProfile.rawValue,
-        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
+        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
+        preferredLanguages: [String] = Locale.preferredLanguages
     ) -> TranscriberConfiguration {
         let normalized = preferredEngine.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         switch normalized {
@@ -88,8 +89,12 @@ public enum TranscriberConfiguration: @unchecked Sendable {
             }
             let recommended = FlowModelCatalog.recommendedDefaultModelID(
                 physicalMemoryBytes: physicalMemoryBytes,
-                hasWorkerProfile: false
+                hasWorkerProfile: false,
+                preferredLanguages: preferredLanguages
             )
+            if recommended == .senseVoice {
+                return .senseVoice
+            }
             if let version = recommended.asrModelVersion {
                 return .parakeet(version)
             }

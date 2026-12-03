@@ -1,0 +1,1070 @@
+import Foundation
+import os
+
+/// Supported application UI languages (top 5 most widely used + Italian).
+public enum FlowAppLanguage: String, CaseIterable, Codable, Sendable, Identifiable {
+    case en = "en"
+    case zhHans = "zh-Hans"
+    case es = "es"
+    case fr = "fr"
+    case de = "de"
+    case it = "it"
+
+    public var id: String { rawValue }
+
+    public var nativeName: String {
+        switch self {
+        case .en: return "English"
+        case .zhHans: return "简体中文"
+        case .es: return "Español"
+        case .fr: return "Français"
+        case .de: return "Deutsch"
+        case .it: return "Italiano"
+        }
+    }
+
+    public var shortCode: String {
+        switch self {
+        case .en: return "EN"
+        case .zhHans: return "中文"
+        case .es: return "ES"
+        case .fr: return "FR"
+        case .de: return "DE"
+        case .it: return "IT"
+        }
+    }
+
+    public var htmlLang: String {
+        switch self {
+        case .en: return "en"
+        case .zhHans: return "zh-Hans"
+        case .es: return "es"
+        case .fr: return "fr"
+        case .de: return "de"
+        case .it: return "it"
+        }
+    }
+}
+
+/// All localized UI, notification, menu, and Flow Hub string identifiers.
+public enum FlowL10nKey: String, CaseIterable, Sendable {
+    // Window / Welcome / Onboarding
+    case welcomeToFlow
+    case stepModel
+    case stepAccess
+    case stepTest
+    case chooseOfflineModel
+    case onboardingModelSubtitle
+    case recommended
+    case ready
+    case readyLower
+    case preparingForANE
+    case grantPermissionsTitle
+    case grantPermissionsSubtitle
+    case microphone
+    case microphoneSubtitle
+    case allow
+    case accessibility
+    case accessibilitySubtitle
+    case openSettings
+    case inputMonitoring
+    case inputMonitoringSubtitle
+    case granted
+    case fnTipTitle
+    case fnTipBody
+    case openKeyboardSettings
+    case tryFirstDictation
+    case tryFirstDictationSubtitle
+    case modelActive
+    case back
+    case skipForNow
+    case continueButton
+    case activateAndContinue
+    case downloadAndContinue
+    case startUsingFlow
+
+    // States & Hints
+    case stateLoadingModel
+    case stateReady
+    case stateListening
+    case stateHandsFree
+    case stateTranscribing
+    case statePolishing
+    case hintLoadingModel
+    case hintPressEsc
+    case hintFnShortcuts
+    case loadingModelEllipsis
+    case localModel
+    case chooseModelToBegin
+    case permissionRequiredStatus
+    case modelLoadFailedStatus
+    case downloadingModel
+    case switchingModel
+
+    // Panel Header, Tiles, History, Models, Settings, Footer
+    case openFlowHub
+    case permissionBanner
+    case tileDictations
+    case tileWords
+    case tileAvg
+    case recentDictations
+    case paste
+    case copyToClipboard
+    case copy
+    case noDictationsYet
+    case retranscribeLastAudio
+    case recentAudio
+    case recoveryPrivacyNote
+    case searchHistoryPlaceholder
+    case clearHistory
+    case modelsSection
+    case settingsSection
+    case languageSection
+    case languageAuto
+    case punctuationCleanup
+    case punctuationNoneChip
+    case punctuationLocalChip
+    case punctuationDescription
+    case dictionaryButton
+    case aliasesButton
+    case suggestButton
+    case fnEmojiSettingsLink
+    case setupGuideLink
+    case pasteLast
+    case freeMemoryHelp
+    case stopResetHelp
+    case kofiHelp
+    case restartFlow
+    case quit
+
+    // Settings Switches
+    case switchIncrementalTitle
+    case switchIncrementalSubtitle
+    case switchInstantPasteTitle
+    case switchInstantPasteSubtitle
+    case switchMergeBurstsTitle
+    case switchMergeBurstsSubtitle
+    case switchLivePreviewTitle
+    case switchRemoveFillersTitle
+    case switchVerbalCommandsTitle
+    case switchSnippetsTitle
+    case switchSoundsTitle
+    case switchShowHUDTitle
+    case switchVerifyPasteTitle
+    case switchKeepCleanupWarmTitle
+    case switchKeepCleanupWarmSubtitle
+    case switchFreeModelIdleTitle
+    case switchFreeModelIdleSubtitle
+    case switchLaunchAtLoginTitle
+
+    // Model Selector & Model Catalog
+    case active
+    case useButton
+    case deleteDownloadedModel
+    case downloadButton
+    case localModelCache
+    case downloadPhasePreparing
+    case downloadPhaseDownloadingFiles
+    case downloadPhaseCompilingCoreML
+    case downloadPhaseGeneric
+    case taglineParakeetUltra
+    case taglineParakeetV3
+    case taglineParakeetRedux
+    case taglineParakeetV2
+    case taglineSenseVoice
+    case taglineCustomProfile
+    case langsEuropean25
+    case langsEnglishOnly
+    case langsGlobal50Plus
+    case langsMultilingual99
+    case modelParakeetV2Name
+
+    // Menu Bar Context Menu
+    case menuFreeMemory
+    case menuStopReset
+    case menuOpenHub
+
+    // Dictionary, Aliases, Suggest & Flow Hub HTML
+    case save
+    case cancel
+    case userDictionaryTitle
+    case userDictionaryMessage
+    case dictionaryUpdatedTitle
+    case dictionaryUpdatedBody
+    case customAliasesTitle
+    case customAliasesMessage
+    case aliasesUpdatedTitle
+    case aliasesUpdatedBody
+    case noSuggestedTermsBody
+    case suggestedTermsTitle
+    case suggestedTermsMessage
+    case hubApproxWords
+    case hubAvgTotal
+    case hubTopApps
+    case hubRecent
+
+    // Notifications & Alerts
+    case copiedTitle
+    case copiedBody
+    case modelErrorTitle
+    case flowBusyTitle
+    case waitBeforeSwitchBody
+    case waitBeforeFreeMemBody
+    case modelInUseTitle
+    case modelInUseBody
+    case deleteFailedTitle
+    case memoryFreedTitle
+    case memoryFreedBody
+    case audioUnavailableTitle
+    case audioUnavailableBody
+    case fnKeyTitle
+    case actionRequiredTitle
+    case actionRequiredPermissionsBody
+    case resetCompleteTitle
+    case readySentence
+    case modelLoadingTitle
+    case modelLoadingBody
+    case noVoiceTitle
+    case noVoiceBody
+    case transcriptionErrorTitle
+    case audioSavedInRecentSuffix
+    case audioNotSavedTitle
+    case audioNotSavedBody
+    case emptyTranscriptionTitle
+    case emptyTranscriptionBody
+    case emptyTranscriptionSavedBody
+    case unreliableTranscriptionTitle
+    case unreliableTranscriptionBody
+    case unreliableTranscriptionSavedBody
+    case pasteUnconfirmedTitle
+    case pasteUnconfirmedBody
+    case audioRetranscribedTitle
+    case audioRetranscribedBody
+}
+
+private struct LocalizedEntry: Sendable {
+    let en: String
+    let zhHans: String
+    let es: String
+    let fr: String
+    let de: String
+    let it: String
+
+    init(_ en: String, zh: String, es: String, fr: String, de: String, it: String) {
+        self.en = en
+        self.zhHans = zh
+        self.es = es
+        self.fr = fr
+        self.de = de
+        self.it = it
+    }
+
+    func value(for lang: FlowAppLanguage) -> String {
+        switch lang {
+        case .en: return en
+        case .zhHans: return zhHans
+        case .es: return es
+        case .fr: return fr
+        case .de: return de
+        case .it: return it
+        }
+    }
+}
+
+/// Thread-safe runtime localization resolver supporting automatic macOS language
+/// matching and instant in-app switching across all 6 supported languages.
+public enum FlowLocalization: Sendable {
+    public static let systemPreference = "system"
+
+    private static let preferenceLock = OSAllocatedUnfairLock(initialState: systemPreference)
+
+    public static var preference: String {
+        preferenceLock.withLock { $0 }
+    }
+
+    public static var current: FlowAppLanguage {
+        resolve(preference: preference)
+    }
+
+    public static func setPreference(_ raw: String?) {
+        let normalized = normalizePreference(raw)
+        preferenceLock.withLock { $0 = normalized }
+    }
+
+    public static func normalizePreference(_ raw: String?) -> String {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return systemPreference
+        }
+        let lower = trimmed.lowercased()
+        if lower == systemPreference || lower == "auto" {
+            return systemPreference
+        }
+        if let matched = matchLanguageTag(lower) {
+            return matched.rawValue
+        }
+        return systemPreference
+    }
+
+    public static func resolve(
+        preference: String?,
+        preferredLanguages: [String] = Locale.preferredLanguages
+    ) -> FlowAppLanguage {
+        let normalized = normalizePreference(preference)
+        if normalized != systemPreference, let explicit = FlowAppLanguage(rawValue: normalized) {
+            return explicit
+        }
+        for tag in preferredLanguages {
+            if let matched = matchLanguageTag(tag) {
+                return matched
+            }
+        }
+        return .en
+    }
+
+    private static func matchLanguageTag(_ raw: String) -> FlowAppLanguage? {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "_", with: "-")
+        guard !lower.isEmpty else { return nil }
+        if lower == "en" || lower.hasPrefix("en-") { return .en }
+        if lower == "zh" || lower.hasPrefix("zh-") { return .zhHans }
+        if lower == "es" || lower.hasPrefix("es-") { return .es }
+        if lower == "fr" || lower.hasPrefix("fr-") { return .fr }
+        if lower == "de" || lower.hasPrefix("de-") { return .de }
+        if lower == "it" || lower.hasPrefix("it-") { return .it }
+        return nil
+    }
+
+    public static func string(_ key: FlowL10nKey, language: FlowAppLanguage = current) -> String {
+        entry(for: key).value(for: language)
+    }
+
+    public static func format(_ key: FlowL10nKey, _ args: [String], language: FlowAppLanguage = current) -> String {
+        var result = string(key, language: language)
+        for (idx, value) in args.enumerated() {
+            result = result.replacingOccurrences(of: "{\(idx)}", with: value)
+        }
+        return result
+    }
+
+    public static func format(_ key: FlowL10nKey, _ args: String..., language: FlowAppLanguage = current) -> String {
+        format(key, args, language: language)
+    }
+
+    public static func formatDownloadPhase(_ token: String, language: FlowAppLanguage = current) -> String {
+        if token == "listing" {
+            return string(.downloadPhasePreparing, language: language)
+        }
+        if token.hasPrefix("downloading:") {
+            let counts = String(token.dropFirst("downloading:".count))
+            return format(.downloadPhaseDownloadingFiles, [counts], language: language)
+        }
+        if token.hasPrefix("compiling:") {
+            let name = String(token.dropFirst("compiling:".count))
+            return format(.downloadPhaseCompilingCoreML, [name], language: language)
+        }
+        return string(.downloadPhaseGeneric, language: language)
+    }
+
+    public static func modelTagline(for id: FlowModelID, language: FlowAppLanguage = current) -> String {
+        switch id {
+        case .parakeetUltra: return string(.taglineParakeetUltra, language: language)
+        case .parakeetV3: return string(.taglineParakeetV3, language: language)
+        case .parakeetRedux: return string(.taglineParakeetRedux, language: language)
+        case .parakeetV2: return string(.taglineParakeetV2, language: language)
+        case .senseVoice: return string(.taglineSenseVoice, language: language)
+        case .customProfile: return string(.taglineCustomProfile, language: language)
+        }
+    }
+
+    public static func modelLanguages(for id: FlowModelID, language: FlowAppLanguage = current) -> String {
+        switch id {
+        case .parakeetUltra, .parakeetV3, .parakeetRedux:
+            return string(.langsEuropean25, language: language)
+        case .parakeetV2:
+            return string(.langsEnglishOnly, language: language)
+        case .senseVoice:
+            return string(.langsGlobal50Plus, language: language)
+        case .customProfile:
+            return string(.langsMultilingual99, language: language)
+        }
+    }
+
+    public static func modelDisplayName(for descriptor: FlowModelDescriptor, language: FlowAppLanguage = current) -> String {
+        if descriptor.id == .parakeetV2 {
+            return string(.modelParakeetV2Name, language: language)
+        }
+        return descriptor.name
+    }
+
+    // MARK: - Complete 6-language translation table
+
+    private static func entry(for key: FlowL10nKey) -> LocalizedEntry {
+        switch key {
+        // Window / Welcome / Onboarding
+        case .welcomeToFlow:
+            return LocalizedEntry(
+                "Welcome to Flow",
+                zh: "欢迎使用 Flow",
+                es: "Bienvenido a Flow",
+                fr: "Bienvenue dans Flow",
+                de: "Willkommen bei Flow",
+                it: "Benvenuto in Flow"
+            )
+        case .stepModel:
+            return LocalizedEntry("Model", zh: "模型", es: "Modelo", fr: "Modèle", de: "Modell", it: "Modello")
+        case .stepAccess:
+            return LocalizedEntry("Access", zh: "权限", es: "Permisos", fr: "Accès", de: "Zugriff", it: "Permessi")
+        case .stepTest:
+            return LocalizedEntry("Test", zh: "测试", es: "Prueba", fr: "Test", de: "Test", it: "Prova")
+        case .chooseOfflineModel:
+            return LocalizedEntry(
+                "Choose your offline speech model",
+                zh: "选择你的本地语音识别模型",
+                es: "Elige tu modelo de voz sin conexión",
+                fr: "Choisissez votre modèle vocal hors ligne",
+                de: "Wähle dein Offline-Sprachmodell",
+                it: "Scegli il modello di dettatura offline"
+            )
+        case .onboardingModelSubtitle:
+            return LocalizedEntry(
+                "Runs 100% locally on your Mac. Pick a lighter model for instant speed or Ultra for maximum accuracy — you can switch anytime.",
+                zh: "100% 在 Mac 本地运行。轻量模型启动更快，SenseVoice 适合中文及多语种，Ultra 精度更高 — 随时可切换。",
+                es: "Funciona 100% en local en tu Mac. Elige un modelo ligero para máxima velocidad o Ultra para mayor precisión; puedes cambiar cuando quieras.",
+                fr: "Fonctionne 100 % en local sur votre Mac. Choisissez un modèle léger pour la vitesse ou Ultra pour la précision — modifiable à tout moment.",
+                de: "Läuft 100 % lokal auf deinem Mac. Wähle ein leichtes Modell für Tempo oder Ultra für maximale Genauigkeit — jederzeit wechselbar.",
+                it: "Funziona al 100% in locale sul tuo Mac. Scegli un modello leggero per la massima rapidità o Ultra per la precisione — puoi cambiare quando vuoi."
+            )
+        case .recommended:
+            return LocalizedEntry("Recommended", zh: "推荐", es: "Recomendado", fr: "Recommandé", de: "Empfohlen", it: "Consigliato")
+        case .ready:
+            return LocalizedEntry("Ready", zh: "就绪", es: "Listo", fr: "Prêt", de: "Bereit", it: "Pronto")
+        case .readyLower:
+            return LocalizedEntry("ready", zh: "就绪", es: "listo", fr: "prêt", de: "bereit", it: "pronto")
+        case .preparingForANE:
+            return LocalizedEntry(
+                "Preparing {0} for local Apple Neural Engine…",
+                zh: "正在为 Apple Neural Engine 准备 {0}…",
+                es: "Preparando {0} para Apple Neural Engine local…",
+                fr: "Préparation de {0} pour l'Apple Neural Engine…",
+                de: "{0} wird für die Apple Neural Engine vorbereitet…",
+                it: "Preparazione di {0} per Apple Neural Engine…"
+            )
+        case .grantPermissionsTitle:
+            return LocalizedEntry(
+                "Grant macOS permissions",
+                zh: "授予 macOS 权限",
+                es: "Conceder permisos de macOS",
+                fr: "Autoriser les accès macOS",
+                de: "macOS-Berechtigungen erteilen",
+                it: "Concedi i permessi macOS"
+            )
+        case .grantPermissionsSubtitle:
+            return LocalizedEntry(
+                "Flow only listens while you hold the Fn key and types locally into your active app.",
+                zh: "Flow 仅在你按住 Fn 键时聆听，并在本地将文字输入到当前应用。",
+                es: "Flow solo escucha mientras mantienes pulsada la tecla Fn y escribe en local en tu app activa.",
+                fr: "Flow n'écoute que lorsque vous maintenez Fn et saisit le texte localement dans l'app active.",
+                de: "Flow hört nur zu, solange du Fn gedrückt hältst, und fügt Text lokal in deine aktive App ein.",
+                it: "Flow ascolta solo mentre tieni premuto Fn e incolla localmente nell'app attiva."
+            )
+        case .microphone:
+            return LocalizedEntry("Microphone", zh: "麦克风", es: "Micrófono", fr: "Microphone", de: "Mikrofon", it: "Microfono")
+        case .microphoneSubtitle:
+            return LocalizedEntry(
+                "Required to capture voice dictation.",
+                zh: "用于采集语音听写音频。",
+                es: "Necesario para capturar tu voz.",
+                fr: "Requis pour capturer votre dictée vocale.",
+                de: "Erforderlich für die Sprachaufnahme.",
+                it: "Necessario per acquisire la voce."
+            )
+        case .allow:
+            return LocalizedEntry("Allow", zh: "允许", es: "Permitir", fr: "Autoriser", de: "Erlauben", it: "Consenti")
+        case .accessibility:
+            return LocalizedEntry("Accessibility", zh: "辅助功能", es: "Accesibilidad", fr: "Accessibilité", de: "Bedienungshilfen", it: "Accessibilità")
+        case .accessibilitySubtitle:
+            return LocalizedEntry(
+                "Needed to paste transcribed text into any app.",
+                zh: "用于将识别文本粘贴到任意应用中。",
+                es: "Necesario para pegar texto en cualquier app.",
+                fr: "Nécessaire pour coller le texte dans vos apps.",
+                de: "Nötig, um Text in jede App einzufügen.",
+                it: "Serve per incollare il testo in qualsiasi app."
+            )
+        case .openSettings:
+            return LocalizedEntry("Open Settings", zh: "打开设置", es: "Abrir Ajustes", fr: "Ouvrir Réglages", de: "Einstellungen", it: "Apri Impostazioni")
+        case .inputMonitoring:
+            return LocalizedEntry("Input Monitoring", zh: "输入监听", es: "Monitor. entrada", fr: "Surveil. entrée", de: "Eingabeüberwachung", it: "Monitoraggio Input")
+        case .inputMonitoringSubtitle:
+            return LocalizedEntry(
+                "Detects the global Fn hold / double-tap shortcut.",
+                zh: "用于检测全局 Fn 长按和双击快捷键。",
+                es: "Detecta mantener o pulsar dos veces Fn.",
+                fr: "Détecte le raccourci global Fn (maintien / double appui).",
+                de: "Erkennt den globalen Fn-Kurzbefehl (Halten / Doppeltippen).",
+                it: "Rileva la scorciatoia globale del tasto Fn."
+            )
+        case .granted:
+            return LocalizedEntry("Granted", zh: "已授予", es: "Concedido", fr: "Accordé", de: "Erteilt", it: "Attivo")
+        case .fnTipTitle:
+            return LocalizedEntry(
+                "Recommended: disable the Emoji popup on Fn",
+                zh: "建议：关闭按下 Fn 键时弹出的表情面板",
+                es: "Recomendado: desactiva el selector de emojis en Fn",
+                fr: "Conseil : désactivez le menu Emoji sur la touche Fn",
+                de: "Empfohlen: Emoji-Popup auf der Fn-Taste deaktivieren",
+                it: "Consigliato: disattiva il popup Emoji su Fn"
+            )
+        case .fnTipBody:
+            return LocalizedEntry(
+                "System Settings → Keyboard → \"Press 🌐 key to\" → Do Nothing",
+                zh: "系统设置 → 键盘 → “按下 🌐 键时” → 不执行任何操作",
+                es: "Ajustes del Sistema → Teclado → \"Al pulsar la tecla 🌐\" → No hacer nada",
+                fr: "Réglages Système → Clavier → « Appuyer sur 🌐 pour » → Ne rien faire",
+                de: "Systemeinstellungen → Tastatur → „Taste 🌐 drücken, um“ → Nichts unternehmen",
+                it: "Impostazioni di Sistema → Tastiera → \"Premi il tasto 🌐 per\" → Non eseguire alcuna azione"
+            )
+        case .openKeyboardSettings:
+            return LocalizedEntry(
+                "Open Keyboard Settings…",
+                zh: "打开键盘设置…",
+                es: "Abrir Ajustes de Teclado…",
+                fr: "Ouvrir Réglages Clavier…",
+                de: "Tastatureinstellungen öffnen…",
+                it: "Apri Impostazioni Tastiera…"
+            )
+        case .tryFirstDictation:
+            return LocalizedEntry(
+                "Try your first dictation",
+                zh: "试试你的第一次语音听写",
+                es: "Prueba tu primer dictado",
+                fr: "Essayez votre première dictée",
+                de: "Teste dein erstes Diktat",
+                it: "Fai la tua prima dettatura"
+            )
+        case .tryFirstDictationSubtitle:
+            return LocalizedEntry(
+                "Click in the box below, hold Fn while speaking (or double-tap Fn for hands-free), then release.",
+                zh: "点击下方文本框，按住 Fn 键说话（或双击 Fn 开启免提模式），说完松开即可。",
+                es: "Haz clic en el recuadro, mantén Fn mientras hablas (o doble toque en Fn para manos libres) y suelta.",
+                fr: "Cliquez dans le cadre ci-dessous, maintenez Fn en parlant (ou double-tapez Fn en mains libres), puis relâchez.",
+                de: "Klicke unten ins Feld, halte Fn beim Sprechen (oder zweimal Fn für Freihand) und lass wieder los.",
+                it: "Clicca nel riquadro qui sotto, tieni premuto Fn mentre parli (o doppio Fn per mani libere), poi rilascia."
+            )
+        case .modelActive:
+            return LocalizedEntry(
+                "Model active: {0}",
+                zh: "当前模型：{0}",
+                es: "Modelo activo: {0}",
+                fr: "Modèle actif : {0}",
+                de: "Aktives Modell: {0}",
+                it: "Modello attivo: {0}"
+            )
+        case .back:
+            return LocalizedEntry("Back", zh: "上一步", es: "Atrás", fr: "Retour", de: "Zurück", it: "Indietro")
+        case .skipForNow:
+            return LocalizedEntry("Skip for now", zh: "暂时跳过", es: "Omitir por ahora", fr: "Passer", de: "Überspringen", it: "Salta per ora")
+        case .continueButton:
+            return LocalizedEntry("Continue", zh: "继续", es: "Continuar", fr: "Continuer", de: "Weiter", it: "Continua")
+        case .activateAndContinue:
+            return LocalizedEntry("Activate & Continue", zh: "启用并继续", es: "Activar y continuar", fr: "Activer et continuer", de: "Aktivieren & weiter", it: "Attiva e continua")
+        case .downloadAndContinue:
+            return LocalizedEntry("Download & Continue", zh: "下载并继续", es: "Descargar y continuar", fr: "Télécharger et continuer", de: "Laden & weiter", it: "Scarica e continua")
+        case .startUsingFlow:
+            return LocalizedEntry("Start Using Flow", zh: "开始使用 Flow", es: "Empezar a usar Flow", fr: "Commencer à utiliser Flow", de: "Flow starten", it: "Inizia a usare Flow")
+
+        // States & Hints
+        case .stateLoadingModel:
+            return LocalizedEntry("Loading model", zh: "正在加载模型", es: "Cargando modelo", fr: "Chargement du modèle", de: "Modell wird geladen", it: "Caricamento modello")
+        case .stateReady:
+            return LocalizedEntry("Ready", zh: "就绪", es: "Listo", fr: "Prêt", de: "Bereit", it: "Pronto")
+        case .stateListening:
+            return LocalizedEntry("Listening", zh: "聆听中", es: "Escuchando", fr: "À l'écoute", de: "Hört zu", it: "In ascolto")
+        case .stateHandsFree:
+            return LocalizedEntry("Hands-free", zh: "免提模式", es: "Manos libres", fr: "Mains libres", de: "Freihand", it: "Mani libere")
+        case .stateTranscribing:
+            return LocalizedEntry("Transcribing", zh: "转写中", es: "Transcribiendo", fr: "Transcription", de: "Transkribiert", it: "Trascrizione")
+        case .statePolishing:
+            return LocalizedEntry("Polishing", zh: "润色中", es: "Puliendo", fr: "Finition", de: "Feinschliff", it: "Rifinitura")
+        case .hintLoadingModel:
+            return LocalizedEntry("Loading speech model…", zh: "正在加载语音模型…", es: "Cargando modelo de voz…", fr: "Chargement du modèle vocal…", de: "Sprachmodell wird geladen…", it: "Il modello si sta caricando")
+        case .hintPressEsc:
+            return LocalizedEntry("Press Esc to cancel", zh: "按 Esc 取消", es: "Pulsa Esc para cancelar", fr: "Appuyez sur Échap pour annuler", de: "Esc zum Abbrechen drücken", it: "Premi Esc per annullare")
+        case .hintFnShortcuts:
+            return LocalizedEntry(
+                "Hold Fn to dictate · Double-tap Fn for hands-free",
+                zh: "按住 Fn 听写 · 双击 Fn 免提",
+                es: "Mantén Fn para dictar · Doble toque Fn manos libres",
+                fr: "Maintenir Fn : dicter · Double-tap Fn : mains libres",
+                de: "Fn halten: diktieren · 2× Fn: Freihand",
+                it: "Fn premuto = detta · doppio Fn = mani libere"
+            )
+        case .loadingModelEllipsis:
+            return LocalizedEntry("Loading model…", zh: "正在加载模型…", es: "Cargando modelo…", fr: "Chargement du modèle…", de: "Modell wird geladen…", it: "Caricamento modello…")
+        case .localModel:
+            return LocalizedEntry("Local model", zh: "本地模型", es: "Modelo local", fr: "Modèle local", de: "Lokales Modell", it: "Modello locale")
+        case .chooseModelToBegin:
+            return LocalizedEntry("Choose a model to begin", zh: "选择一个模型以开始", es: "Elige un modelo para empezar", fr: "Choisissez un modèle pour commencer", de: "Modell zum Starten wählen", it: "Scegli un modello per iniziare")
+        case .permissionRequiredStatus:
+            return LocalizedEntry(
+                "⚠️  Grant Accessibility & Input Monitoring — click here",
+                zh: "⚠️  请授予“辅助功能”和“输入监听”权限 — 点击设置",
+                es: "⚠️  Concede Accesibilidad y Monitorización de entrada — clic aquí",
+                fr: "⚠️  Autorisez Accessibilité et Surveillance d'entrée — cliquez ici",
+                de: "⚠️  Bedienungshilfen & Eingabeüberwachung erlauben — hier klicken",
+                it: "⚠️  Concedi Accessibilità e Monitoraggio Input — clicca qui"
+            )
+        case .modelLoadFailedStatus:
+            return LocalizedEntry("⚠️  Model load failed", zh: "⚠️  模型加载失败", es: "⚠️  Error al cargar el modelo", fr: "⚠️  Échec du chargement", de: "⚠️  Modellfehler", it: "⚠️  Errore caricamento modello")
+        case .downloadingModel:
+            return LocalizedEntry("Downloading {0}…", zh: "正在下载 {0}…", es: "Descargando {0}…", fr: "Téléchargement de {0}…", de: "Lade {0}…", it: "Download {0}…")
+        case .switchingModel:
+            return LocalizedEntry("Switching to {0}…", zh: "正在切换到 {0}…", es: "Cambiando a {0}…", fr: "Passage à {0}…", de: "Wechsle zu {0}…", it: "Cambio motore ({0})…")
+
+        // Panel Header, Tiles, History, Models, Settings, Footer
+        case .openFlowHub:
+            return LocalizedEntry("Open Flow Hub", zh: "打开 Flow Hub", es: "Abrir Flow Hub", fr: "Ouvrir Flow Hub", de: "Flow Hub öffnen", it: "Apri Flow Hub")
+        case .permissionBanner:
+            return LocalizedEntry(
+                "Grant Accessibility & Input Monitoring",
+                zh: "授予“辅助功能”和“输入监听”权限",
+                es: "Conceder Accesibilidad y Monitorización de entrada",
+                fr: "Autoriser Accessibilité et Surveillance d'entrée",
+                de: "Bedienungshilfen & Eingabeüberwachung erlauben",
+                it: "Concedi Accessibilità e Input Monitoring"
+            )
+        case .tileDictations:
+            return LocalizedEntry("dictations", zh: "听写", es: "dictados", fr: "dictées", de: "Diktate", it: "dettature")
+        case .tileWords:
+            return LocalizedEntry("words", zh: "字词", es: "palabras", fr: "mots", de: "Wörter", it: "parole")
+        case .tileAvg:
+            return LocalizedEntry("avg", zh: "平均", es: "media", fr: "moy.", de: "Ø", it: "media")
+        case .recentDictations:
+            return LocalizedEntry("Recent Dictations", zh: "最近听写", es: "Dictados recientes", fr: "Dictées récentes", de: "Letzte Diktate", it: "Ultime dettature")
+        case .paste:
+            return LocalizedEntry("paste", zh: "粘贴", es: "pegar", fr: "coller", de: "einfügen", it: "incolla")
+        case .copyToClipboard:
+            return LocalizedEntry("Copy to clipboard", zh: "复制到剪贴板", es: "Copiar al portapapeles", fr: "Copier dans le presse-papiers", de: "In Zwischenablage kopieren", it: "Copia negli appunti")
+        case .copy:
+            return LocalizedEntry("Copy", zh: "复制", es: "Copiar", fr: "Copier", de: "Kopieren", it: "Copia")
+        case .noDictationsYet:
+            return LocalizedEntry("No dictations yet", zh: "暂无听写记录", es: "Aún no hay dictados", fr: "Aucune dictée pour le moment", de: "Noch keine Diktate", it: "Nessuna dettatura ancora")
+        case .retranscribeLastAudio:
+            return LocalizedEntry("Retranscribe last audio", zh: "重新转写最近音频", es: "Retranscribir último audio", fr: "Retranscrire le dernier audio", de: "Letzte Aufnahme neu transkribieren", it: "Ritrascrivi ultimo audio")
+        case .recentAudio:
+            return LocalizedEntry("Recent audio", zh: "最近音频", es: "Audios recientes", fr: "Audio récent", de: "Letzte Aufnahmen", it: "Audio recenti")
+        case .recoveryPrivacyNote:
+            return LocalizedEntry(
+                "Last 5 recordings kept privately on this Mac",
+                zh: "最近 5 条录音仅私密保存在此 Mac 本地",
+                es: "Las últimas 5 grabaciones se guardan solo en este Mac",
+                fr: "Les 5 derniers enregistrements restent privés sur ce Mac",
+                de: "Die letzten 5 Aufnahmen bleiben privat auf diesem Mac",
+                it: "Ultimi 5 audio conservati solo su questo Mac"
+            )
+        case .searchHistoryPlaceholder:
+            return LocalizedEntry("Search history…", zh: "搜索历史记录…", es: "Buscar en el historial…", fr: "Rechercher…", de: "Verlauf durchsuchen…", it: "Cerca nella cronologia…")
+        case .clearHistory:
+            return LocalizedEntry("Clear history", zh: "清空历史", es: "Borrar historial", fr: "Effacer l'historique", de: "Verlauf löschen", it: "Svuota cronologia")
+        case .modelsSection:
+            return LocalizedEntry("Models", zh: "语音模型", es: "Modelos", fr: "Modèles", de: "Modelle", it: "Modelli")
+        case .settingsSection:
+            return LocalizedEntry("Settings", zh: "设置", es: "Ajustes", fr: "Réglages", de: "Einstellungen", it: "Impostazioni")
+        case .languageSection:
+            return LocalizedEntry("Language", zh: "界面语言", es: "Idioma", fr: "Langue", de: "Sprache", it: "Lingua")
+        case .languageAuto:
+            return LocalizedEntry("Auto", zh: "自动", es: "Auto", fr: "Auto", de: "Auto", it: "Auto")
+        case .punctuationCleanup:
+            return LocalizedEntry("Punctuation cleanup", zh: "标点整理", es: "Puntuación automática", fr: "Ponctuation auto", de: "Zeichensetzung", it: "Rifinitura punteggiatura")
+        case .punctuationNoneChip:
+            return LocalizedEntry("Raw", zh: "原始", es: "Sin formato", fr: "Brut", de: "Roh", it: "Grezza")
+        case .punctuationLocalChip:
+            return LocalizedEntry("Local", zh: "本地", es: "Local", fr: "Local", de: "Lokal", it: "Locale")
+        case .punctuationDescription:
+            return LocalizedEntry(
+                "FullStop inserts local punctuation without rewriting your words.",
+                zh: "FullStop 在本地补全标点，不会改写你的原话。",
+                es: "FullStop añade puntuación en local sin reescribir tus palabras.",
+                fr: "FullStop ajoute la ponctuation en local sans réécrire vos mots.",
+                de: "FullStop ergänzt Satzzeichen lokal, ohne deine Wörter umzuschreiben.",
+                it: "FullStop inserisce la punteggiatura in locale senza riscrivere le parole."
+            )
+        case .dictionaryButton:
+            return LocalizedEntry("Dictionary", zh: "词典", es: "Diccionario", fr: "Dictionnaire", de: "Wörterbuch", it: "Dizionario")
+        case .aliasesButton:
+            return LocalizedEntry("Aliases", zh: "别名替换", es: "Alias", fr: "Alias", de: "Aliase", it: "Alias")
+        case .suggestButton:
+            return LocalizedEntry("Suggest", zh: "智能建议", es: "Sugerir", fr: "Suggérer", de: "Vorschlagen", it: "Suggerisci")
+        case .fnEmojiSettingsLink:
+            return LocalizedEntry(
+                "Fn key opening Emoji? Keyboard Settings…",
+                zh: "Fn 键触发了表情？打开键盘设置…",
+                es: "¿Fn abre emojis? Ajustes de Teclado…",
+                fr: "Fn ouvre les émojis ? Réglages Clavier…",
+                de: "Fn öffnet Emojis? Tastatureinstellungen…",
+                it: "Tasto Fn apre le emoji? Impostazioni Tastiera…"
+            )
+        case .setupGuideLink:
+            return LocalizedEntry("Setup Guide…", zh: "设置向导…", es: "Guía de inicio…", fr: "Guide d'installation…", de: "Einrichtung…", it: "Guida…")
+        case .pasteLast:
+            return LocalizedEntry("Paste Last", zh: "粘贴上次", es: "Pegar último", fr: "Coller dernier", de: "Letztes einfügen", it: "Incolla ultimo")
+        case .freeMemoryHelp:
+            return LocalizedEntry(
+                "Free memory (unload models)",
+                zh: "释放内存（卸载模型）",
+                es: "Liberar memoria (descargar modelos)",
+                fr: "Libérer la mémoire (décharger les modèles)",
+                de: "Speicher freigeben (Modelle entladen)",
+                it: "Libera memoria (scarica i modelli)"
+            )
+        case .stopResetHelp:
+            return LocalizedEntry("Stop / reset", zh: "停止 / 重置", es: "Detener / reiniciar", fr: "Arrêter / réinitialiser", de: "Stopp / Zurücksetzen", it: "Stop / reset")
+        case .kofiHelp:
+            return LocalizedEntry("Buy a coffee on Ko-fi", zh: "在 Ko-fi 请作者喝杯咖啡", es: "Invita a un café en Ko-fi", fr: "Offrir un café sur Ko-fi", de: "Einen Kaffee auf Ko-fi spendieren", it: "Offri un caffè su Ko-fi")
+        case .restartFlow:
+            return LocalizedEntry("Restart Flow", zh: "重启 Flow", es: "Reiniciar Flow", fr: "Redémarrer Flow", de: "Flow neu starten", it: "Riavvia Flow")
+        case .quit:
+            return LocalizedEntry("Quit", zh: "退出", es: "Salir", fr: "Quitter", de: "Beenden", it: "Esci")
+
+        // Settings Switches
+        case .switchIncrementalTitle:
+            return LocalizedEntry("Incremental transcription", zh: "分段流式转写", es: "Transcripción incremental", fr: "Transcription incrémentale", de: "Inkrementelle Transkription", it: "Trascrizione incrementale")
+        case .switchIncrementalSubtitle:
+            return LocalizedEntry("cuts wait on dictations >30s", zh: "大幅减少超 30 秒长听写等待时间", es: "reduce espera en dictados >30s", fr: "réduit l'attente dès >30 s", de: "verkürzt Wartezeit ab >30 s", it: "riduce l'attesa sulle dettature >30s")
+        case .switchInstantPasteTitle:
+            return LocalizedEntry("Instant paste", zh: "即时粘贴", es: "Pegado instantáneo", fr: "Collage instantané", de: "Sofortiges Einfügen", it: "Incolla immediato")
+        case .switchInstantPasteSubtitle:
+            return LocalizedEntry("before async cleanup polish", zh: "先粘贴草稿再后台异步标点润色", es: "antes del pulido asíncrono", fr: "avant la finition asynchrone", de: "vor asynchronem Feinschliff", it: "per rifinitura asincrona")
+        case .switchMergeBurstsTitle:
+            return LocalizedEntry("Merge nearby dictations", zh: "合并连续听写", es: "Unir dictados cercanos", fr: "Fusionner les dictées proches", de: "Nahe Diktate verbinden", it: "Unisci dettature vicine")
+        case .switchMergeBurstsSubtitle:
+            return LocalizedEntry("keeps context within 25s", zh: "25 秒内续说保持上下文标点连贯", es: "mantiene contexto en 25s", fr: "garde le contexte sous 25 s", de: "hält Kontext für 25 s", it: "punteggiatura continua entro 25s")
+        case .switchLivePreviewTitle:
+            return LocalizedEntry("Live preview", zh: "实时预览", es: "Vista previa en vivo", fr: "Aperçu en direct", de: "Live-Vorschau", it: "Anteprima dal vivo")
+        case .switchRemoveFillersTitle:
+            return LocalizedEntry("Remove filler words", zh: "过滤语气词", es: "Quitar muletillas", fr: "Supprimer les hésitations", de: "Füllwörter entfernen", it: "Togli intercalari")
+        case .switchVerbalCommandsTitle:
+            return LocalizedEntry("Verbal commands", zh: "语音标点指令", es: "Comandos de voz", fr: "Commandes vocales", de: "Sprachbefehle", it: "Comandi vocali")
+        case .switchSnippetsTitle:
+            return LocalizedEntry("Expand snippets", zh: "快捷短语展开", es: "Expandir fragmentos", fr: "Déplier les raccourcis", de: "Textbausteine erweitern", it: "Espandi snippet")
+        case .switchSoundsTitle:
+            return LocalizedEntry("Sound effects", zh: "提示音效", es: "Efectos de sonido", fr: "Effets sonores", de: "Toneffekte", it: "Suoni")
+        case .switchShowHUDTitle:
+            return LocalizedEntry("Show floating HUD", zh: "显示悬浮状态胶囊", es: "Mostrar cápsula flotante", fr: "Afficher le HUD flottant", de: "Schwebendes HUD zeigen", it: "Mostra HUD")
+        case .switchVerifyPasteTitle:
+            return LocalizedEntry("Verify paste landed", zh: "校验粘贴是否成功", es: "Verificar pegado", fr: "Vérifier le collage", de: "Einfügen prüfen", it: "Verifica l'incolla")
+        case .switchKeepCleanupWarmTitle:
+            return LocalizedEntry("Keep cleanup model warm", zh: "保持标点模型常驻热启", es: "Mantener modelo de puntuación activo", fr: "Garder le modèle de ponctuation actif", de: "Bereinigungsmodell warm halten", it: "Modello di rifinitura caldo")
+        case .switchKeepCleanupWarmSubtitle:
+            return LocalizedEntry("faster, uses extra RAM", zh: "响应更快，但占用额外内存", es: "más rápido, usa más RAM", fr: "plus rapide, utilise plus de RAM", de: "schneller, braucht mehr RAM", it: "più veloce, più RAM")
+        case .switchFreeModelIdleTitle:
+            return LocalizedEntry("Unload model when idle", zh: "空闲时自动卸载模型", es: "Descargar modelo en reposo", fr: "Décharger si inactif", de: "Bei Leerlauf entladen", it: "Libera il modello da fermo")
+        case .switchFreeModelIdleSubtitle:
+            return LocalizedEntry("saves RAM automatically", zh: "自动释放系统内存", es: "ahorra RAM automáticamente", fr: "libère de la RAM automatiquement", de: "spart automatisch RAM", it: "meno RAM")
+        case .switchLaunchAtLoginTitle:
+            return LocalizedEntry("Launch at login", zh: "开机自动启动", es: "Abrir al iniciar sesión", fr: "Ouvrir à l'ouverture de session", de: "Bei Anmeldung starten", it: "Avvia al login")
+
+        // Model Selector & Catalog
+        case .active:
+            return LocalizedEntry("Active", zh: "使用中", es: "Activo", fr: "Actif", de: "Aktiv", it: "Attivo")
+        case .useButton:
+            return LocalizedEntry("Use", zh: "使用", es: "Usar", fr: "Utiliser", de: "Nutzen", it: "Usa")
+        case .deleteDownloadedModel:
+            return LocalizedEntry("Delete downloaded model", zh: "删除已下载模型", es: "Eliminar modelo descargado", fr: "Supprimer le modèle téléchargé", de: "Geladenes Modell löschen", it: "Elimina modello scaricato")
+        case .downloadButton:
+            return LocalizedEntry("Download", zh: "下载", es: "Descargar", fr: "Télécharger", de: "Laden", it: "Scarica")
+        case .localModelCache:
+            return LocalizedEntry("Local model cache: {0} MB", zh: "本地模型缓存：{0} MB", es: "Caché local de modelos: {0} MB", fr: "Cache local des modèles : {0} Mo", de: "Lokaler Modell-Cache: {0} MB", it: "Cache modelli locale: {0} MB")
+        case .downloadPhasePreparing:
+            return LocalizedEntry("Preparing download…", zh: "准备下载…", es: "Preparando descarga…", fr: "Préparation du téléchargement…", de: "Download wird vorbereitet…", it: "Preparazione download…")
+        case .downloadPhaseDownloadingFiles:
+            return LocalizedEntry("Downloading files ({0})…", zh: "正在下载文件 ({0})…", es: "Descargando archivos ({0})…", fr: "Téléchargement ({0})…", de: "Lade Dateien ({0})…", it: "Download file ({0})…")
+        case .downloadPhaseCompilingCoreML:
+            return LocalizedEntry("Compiling CoreML ({0})…", zh: "正在编译 CoreML ({0})…", es: "Compilando CoreML ({0})…", fr: "Compilation CoreML ({0})…", de: "CoreML kompilieren ({0})…", it: "Compilazione CoreML ({0})…")
+        case .downloadPhaseGeneric:
+            return LocalizedEntry("Downloading…", zh: "下载中…", es: "Descargando…", fr: "Téléchargement…", de: "Wird geladen…", it: "Download in corso…")
+        case .taglineParakeetUltra:
+            return LocalizedEntry("Highest Parakeet accuracy · ANE", zh: "Parakeet 最高精度 · Neural Engine", es: "Máxima precisión Parakeet · ANE", fr: "Précision Parakeet maximale · ANE", de: "Höchste Parakeet-Genauigkeit · ANE", it: "Massima precisione Parakeet · ANE")
+        case .taglineParakeetV3:
+            return LocalizedEntry("Balanced speed & accuracy", zh: "速度与精度兼顾", es: "Equilibrio entre velocidad y precisión", fr: "Équilibre vitesse & précision", de: "Balance aus Tempo & Genauigkeit", it: "Equilibrio tra velocità e precisione")
+        case .taglineParakeetRedux:
+            return LocalizedEntry("Ultra-light 2-bit · Instant start", zh: "超轻量 2-bit · 秒开", es: "Ultraligero 2-bit · Arranque instantáneo", fr: "Ultra-léger 2-bit · Démarrage instantané", de: "Ultraleicht 2-Bit · Sofortstart", it: "Ultra-leggero 2-bit · Avvio istantaneo")
+        case .taglineParakeetV2:
+            return LocalizedEntry("Fast English-only accuracy", zh: "仅英文高速高精度", es: "Alta velocidad solo en inglés", fr: "Rapide et précis (anglais seul)", de: "Schnell & präzise (nur Englisch)", it: "Massima velocità solo inglese")
+        case .taglineSenseVoice:
+            return LocalizedEntry("Compact global multilingual CTC", zh: "支持中文及全球 50+ 语言的轻量模型", es: "Multilingüe compacto (Europa y Asia)", fr: "Multilingue compact (Europe & Asie)", de: "Kompakt & mehrsprachig (EU & Asien)", it: "Multilingua compatto (Europa + Asia)")
+        case .taglineCustomProfile:
+            return LocalizedEntry("Custom local runtime", zh: "自定义本地引擎", es: "Motor local personalizado", fr: "Moteur local personnalisé", de: "Eigene lokale Laufzeit", it: "Runtime locale personalizzato")
+        case .langsEuropean25:
+            return LocalizedEntry("25 European languages", zh: "25 种欧洲语言", es: "25 idiomas europeos", fr: "25 langues européennes", de: "25 europäische Sprachen", it: "25 lingue europee")
+        case .langsEnglishOnly:
+            return LocalizedEntry("English only", zh: "仅英文", es: "Solo inglés", fr: "Anglais uniquement", de: "Nur Englisch", it: "Solo inglese")
+        case .langsGlobal50Plus:
+            return LocalizedEntry("50+ languages (EU & Asia)", zh: "50+ 种语言（含中文/欧亚）", es: "Más de 50 idiomas (UE y Asia)", fr: "50+ langues (UE & Asie)", de: "50+ Sprachen (EU & Asien)", it: "50+ lingue (Europa e Asia)")
+        case .langsMultilingual99:
+            return LocalizedEntry("Multilingual (99 langs)", zh: "多语言（99 种）", es: "Multilingüe (99 idiomas)", fr: "Multilingue (99 langues)", de: "Mehrsprachig (99 Sprachen)", it: "Multilingua (99 lingue)")
+        case .modelParakeetV2Name:
+            return LocalizedEntry("Parakeet v2 (English)", zh: "Parakeet v2（仅英文）", es: "Parakeet v2 (Inglés)", fr: "Parakeet v2 (Anglais)", de: "Parakeet v2 (Englisch)", it: "Parakeet v2 (Inglese)")
+
+        // Menu Bar Context Menu
+        case .menuFreeMemory:
+            return LocalizedEntry("Free Memory (Unload Models)", zh: "释放内存（卸载模型）", es: "Liberar memoria (descargar modelos)", fr: "Libérer la mémoire (décharger)", de: "Speicher freigeben (Modelle entladen)", it: "Libera memoria (scarica modelli)")
+        case .menuStopReset:
+            return LocalizedEntry("Stop / Reset", zh: "停止 / 重置", es: "Detener / Reiniciar", fr: "Arrêter / Réinitialiser", de: "Stopp / Zurücksetzen", it: "Stop / Reset")
+        case .menuOpenHub:
+            return LocalizedEntry("Open Flow Hub…", zh: "打开 Flow Hub…", es: "Abrir Flow Hub…", fr: "Ouvrir Flow Hub…", de: "Flow Hub öffnen…", it: "Apri Flow Hub…")
+
+        // Dictionary, Aliases, Suggest & Flow Hub HTML
+        case .save:
+            return LocalizedEntry("Save", zh: "保存", es: "Guardar", fr: "Enregistrer", de: "Speichern", it: "Salva")
+        case .cancel:
+            return LocalizedEntry("Cancel", zh: "取消", es: "Cancelar", fr: "Annuler", de: "Abbrechen", it: "Annulla")
+        case .userDictionaryTitle:
+            return LocalizedEntry("User Dictionary", zh: "个人词典", es: "Diccionario personal", fr: "Dictionnaire personnel", de: "Eigenes Wörterbuch", it: "Dizionario personale")
+        case .userDictionaryMessage:
+            return LocalizedEntry(
+                "Words and proper names the recognizer should favor (one per line).",
+                zh: "希望识别器优先匹配的专有名词与术语（每行一个）。",
+                es: "Palabras y nombres propios que el reconocedor debe priorizar (uno por línea).",
+                fr: "Mots et noms propres à privilégier lors de la reconnaissance (un par ligne).",
+                de: "Wörter und Eigennamen, die bevorzugt erkannt werden sollen (eins pro Zeile).",
+                it: "Parole e nomi che il trascrittore deve riconoscere meglio (uno per riga)."
+            )
+        case .dictionaryUpdatedTitle:
+            return LocalizedEntry("Dictionary updated", zh: "词典已更新", es: "Diccionario actualizado", fr: "Dictionnaire mis à jour", de: "Wörterbuch aktualisiert", it: "Dizionario aggiornato")
+        case .dictionaryUpdatedBody:
+            return LocalizedEntry(
+                "{0} terms — active from next dictation.",
+                zh: "已保存 {0} 个词条 — 下次听写起生效。",
+                es: "{0} términos — activos desde el próximo dictado.",
+                fr: "{0} termes — actifs dès la prochaine dictée.",
+                de: "{0} Begriffe — ab dem nächsten Diktat aktiv.",
+                it: "{0} termini — attivi dalla prossima dettatura."
+            )
+        case .customAliasesTitle:
+            return LocalizedEntry("Custom Aliases", zh: "自定义替换规则", es: "Alias personalizados", fr: "Alias personnalisés", de: "Eigene Aliase", it: "Alias personali")
+        case .customAliasesMessage:
+            return LocalizedEntry(
+                "Automatic replacements (one per line: wrong = correct, e.g. claudio = Claude).",
+                zh: "自动纠错替换规则（每行一条：错误写法 = 正确写法，例如 claudio = Claude）。",
+                es: "Reemplazos automáticos (uno por línea: error = correcto, p. ej. claudio = Claude).",
+                fr: "Remplacements automatiques (un par ligne : erreur = correct, ex. claudio = Claude).",
+                de: "Automatische Ersetzungen (eins pro Zeile: falsch = richtig, z. B. claudio = Claude).",
+                it: "Correzioni automatiche (una per riga nel formato: errore = forma corretta, es. claudio = Claude)."
+            )
+        case .aliasesUpdatedTitle:
+            return LocalizedEntry("Aliases updated", zh: "替换规则已更新", es: "Alias actualizados", fr: "Alias mis à jour", de: "Aliase aktualisiert", it: "Alias aggiornati")
+        case .aliasesUpdatedBody:
+            return LocalizedEntry(
+                "{0} rules saved.",
+                zh: "已保存 {0} 条规则。",
+                es: "{0} reglas guardadas.",
+                fr: "{0} règles enregistrées.",
+                de: "{0} Regeln gespeichert.",
+                it: "{0} regole salvate."
+            )
+        case .noSuggestedTermsBody:
+            return LocalizedEntry(
+                "No recurring new terms found in history yet.",
+                zh: "历史记录中暂未发现新的高频专有词汇。",
+                es: "Aún no hay términos nuevos recurrentes en el historial.",
+                fr: "Aucun nouveau terme récurrent trouvé dans l'historique.",
+                de: "Noch keine neuen wiederkehrenden Begriffe im Verlauf gefunden.",
+                it: "Nessun nuovo termine ricorrente trovato nella cronologia."
+            )
+        case .suggestedTermsTitle:
+            return LocalizedEntry("Suggested Terms", zh: "推荐词条", es: "Términos sugeridos", fr: "Termes suggérés", de: "Vorgeschlagene Begriffe", it: "Termini suggeriti")
+        case .suggestedTermsMessage:
+            return LocalizedEntry(
+                "Recurring capitalized words across the last {0} dictations. Remove unwanted entries and press Save.",
+                zh: "以下为最近 {0} 条听写中高频出现的大写词汇，删除不需要的条目后点击保存。",
+                es: "Palabras en mayúscula frecuentes en los últimos {0} dictados. Quita las que no quieras y pulsa Guardar.",
+                fr: "Mots en majuscule fréquents sur les {0} dernières dictées. Retirez ceux à ignorer puis cliquez sur Enregistrer.",
+                de: "Wiederkehrende großgeschriebene Begriffe aus den letzten {0} Diktaten. Unerwünschte entfernen und Speichern klicken.",
+                it: "Parole maiuscole ricorrenti nelle ultime {0} dettature. Cancella quelle che non vuoi e premi Salva."
+            )
+        case .hubApproxWords:
+            return LocalizedEntry("approx words", zh: "约计字词", es: "palabras aprox.", fr: "mots env.", de: "Wörter (ca.)", it: "parole circa")
+        case .hubAvgTotal:
+            return LocalizedEntry("avg total", zh: "平均耗时", es: "media total", fr: "moy. totale", de: "Ø Gesamtzeit", it: "media totale")
+        case .hubTopApps:
+            return LocalizedEntry("Top apps", zh: "常用应用", es: "Apps más usadas", fr: "Apps principales", de: "Top-Apps", it: "App più usate")
+        case .hubRecent:
+            return LocalizedEntry("Recent", zh: "最近记录", es: "Recientes", fr: "Récentes", de: "Zuletzt", it: "Recenti")
+
+        // Notifications & Alerts
+        case .copiedTitle:
+            return LocalizedEntry("Copied", zh: "已复制", es: "Copiado", fr: "Copié", de: "Kopiert", it: "Copiato")
+        case .copiedBody:
+            return LocalizedEntry("Text copied to clipboard.", zh: "文本已复制到剪贴板。", es: "Texto copiado al portapapeles.", fr: "Texte copié dans le presse-papiers.", de: "Text in die Zwischenablage kopiert.", it: "Testo copiato negli appunti.")
+        case .modelErrorTitle:
+            return LocalizedEntry("Model error", zh: "模型错误", es: "Error del modelo", fr: "Erreur du modèle", de: "Modellfehler", it: "Errore modello")
+        case .flowBusyTitle:
+            return LocalizedEntry("Flow busy", zh: "Flow 正忙", es: "Flow ocupado", fr: "Flow occupé", de: "Flow beschäftigt", it: "Flow occupato")
+        case .waitBeforeSwitchBody:
+            return LocalizedEntry(
+                "Wait for the current dictation to finish before switching models.",
+                zh: "请等待当前听写完成后再切换模型。",
+                es: "Espera a que termine el dictado actual antes de cambiar de modelo.",
+                fr: "Attendez la fin de la dictée avant de changer de modèle.",
+                de: "Warte, bis das aktuelle Diktat beendet ist, bevor du das Modell wechselst.",
+                it: "Attendi la fine della dettatura prima di cambiare modello."
+            )
+        case .waitBeforeFreeMemBody:
+            return LocalizedEntry(
+                "Wait for the current dictation to finish before freeing memory.",
+                zh: "请等待当前听写完成后再释放内存。",
+                es: "Espera a que termine el dictado actual antes de liberar memoria.",
+                fr: "Attendez la fin de la dictée avant de libérer la mémoire.",
+                de: "Warte, bis das aktuelle Diktat beendet ist, bevor du Speicher freigibst.",
+                it: "Attendi la fine della dettatura prima di liberare memoria."
+            )
+        case .modelInUseTitle:
+            return LocalizedEntry("Model in use", zh: "模型正在使用中", es: "Modelo en uso", fr: "Modèle utilisé", de: "Modell in Verwendung", it: "Modello in uso")
+        case .modelInUseBody:
+            return LocalizedEntry(
+                "Switch to another model before deleting this one.",
+                zh: "请先切换到其他模型后再删除此模型。",
+                es: "Cambia a otro modelo antes de eliminar este.",
+                fr: "Passez à un autre modèle avant de supprimer celui-ci.",
+                de: "Wechsle zuerst zu einem anderen Modell, bevor du dieses löschst.",
+                it: "Passa a un altro modello prima di eliminare questo."
+            )
+        case .deleteFailedTitle:
+            return LocalizedEntry("Delete failed", zh: "删除失败", es: "Error al eliminar", fr: "Échec de suppression", de: "Löschen fehlgeschlagen", it: "Eliminazione non riuscita")
+        case .memoryFreedTitle:
+            return LocalizedEntry("Memory freed", zh: "内存已释放", es: "Memoria liberada", fr: "Mémoire libérée", de: "Speicher freigegeben", it: "Memoria liberata")
+        case .memoryFreedBody:
+            return LocalizedEntry(
+                "Models unloaded; they will reload on next dictation.",
+                zh: "模型已卸载，下次听写时将自动重新加载。",
+                es: "Modelos descargados; se recargarán en el próximo dictado.",
+                fr: "Modèles déchargés ; ils seront rechargés à la prochaine dictée.",
+                de: "Modelle entladen; sie werden beim nächsten Diktat neu geladen.",
+                it: "Modelli scaricati; verranno ricaricati alla prossima dettatura."
+            )
+        case .audioUnavailableTitle:
+            return LocalizedEntry("Audio unavailable", zh: "音频不可用", es: "Audio no disponible", fr: "Audio indisponible", de: "Audio nicht verfügbar", it: "Audio non disponibile")
+        case .audioUnavailableBody:
+            return LocalizedEntry(
+                "Unable to open the last recording.",
+                zh: "无法打开最近一条录音文件。",
+                es: "No se pudo abrir la última grabación.",
+                fr: "Impossible d'ouvrir le dernier enregistrement.",
+                de: "Die letzte Aufnahme konnte nicht geöffnet werden.",
+                it: "Impossibile aprire l'ultima registrazione."
+            )
+        case .fnKeyTitle:
+            return LocalizedEntry("Fn Key", zh: "Fn 键设置", es: "Tecla Fn", fr: "Touche Fn", de: "Fn-Taste", it: "Tasto Fn")
+        case .actionRequiredTitle:
+            return LocalizedEntry("Flow — Action required", zh: "Flow — 需要授权", es: "Flow — Acción requerida", fr: "Flow — Action requise", de: "Flow — Aktion erforderlich", it: "Flow — Azione richiesta")
+        case .actionRequiredPermissionsBody:
+            return LocalizedEntry(
+                "System Settings → Privacy & Security → enable Flow in Accessibility and Input Monitoring",
+                zh: "系统设置 → 隐私与安全性 → 在“辅助功能”和“输入监听”中启用 Flow",
+                es: "Ajustes del Sistema → Privacidad y seguridad → activa Flow en Accesibilidad y Monitorización de entrada",
+                fr: "Réglages Système → Confidentialité et sécurité → activez Flow dans Accessibilité et Surveillance de l'entrée",
+                de: "Systemeinstellungen → Datenschutz & Sicherheit → Flow unter „Bedienungshilfen“ und „Eingabeüberwachung“ aktivieren",
+                it: "Impostazioni di Sistema → Privacy e Sicurezza → abilita Flow in Accessibilità e Monitoraggio Input"
+            )
+        case .resetCompleteTitle:
+            return LocalizedEntry("Reset complete", zh: "重置完成", es: "Reinicio completado", fr: "Réinitialisation terminée", de: "Zurückgesetzt", it: "Reset completato")
+        case .readySentence:
+            return LocalizedEntry("Ready.", zh: "就绪。", es: "Listo.", fr: "Prêt.", de: "Bereit.", it: "Pronto.")
+        case .modelLoadingTitle:
+            return LocalizedEntry("Model loading", zh: "模型加载中", es: "Cargando modelo", fr: "Chargement du modèle", de: "Modell wird geladen", it: "Caricamento in corso")
+        case .modelLoadingBody:
+            return LocalizedEntry(
+                "The speech model is still loading — try again in a moment.",
+                zh: "语音模型仍在加载中 — 请稍后再试。",
+                es: "El modelo de voz sigue cargándose — inténtalo en un momento.",
+                fr: "Le modèle vocal est encore en chargement — réessayez dans un instant.",
+                de: "Das Sprachmodell lädt noch — versuche es gleich noch einmal.",
+                it: "Il modello si sta caricando — riprova tra un attimo."
+            )
+        case .noVoiceTitle:
+            return LocalizedEntry("No voice detected", zh: "未检测到人声", es: "No se detectó voz", fr: "Aucune voix détectée", de: "Keine Stimme erkannt", it: "Nessun audio vocale")
+        case .noVoiceBody:
+            return LocalizedEntry(
+                "No speech heard — recording discarded.",
+                zh: "未检测到语音输入 — 已丢弃本次录音。",
+                es: "No se escuchó voz — grabación descartada.",
+                fr: "Aucune voix entendue — enregistrement annulé.",
+                de: "Keine Sprache erkannt — Aufnahme verworfen.",
+                it: "Nessuna voce rilevata — registrazione scartata."
+            )
+        case .transcriptionErrorTitle:
+            return LocalizedEntry("Transcription error", zh: "转写出错", es: "Error de transcripción", fr: "Erreur de transcription", de: "Transkriptionsfehler", it: "Errore di trascrizione")
+        case .audioSavedInRecentSuffix:
+            return LocalizedEntry(
+                " Your audio is saved in Recent audio.",
+                zh: " 音频已保存在“最近音频”中。",
+                es: " El audio se guardó en Audios recientes.",
+                fr: " L'audio est conservé dans Audio récent.",
+                de: " Die Aufnahme wurde unter Letzte Aufnahmen gesichert.",
+                it: " L'audio è conservato in Audio recenti."
+            )
+        case .audioNotSavedTitle:
+            return LocalizedEntry("Audio not saved", zh: "音频未能保存", es: "Audio no guardado", fr: "Audio non enregistré", de: "Audio nicht gespeichert", it: "Audio non salvato")
+        case .audioNotSavedBody:
+            return LocalizedEntry(
+                "Could not save recovery audio on this Mac. Transcription is continuing.",
+                zh: "无法在此 Mac 上保存备份音频，但转写仍在继续。",
+                es: "No se pudo guardar el audio en este Mac. La transcripción continúa.",
+                fr: "Impossible de sauvegarder l'audio sur ce Mac. La transcription continue.",
+                de: "Aufnahme konnte auf diesem Mac nicht gesichert werden. Transkription läuft weiter.",
+                it: "Impossibile conservare l'audio sul Mac. La trascrizione continua."
+            )
+        case .emptyTranscriptionTitle:
+            return LocalizedEntry("Empty transcription", zh: "转写结果为空", es: "Transcripción vacía", fr: "Transcription vide", de: "Leere Transkription", it: "Trascrizione vuota")
+        case .emptyTranscriptionBody:
+            return LocalizedEntry("No speech recognized.", zh: "未识别出有效内容。", es: "No se reconoció texto.", fr: "Aucun texte reconnu.", de: "Kein Text erkannt.", it: "Nessun testo riconosciuto.")
+        case .emptyTranscriptionSavedBody:
+            return LocalizedEntry(
+                "No speech recognized. You can retranscribe the recording from Recent audio.",
+                zh: "未识别出有效内容。你可以从“最近音频”重新转写。",
+                es: "No se reconoció texto. Puedes retranscribirlo desde Audios recientes.",
+                fr: "Aucun texte reconnu. Vous pouvez relancer la transcription depuis Audio récent.",
+                de: "Kein Text erkannt. Du kannst die Aufnahme unter Letzte Aufnahmen neu transkribieren.",
+                it: "Nessun testo riconosciuto. Puoi ritrascrivere l'audio da Audio recenti."
+            )
+        case .unreliableTranscriptionTitle:
+            return LocalizedEntry("Unreliable transcription", zh: "识别结果不可靠", es: "Transcripción poco fiable", fr: "Transcription peu fiable", de: "Unzuverlässige Transkription", it: "Trascrizione non affidabile")
+        case .unreliableTranscriptionBody:
+            return LocalizedEntry("Recognition failed.", zh: "未能成功识别语音。", es: "No se pudo reconocer correctamente.", fr: "Échec de la reconnaissance.", de: "Erkennung fehlgeschlagen.", it: "Riconoscimento non riuscito.")
+        case .unreliableTranscriptionSavedBody:
+            return LocalizedEntry(
+                "Recognition failed. Your audio is saved in Recent audio.",
+                zh: "识别异常。录音已保存在“最近音频”中。",
+                es: "No se pudo reconocer. El audio está guardado en Audios recientes.",
+                fr: "Échec de la reconnaissance. L'audio est conservé dans Audio récent.",
+                de: "Erkennung fehlgeschlagen. Die Aufnahme ist unter Letzte Aufnahmen gesichert.",
+                it: "Riconoscimento non riuscito. L'audio è conservato in Audio recenti."
+            )
+        case .pasteUnconfirmedTitle:
+            return LocalizedEntry("Paste not confirmed", zh: "未能确认粘贴结果", es: "Pegado no confirmado", fr: "Collage non confirmé", de: "Einfügen nicht bestätigt", it: "Incolla non confermato")
+        case .pasteUnconfirmedBody:
+            return LocalizedEntry(
+                "Text kept on clipboard — press ⌘V to paste.",
+                zh: "文本已保留在剪贴板中 — 按 ⌘V 即可粘贴。",
+                es: "Texto en el portapapeles — pulsa ⌘V para pegar.",
+                fr: "Texte conservé dans le presse-papiers — appuyez sur ⌘V pour coller.",
+                de: "Text in der Zwischenablage — mit ⌘V einfügen.",
+                it: "Testo negli appunti — premi ⌘V per incollare."
+            )
+        case .audioRetranscribedTitle:
+            return LocalizedEntry("Audio retranscribed", zh: "音频已重新转写", es: "Audio retranscrito", fr: "Audio retranscrit", de: "Aufnahme neu transkribiert", it: "Audio ritrascritto")
+        case .audioRetranscribedBody:
+            return LocalizedEntry(
+                "Full text copied to clipboard and saved to history.",
+                zh: "完整文本已复制到剪贴板并存入历史记录。",
+                es: "Texto completo copiado al portapapeles y guardado en el historial.",
+                fr: "Texte complet copié dans le presse-papiers et enregistré.",
+                de: "Vollständiger Text in die Zwischenablage kopiert und im Verlauf gespeichert.",
+                it: "Il testo completo è negli appunti e nella cronologia."
+            )
+        }
+    }
+}
