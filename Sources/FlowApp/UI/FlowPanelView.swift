@@ -5,6 +5,7 @@ struct FlowPanelView: View {
     @Bindable var model: FlowUIModel
 
     @State private var showSettings = false
+    @State private var showModels = false
     @State private var showHistory = false
 
     private var look: (color: Color, symbol: String, label: String) { FlowTheme.look(for: model.state) }
@@ -16,6 +17,7 @@ struct FlowPanelView: View {
             stage
             tiles
             historySection
+            modelsSection
             settingsSection
             footer
         }
@@ -59,7 +61,7 @@ struct FlowPanelView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
-            .help("Apri Flow Hub")
+            .help(L10n.t("Open Flow Hub", it: "Apri Flow Hub"))
         }
     }
 
@@ -67,7 +69,7 @@ struct FlowPanelView: View {
         Button { model.openPermissions() } label: {
             HStack(spacing: 8) {
                 Image(systemName: "lock.trianglebadge.exclamationmark.fill")
-                Text("Concedi Accessibilita' e Input Monitoring")
+                Text(L10n.t("Grant Accessibility & Input Monitoring", it: "Concedi Accessibilita' e Input Monitoring"))
                     .font(.system(size: 11, weight: .medium))
                 Spacer()
                 Image(systemName: "arrow.up.forward.app").font(.system(size: 10))
@@ -135,9 +137,10 @@ struct FlowPanelView: View {
 
     private var hint: String {
         switch model.state {
-        case .loading: "Il modello si sta caricando"
-        case .recording, .handsFree, .transcribing: "Premi Esc per annullare"
-        default: "Fn premuto = detta · doppio Fn = mani libere"
+        case .loading: L10n.t("Loading speech model…", it: "Il modello si sta caricando")
+        case .recording, .handsFree, .transcribing: L10n.t("Press Esc to cancel", it: "Premi Esc per annullare")
+        default: L10n.t("Hold Fn to dictate · Double-tap Fn for hands-free",
+                        it: "Fn premuto = detta · doppio Fn = mani libere")
         }
     }
 
@@ -145,14 +148,14 @@ struct FlowPanelView: View {
 
     private var tiles: some View {
         HStack(spacing: 10) {
-            InfoTile(icon: "text.quote", label: "dettature",
+            InfoTile(icon: "text.quote", label: L10n.t("dictations", it: "dettature"),
                      value: "\(model.stats.count)", tint: FlowTheme.accent)
-            InfoTile(icon: "textformat.abc", label: "parole",
+            InfoTile(icon: "textformat.abc", label: L10n.t("words", it: "parole"),
                      value: model.stats.words > 999
                         ? String(format: "%.1fk", Double(model.stats.words) / 1000)
                         : "\(model.stats.words)",
                      tint: FlowTheme.think)
-            InfoTile(icon: "timer", label: "media",
+            InfoTile(icon: "timer", label: L10n.t("avg", it: "media"),
                      value: String(format: "%.1fs", model.stats.avg), tint: FlowTheme.ready)
         }
     }
@@ -161,7 +164,7 @@ struct FlowPanelView: View {
 
     private var historySection: some View {
         VStack(alignment: .leading, spacing: 7) {
-            SectionHeader(title: "Ultime dettature",
+            SectionHeader(title: L10n.t("Recent Dictations", it: "Ultime dettature"),
                           expanded: showHistory,
                           trailing: model.history.isEmpty ? nil : "\(model.history.count)") {
                 withAnimation(.snappy(duration: 0.26)) { showHistory.toggle() }
@@ -179,7 +182,7 @@ struct FlowPanelView: View {
                                 .lineLimit(1)
                                 .foregroundStyle(.primary)
                             Spacer(minLength: 0)
-                            Text("incolla")
+                            Text(L10n.t("paste", it: "incolla"))
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(.tertiary)
                         }
@@ -199,27 +202,29 @@ struct FlowPanelView: View {
                                 .fill(.quaternary.opacity(0.3)))
                     }
                     .buttonStyle(.plain)
-                    .help("Copia negli appunti")
+                    .help(L10n.t("Copy to clipboard", it: "Copia negli appunti"))
                 }
             } else {
-                Text("Nessuna dettatura ancora")
+                Text(L10n.t("No dictations yet", it: "Nessuna dettatura ancora"))
                     .font(.system(size: 10.5)).foregroundStyle(.tertiary)
             }
 
             if model.hasRecoveryAudio {
                 HStack(spacing: 12) {
                     Button { model.retranscribeLastAudio() } label: {
-                        Label("Ritrascrivi ultimo audio", systemImage: "arrow.clockwise")
+                        Label(L10n.t("Retranscribe last audio", it: "Ritrascrivi ultimo audio"),
+                              systemImage: "arrow.clockwise")
                     }
                     .disabled(model.state.isLive || model.state.isBusy)
                     Button { model.openRecoveryAudio() } label: {
-                        Label("Audio recenti", systemImage: "waveform")
+                        Label(L10n.t("Recent audio", it: "Audio recenti"), systemImage: "waveform")
                     }
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 10))
                 .foregroundStyle(FlowTheme.accent)
-                Text("Ultimi 5 audio conservati solo su questo Mac")
+                Text(L10n.t("Last 5 recordings kept privately on this Mac",
+                            it: "Ultimi 5 audio conservati solo su questo Mac"))
                     .font(.system(size: 9)).foregroundStyle(.tertiary)
             }
 
@@ -229,7 +234,7 @@ struct FlowPanelView: View {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 10))
                             .foregroundStyle(.tertiary)
-                        TextField("Cerca nella cronologia…", text: $model.searchQuery)
+                        TextField(L10n.t("Search history…", it: "Cerca nella cronologia…"), text: $model.searchQuery)
                             .textFieldStyle(.plain)
                             .font(.system(size: 11))
                         if !model.searchQuery.isEmpty {
@@ -269,7 +274,7 @@ struct FlowPanelView: View {
                                             .padding(4)
                                     }
                                     .buttonStyle(.plain)
-                                    .help("Copia")
+                                    .help(L10n.t("Copy", it: "Copia"))
                                 }
                             }
                         }
@@ -279,7 +284,7 @@ struct FlowPanelView: View {
                     if model.history.count > 1 && !model.isSearching {
                         HStack {
                             Spacer()
-                            Button("Svuota cronologia") { model.clearHistory() }
+                            Button(L10n.t("Clear history", it: "Svuota cronologia")) { model.clearHistory() }
                                 .buttonStyle(.plain)
                                 .font(.system(size: 10))
                                 .foregroundStyle(.tertiary)
@@ -292,44 +297,45 @@ struct FlowPanelView: View {
         }
     }
 
+    // MARK: - Modelli
+
+    private var modelsSection: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            SectionHeader(title: L10n.t("Models", it: "Modelli"),
+                          expanded: showModels,
+                          trailing: model.asrDisplayName) {
+                if !showModels { model.refreshModels() }
+                withAnimation(.snappy(duration: 0.26)) { showModels.toggle() }
+            }
+
+            if showModels {
+                ModelSelectorView(model: model)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+
     // MARK: - Impostazioni
 
     private var settingsSection: some View {
         VStack(alignment: .leading, spacing: 9) {
-            SectionHeader(title: "Impostazioni", expanded: showSettings, trailing: nil) {
+            SectionHeader(title: L10n.t("Settings", it: "Impostazioni"), expanded: showSettings, trailing: nil) {
                 withAnimation(.snappy(duration: 0.26)) { showSettings.toggle() }
             }
 
             if showSettings {
                 VStack(alignment: .leading, spacing: 11) {
-                    if model.hasWorkerProfile {
-                        labeled("Motore trascrizione") {
-                            Chip(label: "Whisper 6-bit",
-                                 selected: model.selectedAsrEngine == "profile") {
-                                model.switchAsrEngine("profile")
-                            }
-                            .disabled(model.isSwitchingEngine || model.state.isLive || model.state.isBusy)
-
-                            Chip(label: "Parakeet Ultra",
-                                 selected: model.selectedAsrEngine == "ultra") {
-                                model.switchAsrEngine("ultra")
-                            }
-                            .disabled(model.isSwitchingEngine || model.state.isLive || model.state.isBusy)
-                        }
-                    } else {
-                        Text("Trascrizione: \(model.asrDisplayName)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    labeled("Rifinitura punteggiatura") {
+                    labeled(L10n.t("Punctuation cleanup", it: "Rifinitura punteggiatura")) {
                         ForEach(AI_BACKENDS, id: \.0) { id, label in
                             Chip(label: label.components(separatedBy: "  ·  ").first ?? label,
                                  selected: model.aiBackend == id) { model.setBackend(id) }
                         }
                     }
-                    Text("FullStop inserisce la punteggiatura in locale senza riscrivere le parole.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Text(L10n.t(
+                        "FullStop inserts local punctuation without rewriting your words.",
+                        it: "FullStop inserisce la punteggiatura in locale senza riscrivere le parole."
+                    ))
+                    .font(.caption).foregroundStyle(.secondary)
 
                     VStack(spacing: 6) {
                         ForEach(FlowPanelView.switches, id: \.key) { row in
@@ -341,53 +347,77 @@ struct FlowPanelView: View {
 
                     HStack(spacing: 6) {
                         Button { model.editDictionary() } label: {
-                            Label("Dizionario", systemImage: "character.book.closed")
+                            Label(L10n.t("Dictionary", it: "Dizionario"), systemImage: "character.book.closed")
                                 .font(.system(size: 10.5, weight: .medium))
                         }
                         .buttonStyle(SoftButtonStyle(tint: FlowTheme.think))
                         Button { model.editAliases() } label: {
-                            Label("Alias", systemImage: "arrow.left.arrow.right")
+                            Label(L10n.t("Aliases", it: "Alias"), systemImage: "arrow.left.arrow.right")
                                 .font(.system(size: 10.5, weight: .medium))
                         }
                         .buttonStyle(SoftButtonStyle(tint: FlowTheme.think))
                         Button { model.suggestDictionary() } label: {
-                            Label("Suggerisci", systemImage: "wand.and.stars")
+                            Label(L10n.t("Suggest", it: "Suggerisci"), systemImage: "wand.and.stars")
                                 .font(.system(size: 10.5, weight: .medium))
                         }
                         .buttonStyle(SoftButtonStyle(tint: FlowTheme.think))
                     }
 
-                    Button { model.openKeyboardSettings() } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "globe")
-                                .font(.system(size: 10))
-                            Text("Tasto Fn apre le emoji? Apri Impostazioni Tastiera…")
-                                .font(.system(size: 10))
+                    HStack(spacing: 10) {
+                        Button { model.openKeyboardSettings() } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "globe")
+                                    .font(.system(size: 10))
+                                Text(L10n.t("Fn key opening Emoji? Keyboard Settings…",
+                                            it: "Tasto Fn apre le emoji? Impostazioni Tastiera…"))
+                                    .font(.system(size: 10))
+                            }
+                            .foregroundStyle(.secondary)
                         }
-                        .foregroundStyle(.secondary)
+                        .buttonStyle(.plain)
+
+                        Spacer(minLength: 0)
+
+                        Button { model.openOnboarding() } label: {
+                            Text(L10n.t("Setup Guide…", it: "Guida…"))
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(FlowTheme.accent)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
     }
 
-    static let switches: [(key: String, title: String, subtitle: String?)] = [
-        ("incremental_long_dictation", "Trascrizione incrementale", "riduce l'attesa sulle dettature >30s"),
-        ("instant_paste", "Incolla immediato", "per rifinitura asincrona"),
-        ("merge_bursts", "Unisci dettature vicine", "punteggiatura continua entro 25s"),
-        ("live_preview", "Anteprima dal vivo", nil),
-        ("remove_fillers", "Togli intercalari", nil),
-        ("verbal_commands", "Comandi vocali", nil),
-        ("snippet_expansion", "Espandi snippet", nil),
-        ("sound_feedback", "Suoni", nil),
-        ("show_hud", "Mostra HUD", nil),
-        ("verify_paste", "Verifica l'incolla", nil),
-        ("keep_cleanup_warm", "Modello di rifinitura caldo", "piu' veloce, piu' RAM"),
-        ("free_model_idle", "Libera il modello da fermo", "meno RAM"),
-        ("launch_at_login", "Avvia al login", nil),
-    ]
+    static var switches: [(key: String, title: String, subtitle: String?)] {
+        [
+            ("incremental_long_dictation",
+             L10n.t("Incremental transcription", it: "Trascrizione incrementale"),
+             L10n.t("cuts wait on dictations >30s", it: "riduce l'attesa sulle dettature >30s")),
+            ("instant_paste",
+             L10n.t("Instant paste", it: "Incolla immediato"),
+             L10n.t("before async cleanup polish", it: "per rifinitura asincrona")),
+            ("merge_bursts",
+             L10n.t("Merge nearby dictations", it: "Unisci dettature vicine"),
+             L10n.t("keeps context within 25s", it: "punteggiatura continua entro 25s")),
+            ("live_preview", L10n.t("Live preview", it: "Anteprima dal vivo"), nil),
+            ("remove_fillers", L10n.t("Remove filler words", it: "Togli intercalari"), nil),
+            ("verbal_commands", L10n.t("Verbal commands", it: "Comandi vocali"), nil),
+            ("snippet_expansion", L10n.t("Expand snippets", it: "Espandi snippet"), nil),
+            ("sound_feedback", L10n.t("Sound effects", it: "Suoni"), nil),
+            ("show_hud", L10n.t("Show floating HUD", it: "Mostra HUD"), nil),
+            ("verify_paste", L10n.t("Verify paste landed", it: "Verifica l'incolla"), nil),
+            ("keep_cleanup_warm",
+             L10n.t("Keep cleanup model warm", it: "Modello di rifinitura caldo"),
+             L10n.t("faster, uses extra RAM", it: "più veloce, più RAM")),
+            ("free_model_idle",
+             L10n.t("Unload model when idle", it: "Libera il modello da fermo"),
+             L10n.t("saves RAM automatically", it: "meno RAM")),
+            ("launch_at_login", L10n.t("Launch at login", it: "Avvia al login"), nil),
+        ]
+    }
 
     private func labeled<C: View>(_ title: String, @ViewBuilder content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -403,7 +433,7 @@ struct FlowPanelView: View {
     private var footer: some View {
         HStack(spacing: 7) {
             Button { model.pasteLast() } label: {
-                Label("Incolla ultimo", systemImage: "arrow.down.doc")
+                Label(L10n.t("Paste Last", it: "Incolla ultimo"), systemImage: "arrow.down.doc")
                     .font(.system(size: 11, weight: .medium))
             }
             .buttonStyle(SoftButtonStyle(tint: FlowTheme.accent, prominent: true))
@@ -413,7 +443,7 @@ struct FlowPanelView: View {
                 Image(systemName: "memorychip").font(.system(size: 11, weight: .semibold))
             }
             .buttonStyle(SoftButtonStyle(tint: .secondary))
-            .help("Libera memoria (scarica i modelli)")
+            .help(L10n.t("Free memory (unload models)", it: "Libera memoria (scarica i modelli)"))
 
             Button { model.reset() } label: {
                 Image(systemName: "stop.circle").font(.system(size: 11, weight: .semibold))
@@ -427,19 +457,19 @@ struct FlowPanelView: View {
                 Image(systemName: "cup.and.saucer").font(.system(size: 11, weight: .semibold))
             }
             .buttonStyle(SoftButtonStyle(tint: .secondary))
-            .help("Offri un caffe' su Ko-fi")
+            .help(L10n.t("Buy a coffee on Ko-fi", it: "Offri un caffe' su Ko-fi"))
 
             Button { model.restart() } label: {
                 Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold))
             }
             .buttonStyle(SoftButtonStyle(tint: .secondary))
-            .help("Riavvia Flow")
+            .help(L10n.t("Restart Flow", it: "Riavvia Flow"))
 
             Button { model.quit() } label: {
                 Image(systemName: "power").font(.system(size: 11, weight: .semibold))
             }
             .buttonStyle(SoftButtonStyle(tint: .secondary))
-            .help("Esci")
+            .help(L10n.t("Quit", it: "Esci"))
         }
     }
 }

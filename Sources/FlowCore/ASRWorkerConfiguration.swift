@@ -1,4 +1,5 @@
 import Foundation
+@preconcurrency import FluidAudio
 
 /// An optional local ASR runtime. The profile contains installation paths and
 /// stays outside the repository, next to Flow's other private settings.
@@ -48,9 +49,12 @@ public struct ASRWorkerConfiguration: @unchecked Sendable {
 }
 
 public enum TranscriberConfiguration: @unchecked Sendable {
-    case ultra
+    case parakeet(AsrModelVersion)
+    case senseVoice
     case worker(ASRWorkerConfiguration)
     case invalid(String)
+
+    public static var ultra: TranscriberConfiguration { .parakeet(.ultra) }
 
     public static var profileURL: URL {
         FlowConfig.flowDir.appendingPathComponent("asr-profile.json")
@@ -60,14 +64,37 @@ public enum TranscriberConfiguration: @unchecked Sendable {
         FileManager.default.fileExists(atPath: profileURL.path)
     }
 
-    public static func configured(preferredEngine: String = "profile") -> TranscriberConfiguration {
-        if preferredEngine.lowercased() == "ultra" {
-            return .ultra
+    public static func configured(
+        preferredEngine: String = FlowModelID.customProfile.rawValue,
+        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
+    ) -> TranscriberConfiguration {
+        let normalized = preferredEngine.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch normalized {
+        case FlowModelID.parakeetRedux.rawValue:
+            return .parakeet(.redux)
+        case FlowModelID.parakeetV3.rawValue:
+            return .parakeet(.v3)
+        case FlowModelID.parakeetUltra.rawValue, "ultra":
+            return .parakeet(.ultra)
+        case FlowModelID.parakeetV2.rawValue:
+            return .parakeet(.v2)
+        case FlowModelID.senseVoice.rawValue:
+            return .senseVoice
+        default:
+            let url = profileURL
+            if FileManager.default.fileExists(atPath: url.path) {
+                do { return .worker(try ASRWorkerConfiguration(url: url)) }
+                catch { return .invalid(error.localizedDescription) }
+            }
+            let recommended = FlowModelCatalog.recommendedDefaultModelID(
+                physicalMemoryBytes: physicalMemoryBytes,
+                hasWorkerProfile: false
+            )
+            if let version = recommended.asrModelVersion {
+                return .parakeet(version)
+            }
+            return .parakeet(.ultra)
         }
-        let url = profileURL
-        guard FileManager.default.fileExists(atPath: url.path) else { return .ultra }
-        do { return .worker(try ASRWorkerConfiguration(url: url)) }
-        catch { return .invalid(error.localizedDescription) }
     }
 }
 

@@ -1,7 +1,7 @@
 import Foundation
 @preconcurrency import FluidAudio
 
-/// Serialized local ASR. Ultra remains the default without a worker profile.
+/// Serialized local ASR across built-in FluidAudio CoreML models and optional MLX workers.
 public final class Transcriber: @unchecked Sendable {
     public static let modelRepository = "FluidInference/parakeet-ultra-coreml"
     public static let modelRevision = "95eaa59a39d4394f047a4dc5cce480388a60d1b6"
@@ -9,57 +9,130 @@ public final class Transcriber: @unchecked Sendable {
     public let modelLabel: String
     public let displayName: String
     public let selectionID: String
+    public let modelID: FlowModelID?
     public let isOnDemand: Bool
-    public var backendLabel: String { isOnDemand ? "mlx-whisper" : "fluidaudio-coreml" }
-    public var supportsLivePreview: Bool { !isOnDemand }
+    public let backendLabel: String
+    public let supportsLivePreview: Bool
     public let idleUnloadSeconds: Double
     private let configuration: TranscriberConfiguration
     private let dictionary: @Sendable () -> [String]
 
     private enum LoadedModel: @unchecked Sendable {
-        case ultra(AsrManager, Int)
+        case parakeet(AsrManager, Int)
+        case senseVoice(SenseVoiceManager)
         case worker(ASRWorkerProcess)
     }
 
     private let session: ModelSession<LoadedModel>
     private let workerState: ASRWorkerState
 
-    public init(configuration: TranscriberConfiguration = .ultra,
-                dictionary: @escaping @Sendable () -> [String] = { FlowConfig().userDictionary }) {
-        self.configuration = configuration; self.dictionary = dictionary
-        let state = ASRWorkerState(); self.workerState = state
+    public init(
+        configuration: TranscriberConfiguration = .ultra,
+        dictionary: @escaping @Sendable () -> [String] = { FlowConfig().userDictionary },
+        onDownloadProgress: (@Sendable (Double, String) -> Void)? = nil
+    ) {
+        self.configuration = configuration
+        self.dictionary = dictionary
+        let state = ASRWorkerState()
+        self.workerState = state
+
         switch configuration {
-        case .ultra:
-            modelLabel = Self.selectedModelLabel; displayName = "Parakeet Ultra"
-            selectionID = "ultra"; isOnDemand = false; idleUnloadSeconds = 900
+        case .parakeet(let version):
+            switch version {
+            case .redux:
+                modelLabel = "FluidInference/parakeet-redux-coreml"
+                displayName = "Parakeet Redux"
+                selectionID = FlowModelID.parakeetRedux.rawValue
+                modelID = .parakeetRedux
+            case .v3:
+                modelLabel = "FluidInference/parakeet-tdt-0.6b-v3-coreml"
+                displayName = "Parakeet v3"
+                selectionID = FlowModelID.parakeetV3.rawValue
+                modelID = .parakeetV3
+            case .ultra:
+                modelLabel = Self.selectedModelLabel
+                displayName = "Parakeet Ultra"
+                selectionID = FlowModelID.parakeetUltra.rawValue
+                modelID = .parakeetUltra
+            case .v2:
+                modelLabel = "FluidInference/parakeet-tdt-0.6b-v2-coreml"
+                displayName = "Parakeet v2 (EN)"
+                selectionID = FlowModelID.parakeetV2.rawValue
+                modelID = .parakeetV2
+            case .tdtCtc110m:
+                modelLabel = "FluidInference/parakeet-tdt-ctc-110m-coreml"
+                displayName = "Parakeet 110M"
+                selectionID = "parakeet-110m"
+                modelID = nil
+            case .tdtJa:
+                modelLabel = "FluidInference/parakeet-0.6b-ja-coreml"
+                displayName = "Parakeet JA"
+                selectionID = "parakeet-ja"
+                modelID = nil
+            }
+            isOnDemand = false
+            backendLabel = "fluidaudio-coreml"
+            supportsLivePreview = true
+            idleUnloadSeconds = 900
+
+        case .senseVoice:
+            modelLabel = "FluidInference/sensevoice-small-coreml"
+            displayName = "SenseVoice Small"
+            selectionID = FlowModelID.senseVoice.rawValue
+            modelID = .senseVoice
+            isOnDemand = false
+            backendLabel = "fluidaudio-sensevoice"
+            supportsLivePreview = false
+            idleUnloadSeconds = 900
+
         case .worker(let profile):
-            modelLabel = profile.modelLabel; displayName = profile.displayName
-            selectionID = profile.selectionID; isOnDemand = true; idleUnloadSeconds = profile.idleUnloadSeconds
+            modelLabel = profile.modelLabel
+            displayName = profile.displayName
+            selectionID = profile.selectionID
+            modelID = .customProfile
+            isOnDemand = true
+            backendLabel = "mlx-whisper"
+            supportsLivePreview = false
+            idleUnloadSeconds = profile.idleUnloadSeconds
+
         case .invalid:
-            modelLabel = "invalid-local-asr-profile"; displayName = "Modello locale"
-            selectionID = "invalid"; isOnDemand = true; idleUnloadSeconds = 30
+            modelLabel = "invalid-local-asr-profile"
+            displayName = "Modello locale"
+            selectionID = "invalid"
+            modelID = nil
+            isOnDemand = true
+            backendLabel = "mlx-whisper"
+            supportsLivePreview = false
+            idleUnloadSeconds = 30
         }
+
+        let handler = FlowModelCatalog.makeProgressHandler(onDownloadProgress)
         session = ModelSession<LoadedModel>(load: {
             switch configuration {
-            case .ultra:
-                var revisionOverrides = ModelRegistry.revisionOverrides
-                revisionOverrides[Transcriber.modelRepository] = Transcriber.modelRevision
-                ModelRegistry.revisionOverrides = revisionOverrides
-                let models = try await AsrModels.downloadAndLoad(version: .ultra)
+            case .parakeet(let version):
+                if version == .ultra {
+                    FlowModelCatalog.applyUltraRevisionOverride()
+                }
+                let models = try await AsrModels.downloadAndLoad(version: version, progressHandler: handler)
                 let manager = AsrManager(config: .default)
                 try await manager.loadModels(models)
-                return .ultra(manager, await manager.decoderLayerCount)
+                return .parakeet(manager, await manager.decoderLayerCount)
+            case .senseVoice:
+                let manager = try await SenseVoiceManager.load(precision: .int8, progressHandler: handler)
+                return .senseVoice(manager)
             case .worker(let profile):
                 let worker = ASRWorkerProcess(configuration: profile)
                 state.set(worker)
                 do { try await worker.start() }
                 catch { state.set(nil); throw error }
                 return .worker(worker)
-            case .invalid(let error): throw ASRWorkerError.reported(error)
+            case .invalid(let error):
+                throw ASRWorkerError.reported(error)
             }
         }, dispose: { resource in
             switch resource {
-            case .ultra(let manager, _): await manager.cleanup()
+            case .parakeet(let manager, _): await manager.cleanup()
+            case .senseVoice: break
             case .worker(let worker): await worker.shutdown(); state.set(nil)
             }
         })
@@ -73,7 +146,7 @@ public final class Transcriber: @unchecked Sendable {
         switch configuration {
         case .worker(let profile): try profile.validateInstallation()
         case .invalid(let error): throw ASRWorkerError.reported(error)
-        case .ultra: break
+        case .parakeet, .senseVoice: break
         }
     }
 
@@ -130,12 +203,39 @@ public final class Transcriber: @unchecked Sendable {
                 }
                 let t0 = DictationTiming.now
                 switch loaded {
-                case .ultra(let manager, let decoderLayers):
+                case .parakeet(let manager, let decoderLayers):
                     let lang = language.flatMap { Language(rawValue: $0.lowercased()) }
                     var state = TdtDecoderState.make(decoderLayers: decoderLayers)
                     let result = try await manager.transcribe(samples, decoderState: &state, language: lang)
                     let finished = DictationTiming.now
                     return Result(text: result.text, detectedLanguage: nil,
+                                  transcribeS: finished - t0, loadS: loadS,
+                                  recognitionStartedAt: t0, recognitionCompleteAt: finished)
+                case .senseVoice(let manager):
+                    let maxChunkSamples = 90 * FlowAudio.sampleRate
+                    var chunksTexts: [String] = []
+                    var firstLanguage: String? = nil
+                    var offset = 0
+                    while offset < samples.count {
+                        let end = min(offset + maxChunkSamples, samples.count)
+                        let slice = offset == 0 && end == samples.count ? samples : Array(samples[offset..<end])
+                        let detailed = try await manager.transcribeDetailed(audio: slice)
+                        if !detailed.text.isEmpty {
+                            chunksTexts.append(detailed.text)
+                        }
+                        if firstLanguage == nil,
+                           let lang = detailed.language?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                           !lang.isEmpty,
+                           lang != "nospeech" {
+                            firstLanguage = lang
+                        }
+                        offset = end
+                    }
+                    let combined = chunksTexts.count <= 1
+                        ? (chunksTexts.first ?? "")
+                        : ChunkSplitter.stitchTranscripts(chunksTexts)
+                    let finished = DictationTiming.now
+                    return Result(text: combined, detectedLanguage: firstLanguage,
                                   transcribeS: finished - t0, loadS: loadS,
                                   recognitionStartedAt: t0, recognitionCompleteAt: finished)
                 case .worker(let worker):

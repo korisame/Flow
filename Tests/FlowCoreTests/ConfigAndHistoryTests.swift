@@ -50,7 +50,7 @@ final class ConfigAndHistoryTests: XCTestCase {
         XCTAssertEqual(migrated.aiBackend, "local")
         XCTAssertEqual(migrated.string("backend"), "fluidaudio")
         XCTAssertEqual(migrated.string("model"), Transcriber.selectedModelLabel)
-        XCTAssertEqual(migrated.preferredAsrEngine, "ultra")
+        XCTAssertEqual(migrated.preferredAsrEngine, FlowModelID.parakeetUltra.rawValue)
         XCTAssertFalse(migrated.incrementalLongDictation)
         XCTAssertEqual(migrated.userDictionary, ["FlowSwift"])
         XCTAssertEqual(migrated.userAliases, ["claudio": "Claude"])

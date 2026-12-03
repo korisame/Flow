@@ -15,12 +15,12 @@ enum FlowTheme {
     /// Colore e simbolo per ogni stato della pipeline.
     static func look(for state: FlowState) -> (color: Color, symbol: String, label: String) {
         switch state {
-        case .loading:  (warn, "circle.dotted", "Caricamento modello")
-        case .idle:     (ready, "mic.fill", "Pronto")
-        case .recording:(live, "mic.fill", "In ascolto")
-        case .handsFree:(live, "infinity", "Mani libere")
-        case .transcribing: (think, "waveform", "Trascrizione")
-        case .cleaning: (accent, "sparkles", "Rifinitura")
+        case .loading:      (warn, "circle.dotted", L10n.t("Loading model", it: "Caricamento modello"))
+        case .idle:         (ready, "mic.fill", L10n.t("Ready", it: "Pronto"))
+        case .recording:    (live, "mic.fill", L10n.t("Listening", it: "In ascolto"))
+        case .handsFree:    (live, "infinity", L10n.t("Hands-free", it: "Mani libere"))
+        case .transcribing: (think, "waveform", L10n.t("Transcribing", it: "Trascrizione"))
+        case .cleaning:     (accent, "sparkles", L10n.t("Polishing", it: "Rifinitura"))
         }
     }
 

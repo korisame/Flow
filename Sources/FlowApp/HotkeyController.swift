@@ -44,6 +44,7 @@ final class HotkeyController: @unchecked Sendable {
         var isPipelineBusy: @Sendable () -> Bool
         var isTranscriberLoaded: @Sendable () -> Bool
         var isDebugLoggingEnabled: @Sendable () -> Bool
+        var onTapStatusChanged: @Sendable (_ enabled: Bool) -> Void = { _ in }
     }
 
     private static let hotkeyFlag: UInt64 = 0x800000 // kCGEventFlagMaskSecondaryFn
@@ -122,6 +123,7 @@ final class HotkeyController: @unchecked Sendable {
             )
         }
         guard let tap = candidate else {
+            callbacks.onTapStatusChanged(false)
             let notifyNeeded = tapLock.withLock { () -> Bool in
                 guard !tapPermissionNotified else { return false }
                 tapPermissionNotified = true
@@ -129,9 +131,13 @@ final class HotkeyController: @unchecked Sendable {
             }
             if notifyNeeded {
                 flowLog("[tap] CGEventTap creation FAILED (permissions?)")
-                callbacks.onStatusLine("⚠️  Concedi Accessibilità e Monitoraggio Input — clicca per aprire Impostazioni")
-                callbacks.onNotify("Flow — Azione richiesta",
-                                   "Impostazioni di Sistema → Privacy e Sicurezza → abilita Flow in Accessibilità e Monitoraggio Input")
+                callbacks.onStatusLine(L10n.t("⚠️  Grant Accessibility & Input Monitoring — click here",
+                                              it: "⚠️  Concedi Accessibilità e Monitoraggio Input — clicca per aprire Impostazioni"))
+                callbacks.onNotify(
+                    L10n.t("Flow — Action required", it: "Flow — Azione richiesta"),
+                    L10n.t("System Settings → Privacy & Security → enable Flow in Accessibility and Input Monitoring",
+                           it: "Impostazioni di Sistema → Privacy e Sicurezza → abilita Flow in Accessibilità e Monitoraggio Input")
+                )
             }
             return false
         }
@@ -146,14 +152,18 @@ final class HotkeyController: @unchecked Sendable {
         }
         if clearNotice {
             let ready = callbacks.currentModelReady()
-            callbacks.onStatusLine(ready ? "\(callbacks.currentDisplayName()) · pronto" : "Caricamento modello…")
+            callbacks.onStatusLine(ready
+                ? "\(callbacks.currentDisplayName()) · " + L10n.t("ready", it: "pronto")
+                : L10n.t("Loading model…", it: "Caricamento modello…"))
         }
 
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
+        callbacks.onTapStatusChanged(true)
         flowLog("[tap] event tap installed (\(tapLevel) level)")
         CFRunLoopRun()
+        callbacks.onTapStatusChanged(false)
         return true
     }
 
@@ -292,7 +302,10 @@ final class HotkeyController: @unchecked Sendable {
             self.tapLock.withLock { self.tapFnDown = false }
             self.callbacks.onCancelActive("emergency_reset")
             self.updateEscapeEligibility(isActive: false)
-            self.callbacks.onNotify("Reset completato", "Pronto.")
+            self.callbacks.onNotify(
+                L10n.t("Reset complete", it: "Reset completato"),
+                L10n.t("Ready.", it: "Pronto.")
+            )
         }
     }
 
@@ -301,7 +314,11 @@ final class HotkeyController: @unchecked Sendable {
     private func handleFnDownLocked(at now: Double) {
         if machine.mode == .idle {
             guard callbacks.currentModelReady() else {
-                callbacks.onNotify("Caricamento in corso", "Il modello si sta caricando — riprova tra un attimo.")
+                callbacks.onNotify(
+                    L10n.t("Model loading", it: "Caricamento in corso"),
+                    L10n.t("The speech model is still loading — try again in a moment.",
+                           it: "Il modello si sta caricando — riprova tra un attimo.")
+                )
                 return
             }
         }

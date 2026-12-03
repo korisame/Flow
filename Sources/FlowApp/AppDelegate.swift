@@ -5,13 +5,15 @@ import os
 import FlowCore
 
 let APP_NAME = "Flow"
-let APP_VERSION = "2.7.0"
+let APP_VERSION = "2.8.0"
 let KOFI_URL = "https://ko-fi.com/shaungori"
 
-let AI_BACKENDS: [(String, String)] = [
-    ("none", "None  ·  raw transcription"),
-    ("local", "Local  ·  FullStop, offline"),
-]
+var AI_BACKENDS: [(String, String)] {
+    [
+        ("none", L10n.t("None  ·  raw transcription", it: "None  ·  trascrizione grezza")),
+        ("local", L10n.t("Local  ·  FullStop, offline", it: "Local  ·  FullStop, offline")),
+    ]
+}
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -37,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var hud: HudPanel?
     private var menuBar: MenuBarController?
+    private var onboardingController: OnboardingWindowController?
     private var livePreviewTask: Task<Void, Never>?
     private var sigtermSource: DispatchSourceSignal?
 
@@ -55,6 +58,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     nonisolated var currentTranscriber: Transcriber {
         transcriberLock.withLock { $0 }
+    }
+
+    nonisolated var isInputHookEnabled: Bool {
+        runtime.hotkeyController?.isTapEnabled ?? false
     }
 
     private nonisolated var stateSnapshot: String {
@@ -179,6 +186,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             isDebugLoggingEnabled: { [cfg] in
                 cfg.bool("log_key_events", default: false)
+            },
+            onTapStatusChanged: { [weak self] enabled in
+                Task { @MainActor [weak self] in
+                    self?.ui.isInputHookEnabled = enabled
+                }
             }
         ))
         runtime.hotkeyController = hotkeyController
@@ -217,35 +229,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ui.reloadHistory()
 
         setState("loading")
-        updateStatusLine("Caricamento modello…")
+        updateStatusLine(L10n.t("Loading model…", it: "Caricamento modello…"))
 
         let smokeTest = ProcessInfo.processInfo.environment["FLOW_SMOKE_TEST"] == "1"
         if !smokeTest {
             let opts = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
             if !AXIsProcessTrustedWithOptions(opts) {
-                updateStatusLine("⚠️  Concedi Accessibilita' e Input Monitoring — clicca qui")
+                updateStatusLine(L10n.t(
+                    "⚠️  Grant Accessibility & Input Monitoring — click here",
+                    it: "⚠️  Concedi Accessibilita' e Monitoraggio Input — clicca qui"
+                ))
             }
         }
 
+        if !cfg.onboardingCompleted && (store?.stats().count ?? 0) > 0 {
+            cfg.set("onboarding_completed", true)
+        }
+        let needsOnboarding = !smokeTest && !cfg.onboardingCompleted
         let startupTranscriber = currentTranscriber
-        Task.detached { [weak self] in
-            do {
-                if startupTranscriber.isOnDemand {
-                    try startupTranscriber.validateInstallation()
-                } else {
-                    try await startupTranscriber.load()
+        let startupCached = startupTranscriber.isOnDemand
+            || startupTranscriber.modelID.map { FlowModelCatalog.isDownloaded($0) } == true
+
+        if startupTranscriber.isOnDemand || startupCached || cfg.onboardingCompleted || smokeTest {
+            Task.detached { [weak self] in
+                do {
+                    if startupTranscriber.isOnDemand {
+                        try startupTranscriber.validateInstallation()
+                    } else {
+                        try await startupTranscriber.load()
+                    }
+                    guard let self else { return }
+                    self.snapshotLock.withLock { $0.modelReady = true }
+                    await MainActor.run { self.ui.reloadConfig() }
+                    self.setState("idle")
+                    self.updateStatusLine("\(startupTranscriber.displayName) · " + L10n.t("ready", it: "pronto"))
+                    self.memoryManagerForIdleUnload()
+                    flowLog("[model] ASR ready (\(startupTranscriber.displayName))")
+                } catch {
+                    guard let self else { return }
+                    self.updateStatusLine(L10n.t("⚠️  Model load failed", it: "⚠️  Errore caricamento modello"))
+                    self.notify(L10n.t("Model error", it: "Errore modello"), error.localizedDescription)
                 }
-                guard let self else { return }
-                self.snapshotLock.withLock { $0.modelReady = true }
-                self.setState("idle")
-                self.updateStatusLine("\(startupTranscriber.displayName) · pronto")
-                self.memoryManagerForIdleUnload()
-                flowLog("[model] ASR ready (\(startupTranscriber.displayName))")
-            } catch {
-                guard let self else { return }
-                self.updateStatusLine("⚠️  Errore caricamento modello")
-                self.notify("Errore modello", error.localizedDescription)
             }
+        } else {
+            setState("idle")
+            updateStatusLine(L10n.t("Choose a model to begin", it: "Scegli un modello per iniziare"))
         }
 
         if !smokeTest {
@@ -253,6 +281,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hotkeyController.startEventTap()
             if ProcessInfo.processInfo.environment["FLOW_ENABLE_DEBUG_IPC"] == "1" {
                 setupDebugIPC()
+            }
+            if needsOnboarding {
+                openOnboarding()
             }
         }
         ipcController.startServer()
@@ -484,61 +515,151 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func switchAsrEngine(_ mode: String) {
-        guard !recorder.isRecording, !(runtime.pipeline?.isBusy ?? false), !ui.isSwitchingEngine else {
-            notify("Flow occupato", "Attendi la fine della dettatura prima di cambiare motore.")
-            return
+        let normalized = mode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let resolvedID: FlowModelID = normalized == "ultra"
+            ? .parakeetUltra
+            : (FlowModelID(rawValue: normalized) ?? .customProfile)
+        selectOrDownloadModel(resolvedID)
+    }
+
+    func selectOrDownloadModel(_ id: FlowModelID) {
+        Task { @MainActor [weak self] in
+            _ = await self?.selectOrDownloadModelAndWait(id)
         }
+    }
+
+    @discardableResult
+    func selectOrDownloadModelAndWait(_ id: FlowModelID) async -> Bool {
+        guard !recorder.isRecording,
+              !(runtime.pipeline?.isBusy ?? false),
+              !ui.isSwitchingEngine,
+              ui.downloadingModelID == nil else {
+            notify(
+                L10n.t("Flow busy", it: "Flow occupato"),
+                L10n.t("Wait for the current dictation to finish before switching models.",
+                       it: "Attendi la fine della dettatura prima di cambiare modello.")
+            )
+            return false
+        }
+
+        let previousEngine = cfg.preferredAsrEngine
+        let needsDownload = !FlowModelCatalog.isDownloaded(id) && id != .customProfile
         ui.isSwitchingEngine = true
-        cfg.set("preferred_asr_engine", mode)
-        ui.selectedAsrEngine = cfg.preferredAsrEngine
+        ui.downloadError = nil
+        if needsDownload {
+            ui.downloadingModelID = id
+            ui.downloadProgress = 0
+            ui.downloadPhase = "listing"
+        }
 
         let oldTranscriber = currentTranscriber
-        let nextConfig = TranscriberConfiguration.configured(preferredEngine: mode)
+        let nextConfig = TranscriberConfiguration.configured(preferredEngine: id.rawValue)
         let dictProvider: @Sendable () -> [String] = { [cfg] in cfg.userDictionary }
-        let nextTranscriber = Transcriber(configuration: nextConfig, dictionary: dictProvider)
+        let nextTranscriber = Transcriber(
+            configuration: nextConfig,
+            dictionary: dictProvider
+        ) { [weak self] fraction, phase in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.ui.downloadProgress = fraction
+                self.ui.downloadPhase = phase
+            }
+        }
 
         snapshotLock.withLock { $0.modelReady = false }
         setState("loading")
-        updateStatusLine("Cambio motore (\(nextTranscriber.displayName))…")
+        updateStatusLine(
+            needsDownload
+                ? L10n.t("Downloading \(nextTranscriber.displayName)…", it: "Download \(nextTranscriber.displayName)…")
+                : L10n.t("Switching to \(nextTranscriber.displayName)…", it: "Cambio motore (\(nextTranscriber.displayName))…")
+        )
 
-        Task.detached { [weak self] in
+        let workerTask = Task.detached { () throws -> Void in
             await oldTranscriber.unload()
-            guard let self else { return }
-            self.transcriberLock.withLock { $0 = nextTranscriber }
-            do {
-                if nextTranscriber.isOnDemand {
-                    try nextTranscriber.validateInstallation()
-                } else {
-                    try await nextTranscriber.load()
-                }
-                self.snapshotLock.withLock { $0.modelReady = true }
-                await MainActor.run {
-                    self.ui.isSwitchingEngine = false
-                    self.ui.reloadConfig()
-                }
-                self.setState("idle")
-                self.updateStatusLine("\(nextTranscriber.displayName) · pronto")
-                self.runtime.memoryManager?.scheduleAsrIdleUnload()
-                flowLog("[model] switched ASR engine to \(nextTranscriber.displayName)")
-            } catch {
-                await MainActor.run {
-                    self.ui.isSwitchingEngine = false
-                    self.ui.reloadConfig()
-                }
-                self.setState("idle")
-                self.updateStatusLine("⚠️  Errore caricamento modello")
-                self.notify("Errore cambio motore", error.localizedDescription)
+            if nextTranscriber.isOnDemand {
+                try nextTranscriber.validateInstallation()
+            } else {
+                try await nextTranscriber.load()
             }
+        }
+
+        do {
+            try await workerTask.value
+            cfg.set("preferred_asr_engine", id.rawValue)
+            transcriberLock.withLock { $0 = nextTranscriber }
+            snapshotLock.withLock { $0.modelReady = true }
+            ui.downloadingModelID = nil
+            ui.isSwitchingEngine = false
+            ui.reloadConfig()
+            setState("idle")
+            updateStatusLine("\(nextTranscriber.displayName) · " + L10n.t("ready", it: "pronto"))
+            runtime.memoryManager?.scheduleAsrIdleUnload()
+            flowLog("[model] active ASR model -> \(nextTranscriber.displayName) (\(nextTranscriber.selectionID))")
+            return true
+        } catch {
+            cfg.set("preferred_asr_engine", previousEngine)
+            ui.downloadingModelID = nil
+            ui.isSwitchingEngine = false
+            ui.downloadError = error.localizedDescription
+            ui.reloadConfig()
+            setState("idle")
+            let fallbackReady = (try? currentTranscriber.validateInstallation()) != nil
+            if currentTranscriber.modelID != id && (fallbackReady || currentTranscriber.isLoaded) {
+                snapshotLock.withLock { $0.modelReady = true }
+            }
+            updateStatusLine(L10n.t("⚠️  Model load failed", it: "⚠️  Errore caricamento modello"))
+            notify(L10n.t("Model error", it: "Errore cambio modello"), error.localizedDescription)
+            return false
+        }
+    }
+
+    func deleteModelCache(_ id: FlowModelID) {
+        guard id != ui.activeModelID else {
+            notify(
+                L10n.t("Model in use", it: "Modello in uso"),
+                L10n.t("Switch to another model before deleting this one.",
+                       it: "Passa a un altro modello prima di eliminare questo.")
+            )
+            return
+        }
+        guard !recorder.isRecording, !(runtime.pipeline?.isBusy ?? false), !ui.isSwitchingEngine else {
+            return
+        }
+        do {
+            try FlowModelCatalog.deleteCache(for: id)
+            ui.refreshModels()
+        } catch {
+            notify(L10n.t("Delete failed", it: "Eliminazione non riuscita"), error.localizedDescription)
+        }
+    }
+
+    func openOnboarding() {
+        closePanel()
+        let controller = onboardingController ?? OnboardingWindowController()
+        onboardingController = controller
+        ui.refreshModels()
+        controller.show(model: ui) { [weak self] in
+            guard let self else { return }
+            self.cfg.set("onboarding_completed", true)
+            self.ui.reloadConfig()
         }
     }
 
     func freeMemory() {
         guard !recorder.isRecording, !(runtime.pipeline?.isBusy ?? false) else {
-            notify("Flow occupato", "Attendi la fine della dettatura prima di liberare memoria.")
+            notify(
+                L10n.t("Flow busy", it: "Flow occupato"),
+                L10n.t("Wait for the current dictation to finish before freeing memory.",
+                       it: "Attendi la fine della dettatura prima di liberare memoria.")
+            )
             return
         }
         runtime.memoryManager?.unloadAllNow()
-        notify("Memoria liberata", "Modelli scaricati; verranno ricaricati alla prossima dettatura.")
+        notify(
+            L10n.t("Memory freed", it: "Memoria liberata"),
+            L10n.t("Models unloaded; they will reload on next dictation.",
+                   it: "Modelli scaricati; verranno ricaricati alla prossima dettatura.")
+        )
     }
 
     func openRecoveryAudio() {
@@ -561,7 +682,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     copyOutput: true
                 )
             } catch {
-                self.notify("Audio non disponibile", "Impossibile aprire l'ultima registrazione.")
+                self.notify(
+                    L10n.t("Audio unavailable", it: "Audio non disponibile"),
+                    L10n.t("Unable to open the last recording.", it: "Impossibile aprire l'ultima registrazione.")
+                )
                 self.setState("idle")
             }
         }
@@ -594,7 +718,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func openKeyboardSettings() {
-        notify("Tasto Fn", "Impostazioni Tastiera → \"Premi il tasto 🌐 per\" → Non eseguire alcuna azione")
+        notify(
+            L10n.t("Fn Key", it: "Tasto Fn"),
+            L10n.t("System Settings → Keyboard → \"Press 🌐 key to\" → Do Nothing",
+                   it: "Impostazioni Tastiera → \"Premi il tasto 🌐 per\" → Non eseguire alcuna azione")
+        )
         if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
             NSWorkspace.shared.open(url)
         }

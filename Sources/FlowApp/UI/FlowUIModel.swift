@@ -10,7 +10,7 @@ final class FlowUIModel {
 
     var hudVisible: Bool = false
     var state: FlowState = .loading
-    var statusLine: String = "Caricamento modello…"
+    var statusLine: String = L10n.t("Loading model…", it: "Caricamento modello…")
     var recordingSince: Date?
     var micLevel: Double = 0
     var preview: String = ""
@@ -88,11 +88,24 @@ final class FlowUIModel {
 
     var aiBackend: String = "local"
     var flags: [String: Bool] = [:]
-    var asrDisplayName: String = "Modello locale"
+    var asrDisplayName: String = L10n.t("Local model", it: "Modello locale")
     var supportsLivePreview: Bool = true
     var hasWorkerProfile: Bool = false
     var selectedAsrEngine: String = "profile"
     var isSwitchingEngine: Bool = false
+
+    // Model selector & download state
+    var models: [FlowModelDescriptor] = []
+    var downloadedModels: Set<FlowModelID> = []
+    var modelSizesMB: [FlowModelID: Int] = [:]
+    var activeModelID: FlowModelID? = nil
+    var recommendedModelID: FlowModelID = FlowModelCatalog.recommendedDefaultModelID()
+    var downloadingModelID: FlowModelID? = nil
+    var downloadProgress: Double = 0
+    var downloadPhase: String = ""
+    var downloadError: String? = nil
+    var totalModelCacheMB: Int = 0
+    var isInputHookEnabled: Bool = false
 
     func reloadConfig() {
         guard let app else { return }
@@ -102,6 +115,8 @@ final class FlowUIModel {
         supportsLivePreview = t.supportsLivePreview
         hasWorkerProfile = TranscriberConfiguration.hasWorkerProfile
         selectedAsrEngine = app.cfg.preferredAsrEngine
+        activeModelID = t.modelID
+        isInputHookEnabled = app.isInputHookEnabled
 
         var next: [String: Bool] = [:]
         for row in FlowPanelView.switches {
@@ -110,6 +125,28 @@ final class FlowUIModel {
                 : app.cfg.bool(row.key, default: true)
         }
         flags = next
+        refreshModels()
+    }
+
+    func refreshModels() {
+        models = FlowModelCatalog.allModels()
+        recommendedModelID = FlowModelCatalog.recommendedDefaultModelID()
+        var downloaded = Set<FlowModelID>()
+        var sizes: [FlowModelID: Int] = [:]
+        for desc in models where FlowModelCatalog.isDownloaded(desc.id) {
+            downloaded.insert(desc.id)
+            if let bytes = FlowModelCatalog.diskUsageBytes(for: desc.id) {
+                sizes[desc.id] = Int(max(1, (bytes + 524_287) / (1024 * 1024)))
+            }
+        }
+        downloadedModels = downloaded
+        modelSizesMB = sizes
+        let total = FlowModelCatalog.totalCacheBytes()
+        totalModelCacheMB = total > 0 ? Int(max(1, (total + 524_287) / (1024 * 1024))) : 0
+    }
+
+    func refreshInputHookStatus() {
+        isInputHookEnabled = app?.isInputHookEnabled ?? false
     }
 
     func flag(_ key: String, default def: Bool = true) -> Bool { flags[key] ?? def }
@@ -121,6 +158,22 @@ final class FlowUIModel {
 
     func switchAsrEngine(_ mode: String) {
         app?.switchAsrEngine(mode)
+    }
+
+    func selectOrDownloadModel(_ id: FlowModelID) {
+        app?.selectOrDownloadModel(id)
+    }
+
+    func selectModelAndWait(_ id: FlowModelID) async -> Bool {
+        await app?.selectOrDownloadModelAndWait(id) ?? false
+    }
+
+    func deleteModelCache(_ id: FlowModelID) {
+        app?.deleteModelCache(id)
+    }
+
+    func openOnboarding() {
+        app?.openOnboarding()
     }
 
     func toggle(_ key: String) {
@@ -149,7 +202,10 @@ final class FlowUIModel {
 
     func copy(_ text: String) {
         app?.paster.stageOnClipboard(text)
-        app?.notify("Copiato", "Testo copiato negli appunti.")
+        app?.notify(
+            L10n.t("Copied", it: "Copiato"),
+            L10n.t("Text copied to clipboard.", it: "Testo copiato negli appunti.")
+        )
     }
 
     func clearHistory() {
@@ -177,6 +233,8 @@ final class FlowUIModel {
     }
 
     var needsPermission: Bool {
-        statusLine.contains("⚠") || statusLine.lowercased().contains("grant") || statusLine.lowercased().contains("concedi")
+        statusLine.contains("⚠")
+            || statusLine.lowercased().contains("grant")
+            || statusLine.lowercased().contains("concedi")
     }
 }

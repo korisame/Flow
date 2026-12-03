@@ -34,7 +34,8 @@ public final class FlowConfig: @unchecked Sendable {
             "incremental_long_dictation": true,
             "keep_cleanup_warm": true,
             "free_model_idle": true,
-            "preferred_asr_engine": "profile",
+            "preferred_asr_engine": FlowModelID.customProfile.rawValue,
+            "onboarding_completed": false,
             "user_dictionary": [String](),
             "user_aliases": [String: String](),
         ]
@@ -74,6 +75,17 @@ public final class FlowConfig: @unchecked Sendable {
         // Full-auto language & removed tone controls: clean up obsolete keys.
         for obsolete in ["language", "use_context", "ai_tone", "app_tone_overrides"] {
             if merged.removeValue(forKey: obsolete) != nil {
+                shouldPersistMigration = true
+            }
+        }
+        // Auto-skip onboarding for existing configured users (e.g., upgrades with dictionary or local profile).
+        if loaded["onboarding_completed"] == nil {
+            let hasProfileSibling = FileManager.default.fileExists(
+                atPath: configURL.deletingLastPathComponent().appendingPathComponent("asr-profile.json").path
+            )
+            let hasCustomDict = (loaded["user_dictionary"] as? [String])?.isEmpty == false
+            if hasProfileSibling || hasCustomDict {
+                merged["onboarding_completed"] = true
                 shouldPersistMigration = true
             }
         }
@@ -146,10 +158,14 @@ public final class FlowConfig: @unchecked Sendable {
     public var soundFeedback: Bool { bool("sound_feedback", default: true) }
     public var removeFillers: Bool { bool("remove_fillers", default: true) }
     public var incrementalLongDictation: Bool { bool("incremental_long_dictation", default: true) }
+    public var onboardingCompleted: Bool { bool("onboarding_completed", default: false) }
 
     public var preferredAsrEngine: String {
-        let v = string("preferred_asr_engine")?.lowercased() ?? "profile"
-        return (v == "ultra") ? "ultra" : "profile"
+        let raw = string("preferred_asr_engine")?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            ?? FlowModelID.customProfile.rawValue
+        if raw == "ultra" { return FlowModelID.parakeetUltra.rawValue }
+        if let model = FlowModelID(rawValue: raw) { return model.rawValue }
+        return FlowModelID.customProfile.rawValue
     }
 
     public func save() {

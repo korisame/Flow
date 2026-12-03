@@ -7,8 +7,11 @@ enum DictionaryPanels {
     static func editDictionary(cfg: FlowConfig, onNotify: @escaping (String, String) -> Void) {
         let current = cfg.userDictionary.joined(separator: "\n")
         promptMultiline(
-            title: "User Dictionary",
-            message: "Parole e nomi che il trascrittore deve riconoscere meglio (uno per riga).",
+            title: L10n.t("User Dictionary", it: "Dizionario personale"),
+            message: L10n.t(
+                "Words and proper names the recognizer should favor (one per line).",
+                it: "Parole e nomi che il trascrittore deve riconoscere meglio (uno per riga)."
+            ),
             text: current
         ) { newText in
             guard let newText else { return }
@@ -22,7 +25,11 @@ enum DictionaryPanels {
                 }
             }
             cfg.set("user_dictionary", terms)
-            onNotify("Dizionario aggiornato", "\(terms.count) termini — attivi dalla prossima dettatura.")
+            onNotify(
+                L10n.t("Dictionary updated", it: "Dizionario aggiornato"),
+                L10n.t("\(terms.count) terms — active from next dictation.",
+                       it: "\(terms.count) termini — attivi dalla prossima dettatura.")
+            )
         }
     }
 
@@ -30,8 +37,11 @@ enum DictionaryPanels {
         let sorted = cfg.userAliases.sorted { $0.key.localizedCaseInsensitiveCompare($1.key) == .orderedAscending }
         let current = sorted.map { "\($0.key) = \($0.value)" }.joined(separator: "\n")
         promptMultiline(
-            title: "Alias personali",
-            message: "Correzioni automatiche (una per riga nel formato: errore = forma corretta, es. claudio = Claude).",
+            title: L10n.t("Custom Aliases", it: "Alias personali"),
+            message: L10n.t(
+                "Automatic replacements (one per line: wrong = correct, e.g. claudio = Claude).",
+                it: "Correzioni automatiche (una per riga nel formato: errore = forma corretta, es. claudio = Claude)."
+            ),
             text: current
         ) { newText in
             guard let newText else { return }
@@ -49,7 +59,10 @@ enum DictionaryPanels {
                 }
             }
             cfg.set("user_aliases", updated)
-            onNotify("Alias aggiornati", "\(updated.count) regole salvate.")
+            onNotify(
+                L10n.t("Aliases updated", it: "Alias aggiornati"),
+                L10n.t("\(updated.count) rules saved.", it: "\(updated.count) regole salvate.")
+            )
         }
     }
 
@@ -66,15 +79,22 @@ enum DictionaryPanels {
             let suggestions = suggestDictionaryTerms(from: transcripts, existing: existing, aliases: aliases)
             await MainActor.run {
                 guard !suggestions.isEmpty else {
-                    onNotify("Dizionario", "Nessun nuovo termine ricorrente trovato nella cronologia.")
+                    onNotify(
+                        L10n.t("Dictionary", it: "Dizionario"),
+                        L10n.t("No recurring new terms found in history yet.",
+                               it: "Nessun nuovo termine ricorrente trovato nella cronologia.")
+                    )
                     return
                 }
                 let body = suggestions.map(\.term).joined(separator: "\n")
                 let counts = suggestions.map { "\($0.term) (\($0.count)x)" }.joined(separator: ", ")
                 flowLog("[dict] suggestions: \(counts)")
                 promptMultiline(
-                    title: "Termini suggeriti",
-                    message: "Parole maiuscole ricorrenti nelle ultime \(transcripts.count) dettature. Cancella quelle che non vuoi e premi Save.",
+                    title: L10n.t("Suggested Terms", it: "Termini suggeriti"),
+                    message: L10n.t(
+                        "Recurring capitalized words across the last \(transcripts.count) dictations. Remove unwanted entries and press Save.",
+                        it: "Parole maiuscole ricorrenti nelle ultime \(transcripts.count) dettature. Cancella quelle che non vuoi e premi Save."
+                    ),
                     text: body
                 ) { approved in
                     guard let approved else { return }
@@ -88,7 +108,11 @@ enum DictionaryPanels {
                         }
                     }
                     cfg.set("user_dictionary", terms)
-                    onNotify("Dizionario aggiornato", "\(terms.count) termini — attivi dalla prossima dettatura.")
+                    onNotify(
+                        L10n.t("Dictionary updated", it: "Dizionario aggiornato"),
+                        L10n.t("\(terms.count) terms — active from next dictation.",
+                               it: "\(terms.count) termini — attivi dalla prossima dettatura.")
+                    )
                 }
             }
         }
