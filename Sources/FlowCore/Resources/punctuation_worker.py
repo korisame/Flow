@@ -3,11 +3,32 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["TRANSFORMERS_OFFLINE"] = "1"
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
+
+
+def _watch_parent():
+    raw_pid = os.environ.get("FLOW_PUNCTUATION_PARENT_PID")
+    if not raw_pid:
+        return
+    try:
+        expected = int(raw_pid)
+    except ValueError:
+        return
+    while True:
+        time.sleep(2.0)
+        if os.getppid() != expected:
+            os._exit(0)
+        try:
+            os.kill(expected, 0)
+        except ProcessLookupError:
+            os._exit(0)
+        except PermissionError:
+            pass
 
 
 def protected(word):
@@ -64,6 +85,7 @@ class Punctuator:
 
 
 def main():
+    threading.Thread(target=_watch_parent, daemon=True, name="flow-punctuation-watchdog").start()
     model = Punctuator(sys.argv[1], os.environ.get("FLOW_PUNCTUATION_DEVICE", "cpu"))
     print(json.dumps({"ready": True}), flush=True)
     for line in sys.stdin:

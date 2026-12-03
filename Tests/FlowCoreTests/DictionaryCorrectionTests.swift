@@ -77,5 +77,32 @@ final class DictionaryCorrectionTests: XCTestCase {
         XCTAssertEqual(correctDictionaryTerms("livelli A B C D", terms: terms), "livelli A B C D")
     }
 
+    func testCustomAliasesReplaceConfiguredTermsAndSuppressRedundantSuggestions() {
+        let aliases = [
+            "claudio": "Claude",
+            "graziella green": "Graziella Green Power",
+        ]
+        XCTAssertEqual(
+            correctDictionaryTerms("chiedi a claudio domani", terms: terms, aliases: aliases),
+            "chiedi a Claude domani"
+        )
+        XCTAssertEqual(
+            correctDictionaryTerms("progetto graziella green oggi", terms: terms, aliases: aliases),
+            "progetto Graziella Green Power oggi"
+        )
+
+        let transcripts = [
+            "Oggi sento Claudio e AcmeCorp in ufficio.",
+            "Poi chiamo Claudio e AcmeCorp domani.",
+            "Confermo Claudio e AcmeCorp subito.",
+        ]
+        let suggestions = suggestDictionaryTerms(
+            from: transcripts,
+            existing: terms,
+            aliases: aliases,
+            minOccurrences: 3
+        )
+        XCTAssertEqual(suggestions.map(\.term), ["AcmeCorp"])
+    }
 }
 

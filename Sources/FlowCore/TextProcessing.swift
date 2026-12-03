@@ -1,10 +1,7 @@
 import Foundation
 
-// Port of flow.py text processing: dictionary correction, verbal commands,
-// filler removal, typographic normalization, repeat-loop stripping.
-
 // Known ASR misspellings -> canonical spelling. Exact-match only (keys are
-// non-words), so safe. Extend as recurring mis-hearings show up.
+// non-words), so safe. Extend per-user via `user_aliases` in config.json.
 public let DICT_ALIASES: [String: String] = [
     "parakit": "Parakeet",
     "parakeet": "Parakeet",
@@ -18,6 +15,54 @@ public let DICT_ALIASES: [String: String] = [
     "gbt": "GPT",
     "toielleria": "gioielleria",
 ]
+
+private enum FlowTextRegex {
+    static let tokenizer = try! NSRegularExpression(
+        pattern: "[^\\W\\d_]+|[\\W\\d_]+",
+        options: [.useUnicodeWordBoundaries]
+    )
+    static let midDashes = try! NSRegularExpression(pattern: "\\s+[\u{2014}\u{2013}\u{2212}\\-]+\\s+")
+    static let leadingDash = try! NSRegularExpression(pattern: "^[\u{2014}\u{2013}\u{2212}\\-]+\\s+")
+    static let trailingDash = try! NSRegularExpression(pattern: "\\s+[\u{2014}\u{2013}\u{2212}\\-]+$")
+
+    static let deleteStandalone: NSRegularExpression? = {
+        guard let deletePattern = VERBAL_CMDS.first?.0 else { return nil }
+        return try? NSRegularExpression(pattern: "^(?:" + deletePattern + ")$", options: [.caseInsensitive])
+    }()
+
+    static let compiledVerbalCmds: [(NSRegularExpression, String)] = VERBAL_CMDS.compactMap { pattern, replacement in
+        guard replacement != DELETE_SENTINEL,
+              let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return nil
+        }
+        return (re, NSRegularExpression.escapedTemplate(for: replacement))
+    }
+
+    static let fillerOnly = try! NSRegularExpression(
+        pattern: "^(?:uhm|umm|ehm|hmm|err|um|uh|like\\s+like)(?:[\\s,]+\\b(?:uhm|umm|ehm|hmm|err|um|uh|like\\s+like))*[.!?,\\s]*$",
+        options: [.caseInsensitive]
+    )
+    static let sentenceStartFiller = try! NSRegularExpression(
+        pattern: "(^|[.!?]\\s+)(?:uhm|umm|ehm|hmm|err|um|uh|like\\s+like)(?:[\\s,]+\\b(?:uhm|umm|ehm|hmm|err|um|uh|like\\s+like))*\\b[,\\s]*([a-záàâãéèêíïóôõöúçñüA-Z])",
+        options: [.caseInsensitive]
+    )
+    static let commaFramedFiller = try! NSRegularExpression(
+        pattern: ",\\s*\\b(?:uhm|umm|ehm|hmm|err|um|uh|like\\s+like)\\b\\s*,",
+        options: [.caseInsensitive]
+    )
+    static let trailingClauseFiller = try! NSRegularExpression(
+        pattern: ",?\\s*\\b(?:uhm|umm|ehm|hmm|err|um|uh|like\\s+like)\\b(?=\\s*(?:[.!?]|$))",
+        options: [.caseInsensitive]
+    )
+    static let inlineFiller = try! NSRegularExpression(
+        pattern: "\\b(?:uhm|umm|ehm|hmm|err|um|uh|like\\s+like)\\b\\s*,?",
+        options: [.caseInsensitive]
+    )
+    static let spaceBeforePunct = try! NSRegularExpression(pattern: "\\s+([,.;:!?])")
+    static let spaceAfterOpenParen = try! NSRegularExpression(pattern: "([(\\[])\\s+")
+    static let spaceBeforeCloseParen = try! NSRegularExpression(pattern: "\\s+([)\\]])")
+    static let capitalizeAfterSentence = try! NSRegularExpression(pattern: "(?<=[.!?]\\s)([a-záàâãéèêíïóôõöúçñü])")
+}
 
 private func editDistance(_ a: String, _ b: String, maxd: Int) -> Int {
     let ca = Array(a), cb = Array(b)
@@ -42,12 +87,7 @@ private func editDistance(_ a: String, _ b: String, maxd: Int) -> Int {
     return prev[lb]
 }
 
-/// Ordinary words the ASR gets right and that sit close to a dictionary term.
-/// Never rewrite these, however good the edit distance looks.
 private let FUZZY_BLOCKLIST: Set<String> = [
-    // Ordinary Italian words one edit away from a dictionary term. "carrello"
-    // (shopping cart) vs the name "Carrelli" is the one that actually bit:
-    // 8 rewrites across the real history before it was blocked.
     "carrello", "carrelli", "gioielliere", "gioiellerie",
     "come", "cosa", "casa", "core", "cara", "caro", "capo", "colla", "colpa",
     "flusso", "flow", "firma", "gioco", "loro", "lavoro", "libro", "modo", "molto",
@@ -57,18 +97,8 @@ private let FUZZY_BLOCKLIST: Set<String> = [
     "python", "claude", "codex", "codes", "coded", "flora", "clara", "chiara", "grazie",
 ]
 
-/// Dictionary terms that are also everyday lowercase words. Canonicalising
-/// these would turn "subito" (the adverb, "right away") into the marketplace
-/// name, so only fix them when the user already wrote them capitalised.
-/// ("carrelli" is in the dictionary as a surname, but in the real history it
-/// always meant boat trailers.)
 private let AMBIGUOUS_LOWERCASE: Set<String> = ["subito", "air", "photon", "carrelli"]
 
-/// Fuzzy match for a SINGLE word against the dictionary. Deliberately strict:
-/// the whole point of the dictionary is proper nouns and jargon the ASR mangles
-/// (Anthropic, Braccialini, Qwen), and a false positive silently rewrites a word
-/// the user actually said. Requires a shared first letter, a length within one
-/// of the target, and an edit distance under a fifth of the term length.
 private func fuzzySingleWord(_ low: String, canon: [String: String],
                              canonNWords: [String: Int]) -> String? {
     guard low.count >= 5, !FUZZY_BLOCKLIST.contains(low) else { return nil }
@@ -79,9 +109,6 @@ private func fuzzySingleWord(_ low: String, canon: [String: String],
     for (key, _) in canon {
         guard canonNWords[key] == 1, key.count >= 5, key.first == first else { continue }
         guard abs(key.count - low.count) <= 1 else { continue }
-        // One edit, always. Two was enough to turn "gioielliere" (jeweller)
-        // into "gioielleria" (the shop), so the second edit is only earned by
-        // very long terms where a coincidence is implausible.
         let maxd = key.count >= 12 ? 2 : 1
         let d = editDistance(low, key, maxd: maxd)
         if d <= maxd && d < bestD { bestKey = key; bestD = d; ambiguous = false }
@@ -92,10 +119,8 @@ private func fuzzySingleWord(_ low: String, canon: [String: String],
 }
 
 /// Fix ASR mis-transcriptions of known technical terms / proper nouns using
-/// the user dictionary: known spelled-out terms, exact case-fix, conservative
-/// single/multi-word edit-distance, and boundary repair. Common words and
-/// equally good fuzzy matches are left unchanged.
-public func correctDictionaryTerms(_ text: String, terms: [String]) -> String {
+/// the user dictionary and custom aliases.
+public func correctDictionaryTerms(_ text: String, terms: [String], aliases: [String: String] = [:]) -> String {
     if text.isEmpty { return text }
     var canon: [String: String] = [:]
     var canonNWords: [String: Int] = [:]
@@ -112,9 +137,18 @@ public func correctDictionaryTerms(_ text: String, terms: [String]) -> String {
         let k = alias.lowercased().replacingOccurrences(of: " ", with: "")
         if canon[k] == nil {
             canon[k] = canonical
-            canonNWords[k] = canonical.split(separator: " ").count
+            canonNWords[k] = alias.split(separator: " ").count
         }
         maxWords = max(maxWords, alias.split(separator: " ").count)
+    }
+    for (alias, canonical) in aliases {
+        let cleanAlias = alias.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanCanonical = canonical.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanAlias.isEmpty, !cleanCanonical.isEmpty else { continue }
+        let k = cleanAlias.lowercased().replacingOccurrences(of: " ", with: "")
+        canon[k] = cleanCanonical
+        canonNWords[k] = cleanAlias.split(separator: " ").count
+        maxWords = max(maxWords, cleanAlias.split(separator: " ").count)
     }
     if canon.isEmpty { return text }
     let keys = Array(canon.keys)
@@ -122,13 +156,10 @@ public func correctDictionaryTerms(_ text: String, terms: [String]) -> String {
     func lookup(_ s: String, fuzzy: Bool = true, nwords: Int = 1) -> String? {
         let low = s.lowercased()
         if let hit = canon[low] {
-            // Don't promote an everyday lowercase word to its proper-noun form.
             if nwords == 1, AMBIGUOUS_LOWERCASE.contains(low),
                !(s.first?.isUppercase ?? false) {
                 return nil
             }
-            // The dictionary entry is lowercase but the user capitalised it:
-            // it starts a sentence. Leave it alone rather than downcasing.
             if hit.lowercased() == low, (s.first?.isUppercase ?? false),
                !(hit.first?.isUppercase ?? false) {
                 return nil
@@ -155,19 +186,11 @@ public func correctDictionaryTerms(_ text: String, terms: [String]) -> String {
         return nil
     }
 
-    // Join spelled-out letters only when they match a known dictionary term.
-    var work = text
-
-    // Tokenize into alternating word / non-word parts (unicode letters)
     var parts: [String] = []
-    do {
-        let re = try NSRegularExpression(pattern: "[^\\W\\d_]+|[\\W\\d_]+",
-                                         options: [.useUnicodeWordBoundaries])
-        let ns = work as NSString
-        re.enumerateMatches(in: work, range: NSRange(location: 0, length: ns.length)) { m, _, _ in
-            if let m { parts.append(ns.substring(with: m.range)) }
-        }
-    } catch { return work }
+    let ns = text as NSString
+    FlowTextRegex.tokenizer.enumerateMatches(in: text, range: NSRange(location: 0, length: ns.length)) { m, _, _ in
+        if let m { parts.append(ns.substring(with: m.range)) }
+    }
 
     let widx = parts.indices.filter { !parts[$0].isEmpty && parts[$0].first!.isLetter }
 
@@ -225,7 +248,7 @@ public func correctDictionaryTerms(_ text: String, terms: [String]) -> String {
         if !matched { j += 1 }
     }
 
-    if spans.isEmpty { return work }
+    if spans.isEmpty { return text }
     var spanStart: [Int: (Int, Int, String)] = [:]
     for s in spans { spanStart[s.0] = s }
     var out: [String] = []
@@ -239,24 +262,25 @@ public func correctDictionaryTerms(_ text: String, terms: [String]) -> String {
             i += 1
         }
     }
-    work = out.joined()
-    return work
+    return out.joined()
 }
 
 // MARK: - Fillers and verbal commands
 
 public let FILLER_WORDS = [
-    " um ", " uh ", " hmm ", " umm ", " err ",
-    " um,", " uh,", " hmm,", " like like ",
+    "um", "uh", "hmm", "umm", "uhm", "ehm", "err", "like like",
 ]
 
 public let DELETE_SENTINEL = "\u{0}DEL"
 
 /// Verbal commands processed via regex substitution (checked in this order).
+/// Common Italian expressions ("non cambiare una virgola", "ho due punti di vista",
+/// "a capo del progetto") are guarded against false replacement.
 public let VERBAL_CMDS: [(String, String)] = [
     ("\\b(delete that|scratch that|cancel that|cancella|annulla|supprime ça|annule ça|efface ça|удали|отмени|احذف ذلك|امسح)\\b", DELETE_SENTINEL),
     ("\\b(new paragraph|nuovo paragrafo|nouveau paragraphe|новый абзац|فقرة جديدة)\\b", "\n\n"),
-    ("\\b(new line|a capo|nuova riga|nuova linea|à la ligne|nouvelle ligne|новая строка|سطر جديد)\\b", "\n"),
+    ("\\b(new line|nuova riga|nuova linea|à la ligne|nouvelle ligne|новая строка|سطر جديد)\\b", "\n"),
+    ("(?<!\\b(?:da|essere|stare|mettersi|tornare|torniamo|torna|ricominciare|ricomincia|ripartire|riparte|è|era|sia|andare|va|andiamo)\\s)\\ba capo\\b(?!\\s+(?:di|del|della|dei|degli|delle|dello)\\b)", "\n"),
     ("\\b(exclamation mark|punto esclamativo|point d'exclamation|восклицательный знак|علامة تعجب)\\b", "!"),
     ("\\b(question mark|punto interrogativo|point d'interrogation|вопросительный знак|علامة استفهام)\\b", "?"),
     ("\\b(ellipsis|punti di sospensione|points de suspension|многоточие|نقاط الحذف)\\b", "\u{2026}"),
@@ -266,48 +290,46 @@ public let VERBAL_CMDS: [(String, String)] = [
     ("\\b(open quote|virgolette aperte|guillemet ouvert|открыть кавычки|فتح اقتباس)\\b", "\u{201C}"),
     ("\\b(close quote|virgolette chiuse|guillemet fermé|закрыть кавычки|إغلاق اقتباس)\\b", "\u{201D}"),
     ("\\b(semicolon|punto e virgola|point-virgule|точка с запятой|فاصلة منقوطة)\\b", ";"),
-    ("\\b(colon|due punti|deux points|двоеточие|نقطتان)\\b", ":"),
+    ("\\b(colon|deux points|двоеточие|نقطتان)\\b", ":"),
+    ("(?<!\\b(?:ho|ha|hai|abbiamo|hanno|sono|erano|mancano|con|di|questi|quelli|altri|soli|ben|almeno|circa)\\s)\\bdue punti\\b(?!\\s+(?:di|per|in|su|che|a|da|tra|fra|percentuali|base)\\b)", ":"),
     ("\\b(punto fermo)\\b", "."),
     ("\\b(точка)\\b", "."),
     ("\\b(نقطة)\\b", "."),
-    ("\\b(virgola)\\b", ","),
+    ("(?<!\\b(?:una|la|della|senza|di|alcuna|nessuna|quella|questa)\\s)\\bvirgola\\b", ","),
     ("\\b(запятая)\\b", ","),
     ("\\b(فاصلة)\\b", ","),
 ]
 
 // MARK: - Regex helpers
 
-func regexReplace(_ s: String, pattern: String, options: NSRegularExpression.Options = [],
-                  with template: String) -> String {
-    guard let re = try? NSRegularExpression(pattern: pattern, options: options) else { return s }
+func regexReplace(_ s: String, re: NSRegularExpression, with template: String) -> String {
     let ns = s as NSString
     return re.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: ns.length),
                                        withTemplate: template)
 }
 
 func regexReplace(_ s: String, pattern: String, options: NSRegularExpression.Options = [],
-                  transform: (String) -> String) -> String {
+                  with template: String) -> String {
     guard let re = try? NSRegularExpression(pattern: pattern, options: options) else { return s }
+    return regexReplace(s, re: re, with: template)
+}
+
+func regexReplace(_ s: String, re: NSRegularExpression,
+                  transform: (NSTextCheckingResult, NSString) -> String) -> String {
     let ns = s as NSString
     var result = ""
     var last = 0
     re.enumerateMatches(in: s, range: NSRange(location: 0, length: ns.length)) { m, _, _ in
         guard let m else { return }
         result += ns.substring(with: NSRange(location: last, length: m.range.location - last))
-        result += transform(ns.substring(with: m.range))
+        result += transform(m, ns)
         last = m.range.location + m.range.length
     }
     result += ns.substring(from: last)
     return result
 }
 
-func regexSearch(_ s: String, pattern: String, options: NSRegularExpression.Options = []) -> Bool {
-    guard let re = try? NSRegularExpression(pattern: pattern, options: options) else { return false }
-    let ns = s as NSString
-    return re.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) != nil
-}
-
-// MARK: - Main text pipeline (port of _process_text)
+// MARK: - Main text pipeline
 
 public func processText(_ input: String, verbalCommands: Bool, removeFillers: Bool) -> String {
     if input.isEmpty { return "" }
@@ -323,31 +345,41 @@ public func processText(_ input: String, verbalCommands: Bool, removeFillers: Bo
     for (from, to) in typoMap { text = text.replacingOccurrences(of: from, with: to) }
 
     // 0b. Strip stand-alone dashes (pause artifacts), keep intra-word hyphens
-    text = regexReplace(text, pattern: "\\s+[\u{2014}\u{2013}\u{2212}\\-]+\\s+", with: " ")
-    text = regexReplace(text, pattern: "^[\u{2014}\u{2013}\u{2212}\\-]+\\s+", with: "")
-    text = regexReplace(text, pattern: "\\s+[\u{2014}\u{2013}\u{2212}\\-]+$", with: "")
+    text = regexReplace(text, re: FlowTextRegex.midDashes, with: " ")
+    text = regexReplace(text, re: FlowTextRegex.leadingDash, with: "")
+    text = regexReplace(text, re: FlowTextRegex.trailingDash, with: "")
 
     // 1. Verbal commands
     if verbalCommands {
-        // ASR usually appends punctuation. Undo only an isolated spoken command;
-        // "cancella i file" is dictation, not a request to erase a prior paste.
         let standalone = text.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: ".!?…"))
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if let deletePattern = VERBAL_CMDS.first?.0,
-           regexSearch(standalone, pattern: "^(?:" + deletePattern + ")$", options: [.caseInsensitive]) {
-            return DELETE_SENTINEL
+        if let deleteRe = FlowTextRegex.deleteStandalone {
+            let ns = standalone as NSString
+            if deleteRe.firstMatch(in: standalone, range: NSRange(location: 0, length: ns.length)) != nil {
+                return DELETE_SENTINEL
+            }
         }
-        for (pattern, replacement) in VERBAL_CMDS {
-            guard replacement != DELETE_SENTINEL else { continue }
-            text = regexReplace(text, pattern: pattern, options: [.caseInsensitive],
-                                with: NSRegularExpression.escapedTemplate(for: replacement))
+        for (re, escapedReplacement) in FlowTextRegex.compiledVerbalCmds {
+            text = regexReplace(text, re: re, with: escapedReplacement)
         }
     }
 
-    // 2. Filler words
+    // 2. Hesitation filler words (English + Italian, case-insensitive)
     if removeFillers {
-        for w in FILLER_WORDS { text = text.replacingOccurrences(of: w, with: " ") }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nsTrimmed = trimmed as NSString
+        if FlowTextRegex.fillerOnly.firstMatch(in: trimmed, range: NSRange(location: 0, length: nsTrimmed.length)) != nil {
+            return ""
+        }
+        text = regexReplace(text, re: FlowTextRegex.sentenceStartFiller) { match, ns in
+            let prefix = match.range(at: 1).location != NSNotFound ? ns.substring(with: match.range(at: 1)) : ""
+            let nextChar = ns.substring(with: match.range(at: 2))
+            return prefix + nextChar.uppercased()
+        }
+        text = regexReplace(text, re: FlowTextRegex.commaFramedFiller, with: " ")
+        text = regexReplace(text, re: FlowTextRegex.trailingClauseFiller, with: "")
+        text = regexReplace(text, re: FlowTextRegex.inlineFiller, with: " ")
     }
 
     // 3. Normalize whitespace (preserve intentional newlines)
@@ -355,19 +387,19 @@ public func processText(_ input: String, verbalCommands: Bool, removeFillers: Bo
         .map { $0.split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ") }
         .joined(separator: "\n")
 
-    text = regexReplace(text, pattern: "\\s+([,.;:!?])", with: "$1")
-    text = regexReplace(text, pattern: "([(\\[])\\s+", with: "$1")
-    text = regexReplace(text, pattern: "\\s+([)\\]])", with: "$1")
+    text = regexReplace(text, re: FlowTextRegex.spaceBeforePunct, with: "$1")
+    text = regexReplace(text, re: FlowTextRegex.spaceAfterOpenParen, with: "$1")
+    text = regexReplace(text, re: FlowTextRegex.spaceBeforeCloseParen, with: "$1")
 
     // 4. Capitalize after sentence-ending punctuation
-    text = regexReplace(text, pattern: "(?<=[.!?]\\s)([a-záàâãéèêíïóôõöúçñü])") { m in
-        m.uppercased()
+    text = regexReplace(text, re: FlowTextRegex.capitalizeAfterSentence) { m, ns in
+        ns.substring(with: m.range).uppercased()
     }
 
     return text.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-// MARK: - Repeat-loop stripper (port of _strip_repeat_loop)
+// MARK: - Repeat-loop stripper
 
 public func stripRepeatLoop(_ text: String) -> String {
     if text.isEmpty || text.count < 20 { return text }
@@ -379,7 +411,7 @@ public func stripRepeatLoop(_ text: String) -> String {
         let words = s.split(separator: " ").map(String.init)
         if words.count < 6 { break }
         let normed = words.map { norm(Substring($0)) }
-        var best: (Int, Int, Int)? = nil  // (start, ngramSize, runCount)
+        var best: (Int, Int, Int)? = nil
         for n in 1...6 {
             let minRun = n == 1 ? 4 : 3
             var i = 0
@@ -414,9 +446,8 @@ public func stripRepeatLoop(_ text: String) -> String {
             newS += "."
         }
         if newS == s { break }
-        FileHandle.standardError.write("[transcribe] repeat-loop stripped: n=\(n) run=\(run) start=\(start)\n".data(using: .utf8)!)
+        flowLog("[transcribe] repeat-loop stripped: n=\(n) run=\(run) start=\(start)")
         s = newS
     }
     return s
 }
-

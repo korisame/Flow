@@ -21,8 +21,8 @@ public enum FlowIPCServerError: LocalizedError, Equatable {
 
 /// Local JSONL server used by Darkadyan. The server owns the socket path only
 /// after a successful bind and removes it during orderly shutdown.
-public final class FlowIPCServer {
-    public typealias Handler = (FlowIPCRequest) -> FlowIPCResponse
+public final class FlowIPCServer: @unchecked Sendable {
+    public typealias Handler = @Sendable (FlowIPCRequest) -> FlowIPCResponse
 
     public let socketURL: URL
     private let handler: Handler
@@ -76,7 +76,7 @@ public final class FlowIPCServer {
     }
 
     public func emit(_ event: FlowIPCEvent) {
-        let work: () -> Void = { [weak self] in self?.emitLocked(event) }
+        let work: @Sendable () -> Void = { [weak self] in self?.emitLocked(event) }
         if DispatchQueue.getSpecific(key: queueKey) != nil { work() }
         else { queue.async(execute: work) }
     }

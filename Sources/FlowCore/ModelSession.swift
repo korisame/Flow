@@ -18,16 +18,16 @@ private actor ModelOperationGate {
 }
 
 /// Holds only the resident resource. No second model or hidden cache.
-final class ModelSession<Resource> {
+final class ModelSession<Resource>: @unchecked Sendable {
     private let gate = ModelOperationGate()
     private let lock = NSLock()
     private var resident: Resource?
     private var generation: UInt64 = 0
-    private let loader: () async throws -> Resource
-    private let disposer: (Resource) async -> Void
+    private let loader: @Sendable () async throws -> Resource
+    private let disposer: @Sendable (Resource) async -> Void
 
-    init(load: @escaping () async throws -> Resource,
-         dispose: @escaping (Resource) async -> Void) {
+    init(load: @escaping @Sendable () async throws -> Resource,
+         dispose: @escaping @Sendable (Resource) async -> Void) {
         loader = load
         disposer = dispose
     }
@@ -48,7 +48,7 @@ final class ModelSession<Resource> {
         lock.lock(); resident = resource; lock.unlock()
     }
 
-    func withResource<T>(_ operation: (Resource) async throws -> T) async throws -> T {
+    func withResource<T: Sendable>(_ operation: @Sendable (Resource) async throws -> T) async throws -> T {
         markUsed()
         await gate.acquire()
         do {
@@ -89,7 +89,7 @@ final class ModelSession<Resource> {
 
     /// A failed worker must not evict a newer, healthy resource that another
     /// request may already have loaded after the original operation failed.
-    func discardResource(if matches: (Resource) -> Bool) async {
+    func discardResource(if matches: @Sendable (Resource) -> Bool) async {
         await gate.acquire()
         if let resource = current(), matches(resource) {
             setResident(nil)

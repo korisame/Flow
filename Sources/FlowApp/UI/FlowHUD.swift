@@ -49,8 +49,6 @@ struct FlowHUDView: View {
                     .lineLimit(2)
                     .truncationMode(.head)
                     .multilineTextAlignment(.leading)
-                    // Larghezza fissa: senza questo la pillola si allunga
-                    // fino a tutto lo schermo appena la frase cresce.
                     .frame(width: 360, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -73,120 +71,108 @@ struct FlowHUDView: View {
     }
 }
 
-/// Contenitore AppKit dell'HUD: pannello borderless che segue il cursore.
-/// Stessa interfaccia della versione precedente, cosi' il resto dell'app non cambia:
-/// ogni metodo pubblico puo' essere chiamato da qualsiasi thread e rimbalza su main.
+/// Root wrapper that directly observes `FlowUIModel`, eliminating duplicate timers
+/// and tearing down animations cleanly when hidden.
+private struct FlowHUDRootView: View {
+    @Bindable var model: FlowUIModel
+    var onSizeChange: (CGSize) -> Void
+
+    var body: some View {
+        Group {
+            if model.hudVisible && model.state != .idle {
+                FlowHUDView(
+                    state: model.state,
+                    level: model.micLevel,
+                    preview: model.state.isLive ? model.preview : "",
+                    since: model.recordingSince
+                )
+            } else {
+                Color.clear.frame(width: 1, height: 1)
+            }
+        }
+        .fixedSize()
+        .onGeometryChange(for: CGSize.self, of: { $0.size }, action: onSizeChange)
+    }
+}
+
+/// Contenitore AppKit dell'HUD: pannello borderless vicino al cursore.
+@MainActor
 final class HudPanel {
     private var panel: NSPanel?
-    private var hosting: NSHostingView<FlowHUDView>?
-    private var preview = ""
-    private var state: FlowState = .idle
-    private var since: Date?
-    private var levelTimer: Timer?
-    private var level: Double = 0
-    weak var recorder: Recorder?
+    private let model: FlowUIModel
 
-    func setPreview(_ text: String, state: String) {
-        DispatchQueue.main.async { [self] in
-            preview = text
-            show(state: state)
-        }
+    init(model: FlowUIModel) {
+        self.model = model
     }
 
-    func clearPreview() {
-        DispatchQueue.main.async { [self] in preview = "" }
-    }
-
-    func show(state rawState: String) {
-        DispatchQueue.main.async { [self] in
-            guard FlowConfig().bool("show_hud", default: true) else { return }
-            let newState = FlowState(legacy: rawState)
-            if newState.isLive, since == nil { since = .now }
-            if !newState.isLive {
-                since = nil
-                stopLevelPolling()
-            }
-            state = newState
-
-            let p = ensurePanel()
-            render()
-            let size = hosting?.fittingSize ?? NSSize(width: 200, height: 48)
-            p.setContentSize(size)
-
-            let mouse = NSEvent.mouseLocation
-            var x = mouse.x + 18
-            var y = mouse.y - size.height - 12
-            if let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main {
-                x = min(max(screen.frame.minX + 8, x), screen.frame.maxX - size.width - 8)
-                y = min(max(screen.frame.minY + 8, y), screen.frame.maxY - size.height - 8)
-            }
-            p.setFrameOrigin(NSPoint(x: x, y: y))
-            p.orderFrontRegardless()
-            startLevelPolling()
+    func show() {
+        guard model.flag("show_hud", default: true) else { return }
+        let p = ensurePanel()
+        if !model.hudVisible {
+            model.hudVisible = true
+            positionPanel(p, size: p.contentView?.fittingSize ?? NSSize(width: 200, height: 48))
         }
+        p.orderFrontRegardless()
     }
 
     func hide() {
-        DispatchQueue.main.async { [self] in
-            stopLevelPolling()
-            state = .idle
-            since = nil
-            level = 0
-            // Ordering out an NSPanel does not discard its SwiftUI tree. Drop
-            // the live timelines / repeating busy halo before hiding it, or a
-            // completed dictation keeps rendering an invisible HUD at idle.
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { render() }
-            panel?.orderOut(nil)
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            model.hudVisible = false
         }
+        panel?.orderOut(nil)
     }
-
-    // MARK: - Interno
 
     private func ensurePanel() -> NSPanel {
         if let panel { return panel }
-        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 48),
-                        styleMask: [.borderless, .nonactivatingPanel],
-                        backing: .buffered, defer: true)
+        let p = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 48),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: true
+        )
         p.level = .screenSaver
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = false
         p.ignoresMouseEvents = true
         p.collectionBehavior = [.canJoinAllSpaces, .transient, .fullScreenAuxiliary]
-        let view = NSHostingView(rootView: currentView())
+        let view = NSHostingView(rootView: FlowHUDRootView(model: model) { [weak self] size in
+            self?.handleSizeChange(size)
+        })
         p.contentView = view
-        hosting = view
         panel = p
         return p
     }
 
-    private func currentView() -> FlowHUDView {
-        FlowHUDView(state: state,
-                    level: level,
-                    preview: state.isLive ? preview : "",
-                    since: since)
-    }
-
-    private func render() {
-        hosting?.rootView = currentView()
-    }
-
-    private func startLevelPolling() {
-        guard state.isLive, levelTimer == nil else { return }
-        levelTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 24.0, repeats: true) { [weak self] _ in
-            guard let self, let rec = self.recorder else { return }
-            let newLevel = Double(rec.inputLevel)
-            guard abs(newLevel - self.level) > 0.01 else { return }
-            self.level = newLevel
-            self.render()
+    private func handleSizeChange(_ size: CGSize) {
+        guard model.hudVisible, let panel, size.width > 10, size.height > 10 else { return }
+        let target = NSSize(width: ceil(size.width), height: ceil(size.height))
+        if abs(panel.frame.width - target.width) > 1 || abs(panel.frame.height - target.height) > 1 {
+            panel.setContentSize(target)
+            clampToCurrentScreen(panel, size: target)
         }
     }
 
-    private func stopLevelPolling() {
-        levelTimer?.invalidate()
-        levelTimer = nil
+    private func positionPanel(_ p: NSPanel, size: NSSize) {
+        p.setContentSize(size)
+        let mouse = NSEvent.mouseLocation
+        var x = mouse.x + 18
+        var y = mouse.y - size.height - 12
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main {
+            x = min(max(screen.frame.minX + 8, x), screen.frame.maxX - size.width - 8)
+            y = min(max(screen.frame.minY + 8, y), screen.frame.maxY - size.height - 8)
+        }
+        p.setFrameOrigin(NSPoint(x: x, y: y))
+    }
+
+    private func clampToCurrentScreen(_ p: NSPanel, size: NSSize) {
+        var frame = p.frame
+        if let screen = NSScreen.screens.first(where: { $0.frame.intersects(frame) }) ?? NSScreen.main {
+            frame.origin.x = min(max(screen.frame.minX + 8, frame.origin.x), screen.frame.maxX - size.width - 8)
+            frame.origin.y = min(max(screen.frame.minY + 8, frame.origin.y), screen.frame.maxY - size.height - 8)
+            p.setFrameOrigin(frame.origin)
+        }
     }
 }
-

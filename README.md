@@ -1,6 +1,6 @@
 # Flow
 
-Current version: **2.6.4**. Native macOS SwiftUI dictation app, local speech recognition and optional offline punctuation cleanup.
+Current version: **2.7.0**. Native macOS SwiftUI dictation app, local speech recognition and optional offline punctuation cleanup.
 
 ## Build and verify
 
@@ -17,6 +17,13 @@ The packaging script builds a staging bundle under `.build`, resolves SwiftPM's 
 Without a private ASR profile, transcription uses Parakeet Ultra Core ML pinned to revision `95eaa59a39d4394f047a4dc5cce480388a60d1b6`. An optional offline Whisper MLX profile loads a speech worker on first use and releases it after idle. Optional cleanup keeps processing local and preserves original text on failure. Model weights, recordings, transcript databases, local settings and compiled binaries are excluded.
 
 The source was reconstructed in September 2026 and subsequently updated to Ultra. Historical recovery limitations are documented in RECOVERY.md.
+
+## Changes and validation in 2.7.0
+
+- **Concurrency, Swift 6, and reliability**: Compiled all four targets under `.swiftLanguageMode(.v6)`. Replaced `Recorder`'s polling thread with a generation-scoped `DispatchSourceTimer`, added `AVAudioEngineConfigurationChange` recovery, extracted a pure `HotkeyStateMachine` covering push-to-talk/hands-free/Escape/IPC transitions, switched the punctuation worker pipe to non-blocking `poll` I/O with parent-PID watchdog, kept warm Whisper workers alive across application-level `.reported` errors, and added clean `SIGTERM` shutdown handling.
+- **Latency and resource efficiency**: Adaptive post-release tail capture (`0.04s–0.25s`), reused audio tap buffers, gated live-preview buffering, single `0.25s`-timeout pre-paste AX snapshot with `ax-char-count-delta` confirmation fallback, post-paste browser URL lookup, off-main clipboard restore scheduling, cached regexes and snippets, quieter Whisper worker logging (`verbose: None`, `clean_up_tokenization_spaces=False`), and optional silence-aligned `[22s, 28s]` incremental chunk decoding for long recordings (`ChunkSplitter`).
+- **Modular architecture and daily UX**: Split `AppDelegate` into focused components (`HotkeyController`, `DictationPipeline`, `IPCController`, `MemoryLifecycleManager`, `MenuBarController`, `DictionaryPanels`, `LaunchAgentManager`, `FlowNotifier`) backed by rotating file logging (`FlowLogger` -> `~/.flow/app.log` mode `0600`). Added history search (`HistoryDB.search`), popover paste/copy without blocking main, ASR engine switcher, custom `user_aliases`, EN/IT hesitation filler cleanup with Italian verbal-command false-positive guards, and HUD timer cleanup.
+- **Validation**: Swift 6 debug and release builds pass; 87 Swift unit tests pass (plus the env-gated `TranscriberLifecycleIntegrationTests` passing against local Whisper MLX); 25 Python unit tests pass; `FlowCLI` smoke checks (`process`, `inspect-audio`, `transcribe-profile`) pass; and the signed staging `.app` passes `codesign --verify --strict --deep` and isolated `FLOW_SMOKE_TEST=1` IPC v1 (`health`, `status`, `stop`, `cancel`, `SIGTERM` socket cleanup) checks.
 
 ## Changes in 2.6.4
 
@@ -65,6 +72,6 @@ Known limitation: emergency reset does not yet cancel local transcriptions alrea
 
 ## Distribution status
 
-The latest published release is the historical v1.1.0 Python/Whisper app. It does not contain the current Swift app. Build 2.6.4 from source.
+The latest published release is the historical v1.1.0 Python/Whisper app. It does not contain the current Swift app. Build 2.7.0 from source.
 
 Offline punctuation cleanup additionally requires a local Python environment with the worker dependencies and FullStop model weights. Configure `FLOW_PUNCTUATION_PYTHON` and `FLOW_PUNCTUATION_MODEL` for your installation; see RECOVERY.md for the current local defaults. Without these resources, cleanup preserves the original transcription.

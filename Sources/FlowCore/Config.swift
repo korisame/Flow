@@ -1,45 +1,65 @@
 import Foundation
 
-/// Port of flow.py config handling. Same file, same keys: ~/.flow/config.json
-public final class FlowConfig {
-    public static let flowDir = ProcessInfo.processInfo.environment["FLOW_DATA_DIR"].map {
-        URL(fileURLWithPath: $0, isDirectory: true)
-    } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".flow", isDirectory: true)
-    public static let configPath = flowDir.appendingPathComponent("config.json")
+/// Thread-safe configuration store backed by ~/.flow/config.json (or a custom URL for tests).
+public final class FlowConfig: @unchecked Sendable {
+    public static var flowDir: URL {
+        ProcessInfo.processInfo.environment["FLOW_DATA_DIR"].map {
+            URL(fileURLWithPath: $0, isDirectory: true)
+        } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".flow", isDirectory: true)
+    }
 
+    public static var configPath: URL {
+        flowDir.appendingPathComponent("config.json")
+    }
+
+    private let configURL: URL
     private var data: [String: Any]
     private let queue = DispatchQueue(label: "flow.config")
 
-    public static let defaults: [String: Any] = [
-        "backend": "fluidaudio",
-        "model": Transcriber.selectedModelLabel,
-        "cleanup_model": "flow-fullstop-base",
-        "sound_feedback": true,
-        "remove_fillers": true,
-        "verbal_commands": true,
-        "ai_backend": "local",
-        "ai_tone": "neutral",
-        "show_hud": true,
-        "verify_paste": true,
-        "use_context": true,
-        "snippet_expansion": true,
-        "app_tone_overrides": [String: Any](),
-        "user_dictionary": [String](),
-    ]
+    public static var defaults: [String: Any] {
+        [
+            "backend": "fluidaudio",
+            "model": Transcriber.selectedModelLabel,
+            "cleanup_model": "flow-fullstop-base",
+            "sound_feedback": true,
+            "remove_fillers": true,
+            "verbal_commands": true,
+            "ai_backend": "local",
+            "show_hud": true,
+            "verify_paste": true,
+            "snippet_expansion": true,
+            "instant_paste": true,
+            "merge_bursts": true,
+            "live_preview": true,
+            "incremental_long_dictation": true,
+            "keep_cleanup_warm": true,
+            "free_model_idle": true,
+            "preferred_asr_engine": "profile",
+            "user_dictionary": [String](),
+            "user_aliases": [String: String](),
+        ]
+    }
 
-    public init() {
+    public convenience init() {
+        self.init(configURL: Self.configPath)
+    }
+
+    public init(configURL: URL) {
+        self.configURL = configURL
         var loaded: [String: Any] = [:]
         var shouldPersistMigration = false
-        if let raw = try? Data(contentsOf: Self.configPath),
+        if let raw = try? Data(contentsOf: configURL),
            let obj = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] {
             loaded = obj
         }
         var merged = Self.defaults
         for (k, v) in loaded { merged[k] = v }
-        // migration: legacy cloud backends collapse to local (as in flow.py load_config)
+
+        // migration: legacy cloud backends collapse to local
         if let ab = merged["ai_backend"] as? String,
            ["codex", "auto", "openai", "haiku"].contains(ab) {
             merged["ai_backend"] = "local"
+            shouldPersistMigration = true
         }
         if let backend = merged["backend"] as? String,
            ["parakeet-mlx", "parakeet-coreml"].contains(backend) {
@@ -51,9 +71,13 @@ public final class FlowConfig {
             merged["model"] = Transcriber.selectedModelLabel
             shouldPersistMigration = true
         }
-        // Full-auto language: the manual language setting is gone, Flow always
-        // detects the spoken language on its own. Drop any legacy key.
-        merged.removeValue(forKey: "language")
+        // Full-auto language & removed tone controls: clean up obsolete keys.
+        for obsolete in ["language", "use_context", "ai_tone", "app_tone_overrides"] {
+            if merged.removeValue(forKey: obsolete) != nil {
+                shouldPersistMigration = true
+            }
+        }
+
         self.data = merged
         if shouldPersistMigration { save() }
     }
@@ -79,6 +103,15 @@ public final class FlowConfig {
         }
     }
 
+    public func double(_ key: String, default def: Double) -> Double {
+        queue.sync {
+            if let d = data[key] as? Double { return d }
+            if let n = data[key] as? Int { return Double(n) }
+            if let s = data[key] as? String, let d = Double(s) { return d }
+            return def
+        }
+    }
+
     public func stringList(_ key: String) -> [String] {
         queue.sync { (data[key] as? [String]) ?? [] }
     }
@@ -93,16 +126,39 @@ public final class FlowConfig {
     }
 
     public var userDictionary: [String] { stringList("user_dictionary") }
+
+    public var userAliases: [String: String] {
+        queue.sync {
+            guard let raw = data["user_aliases"] as? [String: Any] else { return [:] }
+            var out: [String: String] = [:]
+            for (k, v) in raw {
+                if let s = v as? String {
+                    let kt = k.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let st = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !kt.isEmpty && !st.isEmpty { out[kt] = st }
+                }
+            }
+            return out
+        }
+    }
+
     public var aiBackend: String { string("ai_backend") ?? "local" }
     public var soundFeedback: Bool { bool("sound_feedback", default: true) }
     public var removeFillers: Bool { bool("remove_fillers", default: true) }
+    public var incrementalLongDictation: Bool { bool("incremental_long_dictation", default: true) }
+
+    public var preferredAsrEngine: String {
+        let v = string("preferred_asr_engine")?.lowercased() ?? "profile"
+        return (v == "ultra") ? "ultra" : "profile"
+    }
 
     public func save() {
         queue.sync {
             guard let raw = try? JSONSerialization.data(
                 withJSONObject: data, options: [.prettyPrinted, .sortedKeys]) else { return }
-            try? FileManager.default.createDirectory(at: Self.flowDir, withIntermediateDirectories: true)
-            try? raw.write(to: Self.configPath, options: .atomic)
+            try? FileManager.default.createDirectory(at: configURL.deletingLastPathComponent(),
+                                                     withIntermediateDirectories: true)
+            try? raw.write(to: configURL, options: .atomic)
         }
     }
 }

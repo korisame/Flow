@@ -2,21 +2,24 @@ import AppKit
 import Observation
 import FlowCore
 
-/// Ponte osservabile tra l'AppDelegate (che resta il proprietario della pipeline)
-/// e le viste SwiftUI di barra, HUD e pannello.
-/// Va toccato solo dal thread principale: l'AppDelegate lo aggiorna sempre da li'.
+/// Ponte osservabile tra AppDelegate e le viste SwiftUI (barra, HUD, pannello).
+@MainActor
 @Observable
 final class FlowUIModel {
     weak var app: AppDelegate?
 
+    var hudVisible: Bool = false
     var state: FlowState = .loading
     var statusLine: String = "Caricamento modello…"
     var recordingSince: Date?
     var micLevel: Double = 0
     var preview: String = ""
     var history: [(stamp: String, text: String)] = []
+    var searchResults: [(stamp: String, text: String)] = []
+    var searchQuery: String = "" {
+        didSet { reloadSearch() }
+    }
     var stats: (count: Int, words: Int, avg: Double) = (0, 0, 0)
-    var lastError: String?
     var hasRecoveryAudio = false
 
     private var levelTimer: Timer?
@@ -25,7 +28,15 @@ final class FlowUIModel {
         self.app = app
     }
 
-    // MARK: - Aggiornamenti dallo strato AppKit
+    var isSearching: Bool {
+        !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var displayedHistory: [(stamp: String, text: String)] {
+        isSearching ? searchResults : Array(history.dropFirst())
+    }
+
+    // MARK: - Aggiornamenti di stato
 
     func apply(legacyState: String) {
         let new = FlowState(legacy: legacyState)
@@ -46,13 +57,25 @@ final class FlowUIModel {
         history = store.recent(limit: 10).map { (stamp: $0.0, text: $0.1) }
         let s = store.stats()
         stats = (s.count, s.sumChars / 5, s.avgTotal)
+        if isSearching { reloadSearch() }
+    }
+
+    func reloadSearch() {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, let store = app?.store else {
+            searchResults = []
+            return
+        }
+        searchResults = store.search(query: q, limit: 25).map { (stamp: $0.0, text: $0.1) }
     }
 
     private func startLevelPolling() {
         guard levelTimer == nil else { return }
         levelTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 24.0, repeats: true) { [weak self] _ in
-            guard let self, let rec = self.app?.recorder else { return }
-            self.micLevel = Double(rec.inputLevel)
+            Task { @MainActor [weak self] in
+                guard let self, let rec = self.app?.recorder else { return }
+                self.micLevel = Double(rec.inputLevel)
+            }
         }
     }
 
@@ -62,23 +85,28 @@ final class FlowUIModel {
     }
 
     // MARK: - Config
-    // Copie osservabili: FlowConfig non e' osservabile, quindi le viste leggono
-    // queste e ogni scrittura passa da qui.
 
     var aiBackend: String = "local"
-    var aiTone: String = "auto"
     var flags: [String: Bool] = [:]
-    var asrDisplayName: String { app?.transcriber.displayName ?? "Modello locale" }
-    var supportsLivePreview: Bool { app?.transcriber.supportsLivePreview ?? true }
+    var asrDisplayName: String = "Modello locale"
+    var supportsLivePreview: Bool = true
+    var hasWorkerProfile: Bool = false
+    var selectedAsrEngine: String = "profile"
+    var isSwitchingEngine: Bool = false
 
     func reloadConfig() {
         guard let app else { return }
+        let t = app.currentTranscriber
         aiBackend = app.cfg.aiBackend
-        aiTone = app.cfg.string("ai_tone") ?? "auto"
+        asrDisplayName = t.displayName
+        supportsLivePreview = t.supportsLivePreview
+        hasWorkerProfile = TranscriberConfiguration.hasWorkerProfile
+        selectedAsrEngine = app.cfg.preferredAsrEngine
+
         var next: [String: Bool] = [:]
         for row in FlowPanelView.switches {
             next[row.key] = row.key == "launch_at_login"
-                ? app.launchAgentInstalled()
+                ? LaunchAgentManager.isInstalled()
                 : app.cfg.bool(row.key, default: true)
         }
         flags = next
@@ -89,46 +117,58 @@ final class FlowUIModel {
     func setBackend(_ id: String) {
         app?.cfg.set("ai_backend", id)
         aiBackend = id
-        app?.syncMenuState()
     }
 
-    func setTone(_ id: String) {
-        app?.cfg.set("ai_tone", id)
-        aiTone = id
-        app?.syncMenuState()
+    func switchAsrEngine(_ mode: String) {
+        app?.switchAsrEngine(mode)
     }
 
     func toggle(_ key: String) {
         let newValue = !flag(key)
         app?.setFlag(key, newValue)
-        flags[key] = key == "launch_at_login" ? (app?.launchAgentInstalled() ?? newValue) : newValue
+        flags[key] = key == "launch_at_login" ? LaunchAgentManager.isInstalled() : newValue
     }
 
     // MARK: - Azioni
 
     func pasteLast() {
         guard let text = history.first?.text else { return }
-        _ = app?.paster.paste(text)
+        paste(text)
     }
 
-    func paste(_ text: String) { _ = app?.paster.paste(text) }
+    /// Closes Flow's popover and yields app focus before pasting asynchronously
+    /// so Cmd+V lands in the user's underlying application without blocking main.
+    func paste(_ text: String) {
+        app?.closePanel()
+        NSApp.hide(nil)
+        guard let paster = app?.paster else { return }
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.12) {
+            _ = paster.paste(text)
+        }
+    }
+
+    func copy(_ text: String) {
+        app?.paster.stageOnClipboard(text)
+        app?.notify("Copiato", "Testo copiato negli appunti.")
+    }
 
     func clearHistory() {
         app?.store?.clearHistory()
-        app?.rebuildHistoryMenu()
+        searchQuery = ""
         reloadHistory()
     }
 
-    func freeMemory() { app?.cbFreeMemory(NSMenuItem()) }
-    func openRecoveryAudio() { app?.cbOpenRecoveryAudio(NSMenuItem()) }
-    func retranscribeLastAudio() { app?.cbRetranscribeLastAudio(NSMenuItem()) }
-    func reset() { app?.cbEmergencyReset(NSMenuItem()) }
-    func openHub() { app?.cbOpenHub(NSMenuItem()) }
-    func editDictionary() { app?.cbEditDictionary(NSMenuItem()) }
-    func suggestDictionary() { app?.cbSuggestDictionary(NSMenuItem()) }
-    func setCurrentAppTone() { app?.cbSetCurrentAppTone(NSMenuItem()) }
+    func freeMemory() { app?.freeMemory() }
+    func openRecoveryAudio() { app?.openRecoveryAudio() }
+    func retranscribeLastAudio() { app?.retranscribeLastAudio() }
+    func reset() { app?.emergencyReset() }
+    func openHub() { app?.openHub() }
+    func editDictionary() { app?.editDictionary() }
+    func editAliases() { app?.editAliases() }
+    func suggestDictionary() { app?.suggestDictionary() }
+    func openKeyboardSettings() { app?.openKeyboardSettings() }
     func kofi() { NSWorkspace.shared.open(URL(string: KOFI_URL)!) }
-    func restart() { app?.cbRestart(NSMenuItem()) }
+    func restart() { app?.restartApp() }
     func quit() { NSApp.terminate(nil) }
 
     func openPermissions() {
@@ -137,7 +177,6 @@ final class FlowUIModel {
     }
 
     var needsPermission: Bool {
-        statusLine.contains("⚠") || statusLine.lowercased().contains("grant")
+        statusLine.contains("⚠") || statusLine.lowercased().contains("grant") || statusLine.lowercased().contains("concedi")
     }
 }
-

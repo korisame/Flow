@@ -35,7 +35,7 @@ struct FlowPanelView: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text("Flow").font(.system(size: 14, weight: .semibold))
-                    Text(APP_VERSION.replacingOccurrences(of: "-swift", with: ""))
+                    Text(APP_VERSION)
                         .font(.system(size: 9.5, weight: .semibold, design: .rounded))
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(Capsule().fill(FlowTheme.accent.opacity(0.18)))
@@ -80,7 +80,7 @@ struct FlowPanelView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - Palco: stato corrente
+    // MARK: - Palco
 
     private var stage: some View {
         VStack(spacing: 10) {
@@ -136,6 +136,7 @@ struct FlowPanelView: View {
     private var hint: String {
         switch model.state {
         case .loading: "Il modello si sta caricando"
+        case .recording, .handsFree, .transcribing: "Premi Esc per annullare"
         default: "Fn premuto = detta · doppio Fn = mani libere"
         }
     }
@@ -167,26 +168,39 @@ struct FlowPanelView: View {
             }
 
             if let last = model.history.first {
-                Button { model.paste(last.text) } label: {
-                    HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Button { model.paste(last.text) } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.down.doc")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(FlowTheme.accent)
+                            Text(last.text)
+                                .font(.system(size: 11))
+                                .lineLimit(1)
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 0)
+                            Text("incolla")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(.quaternary.opacity(0.3)))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button { model.copy(last.text) } label: {
                         Image(systemName: "doc.on.clipboard")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(FlowTheme.accent)
-                        Text(last.text)
-                            .font(.system(size: 11))
-                            .lineLimit(1)
-                            .foregroundStyle(.primary)
-                        Spacer(minLength: 0)
-                        Text("incolla")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
+                            .padding(7)
+                            .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(.quaternary.opacity(0.3)))
                     }
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(.quaternary.opacity(0.3)))
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .help("Copia negli appunti")
                 }
-                .buttonStyle(.plain)
             } else {
                 Text("Nessuna dettatura ancora")
                     .font(.system(size: 10.5)).foregroundStyle(.tertiary)
@@ -210,22 +224,59 @@ struct FlowPanelView: View {
             }
 
             if showHistory {
-                VStack(spacing: 3) {
-                    ForEach(Array(model.history.dropFirst().enumerated()), id: \.offset) { _, row in
-                        Button { model.paste(row.text) } label: {
-                            HStack(spacing: 6) {
-                                Text(row.text)
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
+                VStack(spacing: 5) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                        TextField("Cerca nella cronologia…", text: $model.searchQuery)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 11))
+                        if !model.searchQuery.isEmpty {
+                            Button { model.searchQuery = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.tertiary)
                             }
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(HoverRowStyle())
                     }
-                    if model.history.count > 1 {
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(.quaternary.opacity(0.35)))
+
+                    ScrollView {
+                        VStack(spacing: 3) {
+                            ForEach(Array(model.displayedHistory.enumerated()), id: \.offset) { _, row in
+                                HStack(spacing: 4) {
+                                    Button { model.paste(row.text) } label: {
+                                        HStack(spacing: 6) {
+                                            Text(row.text)
+                                                .font(.system(size: 10.5))
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                            Spacer(minLength: 0)
+                                        }
+                                        .padding(.horizontal, 8).padding(.vertical, 4)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(HoverRowStyle())
+
+                                    Button { model.copy(row.text) } label: {
+                                        Image(systemName: "doc.on.doc")
+                                            .font(.system(size: 9.5))
+                                            .foregroundStyle(.tertiary)
+                                            .padding(4)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("Copia")
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 150)
+
+                    if model.history.count > 1 && !model.isSearching {
                         HStack {
                             Spacer()
                             Button("Svuota cronologia") { model.clearHistory() }
@@ -251,16 +302,33 @@ struct FlowPanelView: View {
 
             if showSettings {
                 VStack(alignment: .leading, spacing: 11) {
-                    Text("Trascrizione: \(model.asrDisplayName)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    labeled("Rifinitura AI") {
+                    if model.hasWorkerProfile {
+                        labeled("Motore trascrizione") {
+                            Chip(label: "Whisper 6-bit",
+                                 selected: model.selectedAsrEngine == "profile") {
+                                model.switchAsrEngine("profile")
+                            }
+                            .disabled(model.isSwitchingEngine || model.state.isLive || model.state.isBusy)
+
+                            Chip(label: "Parakeet Ultra",
+                                 selected: model.selectedAsrEngine == "ultra") {
+                                model.switchAsrEngine("ultra")
+                            }
+                            .disabled(model.isSwitchingEngine || model.state.isLive || model.state.isBusy)
+                        }
+                    } else {
+                        Text("Trascrizione: \(model.asrDisplayName)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    labeled("Rifinitura punteggiatura") {
                         ForEach(AI_BACKENDS, id: \.0) { id, label in
                             Chip(label: label.components(separatedBy: "  ·  ").first ?? label,
                                  selected: model.aiBackend == id) { model.setBackend(id) }
                         }
                     }
-                    Text("FullStop corregge la punteggiatura senza riscrivere le parole.")
+                    Text("FullStop inserisce la punteggiatura in locale senza riscrivere le parole.")
                         .font(.caption).foregroundStyle(.secondary)
 
                     VStack(spacing: 6) {
@@ -277,12 +345,28 @@ struct FlowPanelView: View {
                                 .font(.system(size: 10.5, weight: .medium))
                         }
                         .buttonStyle(SoftButtonStyle(tint: FlowTheme.think))
+                        Button { model.editAliases() } label: {
+                            Label("Alias", systemImage: "arrow.left.arrow.right")
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .buttonStyle(SoftButtonStyle(tint: FlowTheme.think))
                         Button { model.suggestDictionary() } label: {
                             Label("Suggerisci", systemImage: "wand.and.stars")
                                 .font(.system(size: 10.5, weight: .medium))
                         }
                         .buttonStyle(SoftButtonStyle(tint: FlowTheme.think))
                     }
+
+                    Button { model.openKeyboardSettings() } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "globe")
+                                .font(.system(size: 10))
+                            Text("Tasto Fn apre le emoji? Apri Impostazioni Tastiera…")
+                                .font(.system(size: 10))
+                        }
+                        .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -290,12 +374,13 @@ struct FlowPanelView: View {
     }
 
     static let switches: [(key: String, title: String, subtitle: String?)] = [
-        ("instant_paste", "Incolla immediato", "poi rifinisce il testo sul posto"),
+        ("incremental_long_dictation", "Trascrizione incrementale", "riduce l'attesa sulle dettature >30s"),
+        ("instant_paste", "Incolla immediato", "per rifinitura asincrona"),
         ("merge_bursts", "Unisci dettature vicine", "punteggiatura continua entro 25s"),
         ("live_preview", "Anteprima dal vivo", nil),
         ("remove_fillers", "Togli intercalari", nil),
         ("verbal_commands", "Comandi vocali", nil),
-        ("use_context", "Usa il contesto dell'app", nil),
+        ("snippet_expansion", "Espandi snippet", nil),
         ("sound_feedback", "Suoni", nil),
         ("show_hud", "Mostra HUD", nil),
         ("verify_paste", "Verifica l'incolla", nil),
@@ -404,7 +489,6 @@ struct HoverRowStyle: ButtonStyle {
     }
 }
 
-/// Glifo di Flow: onda dentro un cerchio, che respira quando registra.
 struct FlowMark: View {
     var tint: Color
     var active: Bool

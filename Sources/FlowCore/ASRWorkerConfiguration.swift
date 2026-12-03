@@ -2,7 +2,7 @@ import Foundation
 
 /// An optional local ASR runtime. The profile contains installation paths and
 /// stays outside the repository, next to Flow's other private settings.
-public struct ASRWorkerConfiguration {
+public struct ASRWorkerConfiguration: @unchecked Sendable {
     public let displayName: String
     public let modelLabel: String
     public let selectionID: String
@@ -47,13 +47,24 @@ public struct ASRWorkerConfiguration {
     }
 }
 
-public enum TranscriberConfiguration {
+public enum TranscriberConfiguration: @unchecked Sendable {
     case ultra
     case worker(ASRWorkerConfiguration)
     case invalid(String)
 
-    public static func configured() -> TranscriberConfiguration {
-        let url = FlowConfig.flowDir.appendingPathComponent("asr-profile.json")
+    public static var profileURL: URL {
+        FlowConfig.flowDir.appendingPathComponent("asr-profile.json")
+    }
+
+    public static var hasWorkerProfile: Bool {
+        FileManager.default.fileExists(atPath: profileURL.path)
+    }
+
+    public static func configured(preferredEngine: String = "profile") -> TranscriberConfiguration {
+        if preferredEngine.lowercased() == "ultra" {
+            return .ultra
+        }
+        let url = profileURL
         guard FileManager.default.fileExists(atPath: url.path) else { return .ultra }
         do { return .worker(try ASRWorkerConfiguration(url: url)) }
         catch { return .invalid(error.localizedDescription) }

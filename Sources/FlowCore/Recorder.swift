@@ -1,15 +1,14 @@
 import Foundation
 import AVFoundation
+import os
 
 public enum FlowAudio {
     public static let sampleRate = 16_000
     public static let blockMs = 80
-    /// Keep capturing this long after Fn release so in-flight blocks land
-    /// in the buffer (otherwise the end of the dictation gets cropped).
+    /// Maximum tail capture after Fn release so in-flight words land in the buffer.
     public static let tailCaptureS = 0.25
+    public static let minTailCaptureS = 0.04
     /// RMS threshold shared by hands-free segmentation and the batch gate.
-    /// It is deliberately above the trailing-silence threshold so low-level
-    /// room/mic noise cannot be mistaken for a dictation.
     public static let speechRMS: Float = 0.018
     public static let trimRMS: Float = 0.005
     public static let vadWindowMs = 30
@@ -20,8 +19,6 @@ public enum FlowAudio {
 }
 
 /// Energy-only voice-activity result used to keep silent captures out of ASR.
-/// A single click can exceed an RMS threshold, so valid speech needs both a
-/// short contiguous run and enough voiced windows overall.
 public struct FlowVoiceActivity: Equatable, Sendable {
     public let totalWindows: Int
     public let voicedWindows: Int
@@ -34,9 +31,7 @@ public struct FlowVoiceActivity: Equatable, Sendable {
     }
 }
 
-/// Inspect 16 kHz mono samples with the same RMS threshold used by the
-/// recorder's legacy hands-free VAD. This is intentionally independent of
-/// recorder mode so push-to-talk is gated too.
+/// Inspect 16 kHz mono samples with the RMS threshold shared with VAD.
 public func voiceActivity(in audio: [Float]) -> FlowVoiceActivity {
     guard !audio.isEmpty else {
         return FlowVoiceActivity(totalWindows: 0, voicedWindows: 0,
@@ -77,106 +72,215 @@ public func voiceActivity(in audio: [Float]) -> FlowVoiceActivity {
                              peakRMS: peakRMS)
 }
 
-/// Microphone recorder: 16 kHz mono float32 with hands-free RMS VAD.
-/// Port of flow.py Recorder (sounddevice -> AVAudioEngine).
-public final class Recorder {
+/// Microphone recorder: 16 kHz mono float32 with adaptive tail capture,
+/// DispatchSourceTimer watchdog, and automatic AVAudioEngineConfigurationChange recovery.
+public final class Recorder: @unchecked Sendable {
+    private struct SampleState: Sendable {
+        var buf: [[Float]] = []
+        var bufStartSamples: [Int] = []
+        var totalSamples: Int = 0
+        var sessionBuf: [[Float]] = []
+        var keepSessionBuffer: Bool = false
+        var lastCbUptime: Double = 0
+        var lastSpeechUptime: Double? = nil
+        var levelValue: Float = 0
+        var lastUttSpeechT: Double? = nil
+        var hadSpeech: Bool = false
+    }
+
+    private struct LifecycleFlags: Sendable {
+        var recording: Bool = false
+        var handsFree: Bool = false
+        var onUtterance: (@Sendable ([Float]) -> Void)? = nil
+    }
+
+    private let lifecycleQueue = DispatchQueue(label: "flow.recorder.lifecycle")
+    private let utteranceQueue = DispatchQueue(label: "flow.recorder.utterance")
+    private let sampleLock = OSAllocatedUnfairLock(initialState: SampleState())
+    private let flagsLock = OSAllocatedUnfairLock(initialState: LifecycleFlags())
+
     private var engine: AVAudioEngine?
-    private var converter: AVAudioConverter?
+    private var configObserver: NSObjectProtocol?
+    private var watchdogTimer: DispatchSourceTimer?
+    private var watchdogGeneration: UInt64 = 0
+
     private let outFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32,
                                           sampleRate: 16_000, channels: 1,
                                           interleaved: false)!
-
-    private var buf: [[Float]] = []
-    private var sessionBuf: [[Float]] = []
-    private let bufLock = NSLock()
-
-    private var recording = false
-    private var handsFree = false
-    private var onUtterance: (([Float]) -> Void)?
-
-    private var lastSpeechT: Double? = nil
-    private var hadSpeech = false
-    private var lastCbT: Double = 0
-
-    private var watchdog: Thread?
-    private var watchdogRun = false
-
     private let minSamples = Int(Double(FlowAudio.sampleRate) * FlowAudio.minUttSec)
     private let overlapSamples = Int(Double(FlowAudio.sampleRate) * 0.25)
 
-    /// Livello del microfono smussato, 0...1, per la forma d'onda dell'HUD.
-    private var levelValue: Float = 0
-    private let levelLock = NSLock()
-
     public init() {}
 
-    public var isRecording: Bool { recording }
-    public var isHandsFree: Bool { handsFree }
+    deinit {
+        _ = stop(skipTail: true)
+    }
 
-    /// Ultimo livello udito (RMS normalizzato con attacco veloce e rilascio lento).
+    public var isRecording: Bool {
+        flagsLock.withLock { $0.recording }
+    }
+
+    public var isHandsFree: Bool {
+        flagsLock.withLock { $0.handsFree }
+    }
+
+    /// Smoothed microphone input level in 0...1 for HUD/menu waveform.
     public var inputLevel: Float {
-        levelLock.lock(); defer { levelLock.unlock() }
-        return levelValue
+        sampleLock.withLock { $0.levelValue }
     }
 
-    private func updateLevel(_ rms: Float) {
-        // La voce parlata sta intorno a 0.02...0.25 di RMS: normalizzo li'.
-        let normalized = min(1, max(0, (rms - 0.004) / 0.16))
-        levelLock.lock()
-        levelValue = normalized > levelValue
-            ? levelValue + (normalized - levelValue) * 0.6      // attacco
-            : levelValue + (normalized - levelValue) * 0.18     // rilascio
-        levelLock.unlock()
+    /// Adaptive tail sleep: keep full 250ms when speech just occurred near key release,
+    /// and shrink toward 40ms when the speaker already paused before releasing Fn.
+    public static func tailSleepDuration(
+        now: Double,
+        lastSpeechUptime: Double?,
+        maxTail: Double = FlowAudio.tailCaptureS,
+        minTail: Double = FlowAudio.minTailCaptureS
+    ) -> Double {
+        guard let lastSpeechUptime else { return minTail }
+        let silenceElapsed = max(0, now - lastSpeechUptime)
+        return min(maxTail, max(minTail, maxTail - silenceElapsed))
     }
 
-    public func start(handsFree: Bool = false, onUtterance: (([Float]) -> Void)? = nil) throws {
-        bufLock.lock()
-        buf = []
-        sessionBuf = []
-        bufLock.unlock()
-        self.handsFree = handsFree
-        self.onUtterance = onUtterance
-        lastSpeechT = nil
-        hadSpeech = false
-        lastCbT = ProcessInfo.processInfo.systemUptime
+    public func start(
+        handsFree: Bool = false,
+        keepSessionBuffer: Bool = false,
+        onUtterance: (@Sendable ([Float]) -> Void)? = nil
+    ) throws {
+        let now = ProcessInfo.processInfo.systemUptime
+        sampleLock.withLock {
+            $0.buf = []
+            $0.bufStartSamples = []
+            $0.totalSamples = 0
+            $0.sessionBuf = []
+            $0.keepSessionBuffer = keepSessionBuffer
+            $0.lastCbUptime = now
+            $0.lastSpeechUptime = nil
+            $0.levelValue = 0
+            $0.lastUttSpeechT = nil
+            $0.hadSpeech = false
+        }
 
-        // Flag FIRST, engine second. openEngine() blocks for tens of ms (up to
-        // ~0.8s on a retry); if `recording` only flipped afterwards, an Fn
-        // release arriving in that window would see isRecording == false, skip
-        // the stop, and leave a recording nobody ever ends — the next press
-        // then wiped the buffer and the dictation was lost with no paste.
-        recording = true
+        // Flag FIRST, engine second so rapid release/stop sees isRecording == true.
+        flagsLock.withLock {
+            $0.recording = true
+            $0.handsFree = handsFree
+            $0.onUtterance = onUtterance
+        }
+
         do {
-            try openEngine()
+            try lifecycleQueue.sync {
+                try openEngineLocked()
+                guard isRecording else {
+                    teardownEngineLocked()
+                    return
+                }
+                startWatchdogLocked()
+            }
         } catch {
-            recording = false
-            self.handsFree = false
-            self.onUtterance = nil
+            flagsLock.withLock {
+                $0.recording = false
+                $0.handsFree = false
+                $0.onUtterance = nil
+            }
             throw error
         }
-        // A stop that arrived from another path (IPC, quit) while the engine was
-        // opening already cleared the flag: don't leave a live engine behind
-        // with no watchdog and no owner.
-        guard recording else {
-            teardownEngine()
-            return
-        }
-        startWatchdog()
     }
 
-    /// Promote a running push-to-talk stream to hands-free in place
-    /// (double-press) without recreating the stream. Hands-free records the
-    /// whole session continuously and transcribes ONCE on stop (no live VAD
-    /// segmentation): batch transcription is higher quality and Parakeet is
-    /// fast enough that the wait is short.
     public func promoteToHandsFree() {
-        self.handsFree = true
-        self.onUtterance = nil
+        flagsLock.withLock {
+            guard $0.recording else { return }
+            $0.handsFree = true
+            $0.onUtterance = nil
+        }
     }
 
-    private func openEngine() throws {
+    public func setHandsFree(_ enabled: Bool) {
+        flagsLock.withLock { $0.handsFree = enabled }
+    }
+
+    /// Stop recording and return 16 kHz mono samples.
+    public func stop(skipTail: Bool = false) -> [Float] {
+        let wasRecording = flagsLock.withLock { flags -> Bool in
+            guard flags.recording else { return false }
+            flags.recording = false
+            return true
+        }
+        guard wasRecording else { return [] }
+
+        if !skipTail {
+            let lastSpeech = sampleLock.withLock { $0.lastSpeechUptime }
+            let delay = Self.tailSleepDuration(now: ProcessInfo.processInfo.systemUptime,
+                                               lastSpeechUptime: lastSpeech)
+            if delay > 0 {
+                Thread.sleep(forTimeInterval: delay)
+            }
+        }
+
+        flagsLock.withLock {
+            $0.handsFree = false
+            $0.onUtterance = nil
+        }
+
+        lifecycleQueue.sync {
+            watchdogGeneration &+= 1
+            stopWatchdogLocked()
+            teardownEngineLocked()
+        }
+
+        return sampleLock.withLock { state in
+            let audio = flatten(chunks: state.buf, totalCount: state.totalSamples)
+            state.buf = []
+            state.bufStartSamples = []
+            state.totalSamples = 0
+            state.sessionBuf = []
+            state.keepSessionBuffer = false
+            state.levelValue = 0
+            state.lastSpeechUptime = nil
+            state.lastUttSpeechT = nil
+            state.hadSpeech = false
+            return audio
+        }
+    }
+
+    /// Non-destructive snapshot of recent session audio (used for live preview).
+    public func sessionAudio(maxSamples: Int? = nil) -> [Float] {
+        sampleLock.withLock { state in
+            let source = state.keepSessionBuffer ? state.sessionBuf : state.buf
+            if let maxSamples {
+                return audioTail(from: source, maxSamples: maxSamples)
+            }
+            return source.flatMap { $0 }
+        }
+    }
+
+    /// Non-destructive snapshot of captured audio starting at `offset` samples.
+    public func audioSnapshot(fromSample offset: Int = 0) -> [Float] {
+        sampleLock.withLock { state in
+            let start = max(0, offset)
+            guard start < state.totalSamples else { return [] }
+            var out: [Float] = []
+            out.reserveCapacity(state.totalSamples - start)
+            for (idx, chunk) in state.buf.enumerated() {
+                let chunkStart = state.bufStartSamples[idx]
+                let chunkEnd = chunkStart + chunk.count
+                if chunkEnd <= start { continue }
+                if chunkStart >= start {
+                    out.append(contentsOf: chunk)
+                } else {
+                    out.append(contentsOf: chunk[(start - chunkStart)...])
+                }
+            }
+            return out
+        }
+    }
+
+    // MARK: - Lifecycle (must run on lifecycleQueue)
+
+    private func openEngineLocked() throws {
         var lastError: Error? = nil
         for attempt in 0..<2 {
+            guard isRecording else { return }
             do {
                 let e = AVAudioEngine()
                 let input = e.inputNode
@@ -185,151 +289,189 @@ public final class Recorder {
                     throw NSError(domain: "Flow", code: 10,
                                   userInfo: [NSLocalizedDescriptionKey: "no input device"])
                 }
-                let conv = AVAudioConverter(from: inFormat, to: outFormat)
-                let frames = AVAudioFrameCount(inFormat.sampleRate * Double(FlowAudio.blockMs) / 1000.0)
-                input.installTap(onBus: 0, bufferSize: frames, format: inFormat) { [weak self] pcm, _ in
-                    self?.audioCallback(pcm)
+                guard let conv = AVAudioConverter(from: inFormat, to: outFormat) else {
+                    throw NSError(domain: "Flow", code: 12,
+                                  userInfo: [NSLocalizedDescriptionKey: "audio converter unavailable"])
                 }
+                let frames = AVAudioFrameCount(inFormat.sampleRate * Double(FlowAudio.blockMs) / 1000.0)
+                let ratio = 16_000.0 / inFormat.sampleRate
+                let initialCap = max(AVAudioFrameCount(Double(frames) * ratio + 64), 64)
+                var reusableOut = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: initialCap)
+                let targetFormat = outFormat
+
+                input.installTap(onBus: 0, bufferSize: frames, format: inFormat) { [weak self] pcm, _ in
+                    guard let self else { return }
+                    let cap = max(AVAudioFrameCount(Double(pcm.frameLength) * ratio + 64), 64)
+                    if reusableOut == nil || reusableOut!.frameCapacity < cap {
+                        reusableOut = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: cap)
+                    }
+                    guard let out = reusableOut else { return }
+                    out.frameLength = 0
+                    self.audioCallback(pcm, converter: conv, outBuffer: out)
+                }
+
                 e.prepare()
                 try e.start()
-                // Drop any previous engine before taking ownership of the new
-                // one, otherwise a re-entrant start leaks an AVAudioEngine whose
-                // input tap keeps feeding audioCallback into the same buffers.
-                teardownEngine()
+                teardownEngineLocked()
                 self.engine = e
-                self.converter = conv
+                sampleLock.withLock { $0.lastCbUptime = ProcessInfo.processInfo.systemUptime }
+
+                let engineID = ObjectIdentifier(e)
+                configObserver = NotificationCenter.default.addObserver(
+                    forName: .AVAudioEngineConfigurationChange,
+                    object: e,
+                    queue: nil
+                ) { [weak self] _ in
+                    guard let self else { return }
+                    self.lifecycleQueue.async {
+                        self.handleConfigurationChangeLocked(expectedEngineID: engineID)
+                    }
+                }
                 return
             } catch {
                 lastError = error
                 flowLog("[rec] engine open attempt \(attempt + 1) failed: \(error)")
-                Thread.sleep(forTimeInterval: 0.4)
+                if attempt == 0 && isRecording {
+                    Thread.sleep(forTimeInterval: 0.4)
+                }
             }
         }
         throw lastError ?? NSError(domain: "Flow", code: 11)
     }
 
-    private func audioCallback(_ pcm: AVAudioPCMBuffer) {
-        // Convert to 16 kHz mono float32. Never throw out of the callback.
-        guard let conv = converter else { return }
-        let ratio = 16_000.0 / pcm.format.sampleRate
-        let cap = AVAudioFrameCount(Double(pcm.frameLength) * ratio + 64)
-        guard let out = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: max(cap, 64)) else { return }
+    private func teardownEngineLocked() {
+        if let observer = configObserver {
+            NotificationCenter.default.removeObserver(observer)
+            configObserver = nil
+        }
+        if let e = engine {
+            e.inputNode.removeTap(onBus: 0)
+            e.stop()
+        }
+        engine = nil
+    }
+
+    private func handleConfigurationChangeLocked(expectedEngineID: ObjectIdentifier) {
+        guard isRecording, let activeEngine = self.engine, ObjectIdentifier(activeEngine) == expectedEngineID else { return }
+        flowLog("[rec] audio configuration changed, restarting input stream")
+        teardownEngineLocked()
+        do {
+            try openEngineLocked()
+        } catch {
+            flowLog("[rec] config-change restart failed: \(error)")
+        }
+    }
+
+    private func startWatchdogLocked() {
+        stopWatchdogLocked()
+        watchdogGeneration &+= 1
+        let gen = watchdogGeneration
+        let timer = DispatchSource.makeTimerSource(queue: lifecycleQueue)
+        timer.schedule(deadline: .now() + 0.3, repeating: 0.3)
+        timer.setEventHandler { [weak self] in
+            self?.watchdogTickLocked(generation: gen)
+        }
+        watchdogTimer = timer
+        timer.resume()
+    }
+
+    private func stopWatchdogLocked() {
+        watchdogTimer?.cancel()
+        watchdogTimer = nil
+    }
+
+    private func watchdogTickLocked(generation: UInt64) {
+        guard generation == watchdogGeneration, isRecording else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let lastCb = sampleLock.withLock { $0.lastCbUptime }
+        if now - lastCb > 1.2 {
+            flowLog("[rec] watchdog: input stalled, restarting stream")
+            teardownEngineLocked()
+            do {
+                try openEngineLocked()
+            } catch {
+                flowLog("[rec] watchdog restart failed: \(error)")
+            }
+        }
+    }
+
+    // MARK: - Audio tap callback
+
+    private func audioCallback(_ pcm: AVAudioPCMBuffer, converter: AVAudioConverter, outBuffer out: AVAudioPCMBuffer) {
         var fed = false
         var err: NSError?
-        conv.convert(to: out, error: &err) { _, status in
+        converter.convert(to: out, error: &err) { _, status in
             if fed { status.pointee = .noDataNow; return nil }
             fed = true
             status.pointee = .haveData
             return pcm
         }
         guard err == nil, let ch = out.floatChannelData, out.frameLength > 0 else { return }
-        let chunk = Array(UnsafeBufferPointer(start: ch[0], count: Int(out.frameLength)))
-
-        bufLock.lock()
-        buf.append(chunk)
-        sessionBuf.append(chunk)
-        bufLock.unlock()
-        lastCbT = ProcessInfo.processInfo.systemUptime
+        let count = Int(out.frameLength)
+        let chunk = Array(UnsafeBufferPointer(start: ch[0], count: count))
 
         var sum: Float = 0
         for s in chunk { sum += s * s }
-        let rms = sqrt(sum / Float(max(1, chunk.count)))
-        updateLevel(rms)
-
-        // Hands-free RMS VAD segmentation
-        guard handsFree, let onUtterance else { return }
+        let rms = sqrt(sum / Float(max(1, count)))
         let now = ProcessInfo.processInfo.systemUptime
-        if rms > FlowAudio.speechRMS {
-            lastSpeechT = now
-            hadSpeech = true
-        }
-        if hadSpeech, let lastSpeech = lastSpeechT, now - lastSpeech > FlowAudio.silenceSec {
-            bufLock.lock()
-            let audio = buf.flatMap { $0 }
-            if audio.count > overlapSamples {
-                buf = [Array(audio.suffix(overlapSamples))]
-            } else {
-                buf = [audio]
+
+        let normalized = min(1, max(0, (rms - 0.004) / 0.16))
+        let flags = flagsLock.withLock { $0 }
+
+        let utterancePayload: (([Float]), @Sendable ([Float]) -> Void)? = sampleLock.withLock { state in
+            state.bufStartSamples.append(state.totalSamples)
+            state.buf.append(chunk)
+            state.totalSamples += count
+            if state.keepSessionBuffer {
+                state.sessionBuf.append(chunk)
             }
-            bufLock.unlock()
-            hadSpeech = false
-            lastSpeechT = nil
-            if audio.count >= minSamples {
-                let payload = audio
-                Thread.detachNewThread { onUtterance(payload) }
+            state.lastCbUptime = now
+            if rms >= FlowAudio.speechRMS {
+                state.lastSpeechUptime = now
             }
-        }
-    }
+            state.levelValue = normalized > state.levelValue
+                ? state.levelValue + (normalized - state.levelValue) * 0.6
+                : state.levelValue + (normalized - state.levelValue) * 0.18
 
-    /// Stop and return the recorded 16 kHz mono samples (with tail capture).
-    public func stop() -> [Float] {
-        // Idempotent: a duplicate stop must not return an empty buffer and
-        // make the caller believe the dictation was silent.
-        guard recording else { return [] }
-        recording = false
-        // Tail capture: the last word is often still in flight. audioCallback
-        // keeps appending to `buf` regardless of the flag, so the tail is still
-        // collected while we wait here.
-        Thread.sleep(forTimeInterval: FlowAudio.tailCaptureS)
-        handsFree = false
-        onUtterance = nil
-        levelLock.lock(); levelValue = 0; levelLock.unlock()
-        stopWatchdog()
-        teardownEngine()
-        bufLock.lock()
-        let audio = buf.flatMap { $0 }
-        buf = []
-        bufLock.unlock()
-        return audio
-    }
-
-    /// Snapshot of the whole session without clearing.
-    public func sessionAudio(maxSamples: Int? = nil) -> [Float] {
-        bufLock.lock()
-        defer { bufLock.unlock() }
-        if let maxSamples { return audioTail(from: sessionBuf, maxSamples: maxSamples) }
-        return sessionBuf.flatMap { $0 }
-    }
-
-    private func teardownEngine() {
-        if let e = engine {
-            e.inputNode.removeTap(onBus: 0)
-            e.stop()
-        }
-        engine = nil
-        converter = nil
-    }
-
-    // MARK: - Watchdog (port: restart stream when callbacks stall > 1.2 s)
-
-    private func startWatchdog() {
-        watchdogRun = true
-        let t = Thread { [weak self] in
-            while let self, self.watchdogRun {
-                Thread.sleep(forTimeInterval: 0.3)
-                guard self.recording else { continue }
-                let now = ProcessInfo.processInfo.systemUptime
-                if now - self.lastCbT > 1.2 {
-                    flowLog("[rec] watchdog: input stalled, restarting stream")
-                    self.teardownEngine()
-                    do {
-                        try self.openEngine()
-                        self.lastCbT = ProcessInfo.processInfo.systemUptime
-                    } catch {
-                        flowLog("[rec] watchdog restart failed: \(error)")
+            if flags.handsFree, let cb = flags.onUtterance {
+                if rms > FlowAudio.speechRMS {
+                    state.lastUttSpeechT = now
+                    state.hadSpeech = true
+                }
+                if state.hadSpeech, let lastSpeech = state.lastUttSpeechT, now - lastSpeech > FlowAudio.silenceSec {
+                    let audio = flatten(chunks: state.buf, totalCount: state.totalSamples)
+                    if audio.count > overlapSamples {
+                        let tail = Array(audio.suffix(overlapSamples))
+                        state.buf = [tail]
+                        state.bufStartSamples = [0]
+                        state.totalSamples = tail.count
+                    } else {
+                        state.buf = [audio]
+                        state.bufStartSamples = [0]
+                        state.totalSamples = audio.count
+                    }
+                    state.hadSpeech = false
+                    state.lastUttSpeechT = nil
+                    if audio.count >= minSamples {
+                        return (audio, cb)
                     }
                 }
             }
+            return nil
         }
-        t.name = "flow-rec-watchdog"
-        t.start()
-        watchdog = t
-    }
 
-    private func stopWatchdog() {
-        watchdogRun = false
-        watchdog = nil
+        if let (payload, cb) = utterancePayload {
+            utteranceQueue.async { cb(payload) }
+        }
     }
+}
+
+private func flatten(chunks: [[Float]], totalCount: Int) -> [Float] {
+    guard totalCount > 0 else { return [] }
+    var out: [Float] = []
+    out.reserveCapacity(totalCount)
+    for chunk in chunks { out.append(contentsOf: chunk) }
+    return out
 }
 
 /// Build only the bounded preview tail rather than copying a whole long dictation.
@@ -345,9 +487,8 @@ func audioTail(from chunks: [[Float]], maxSamples: Int) -> [Float] {
     return tail.reversed().flatMap { $0 }
 }
 
-/// RMS-based trailing-silence trim (port of the numpy fallback:
-/// rms_threshold=0.005, win_ms=30, keep_pad_ms=200). An entirely silent
-/// capture is represented as an empty buffer, not as the original samples.
+/// RMS-based trailing-silence trim (rms_threshold=0.005, win_ms=30, keep_pad_ms=200).
+/// An entirely silent capture is represented as an empty buffer.
 public func trimTrailingSilence(_ audio: [Float]) -> [Float] {
     if audio.isEmpty { return audio }
     let win = Int(Double(FlowAudio.sampleRate) * Double(FlowAudio.vadWindowMs) / 1000.0)
@@ -366,4 +507,3 @@ public func trimTrailingSilence(_ audio: [Float]) -> [Float] {
     let cut = min(audio.count, lastSpeechEnd + pad)
     return Array(audio[0..<cut])
 }
-

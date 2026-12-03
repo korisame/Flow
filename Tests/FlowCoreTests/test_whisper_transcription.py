@@ -97,6 +97,9 @@ class RecognitionTests(unittest.TestCase):
         self.assertFalse(long["condition_on_previous_text"])
         self.assertGreaterEqual(long["sample_len"], 400)
         self.assertEqual(original["return_timestamps"], False)
+        self.assertNotIn("verbose", short)
+        quiet = safe_options({"verbose": False, "hotwords": ["Example"]}, 30)
+        self.assertIsNone(quiet["verbose"])
         retry = safe_options(original, 20, retry=True)
         self.assertNotIn("hotwords", retry)
 

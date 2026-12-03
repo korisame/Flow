@@ -178,7 +178,10 @@ def tokenizer_only_loader(enabled):
     original = Model.__dict__["post_load_hook"]
 
     def post_load(model, model_path):
-        tokenizer = WhisperTokenizer.from_pretrained(str(model_path), local_files_only=True)
+        tokenizer = WhisperTokenizer.from_pretrained(
+            str(model_path), local_files_only=True, clean_up_tokenization_spaces=False
+        )
+        tokenizer.clean_up_tokenization_spaces = False
         model._processor = types.SimpleNamespace(tokenizer=tokenizer)
         config_path = Path(model_path) / "generation_config.json"
         if config_path.exists():
@@ -216,6 +219,9 @@ def encoder_reuse(model, enabled=True, shared_language_window=False):
 
     def encode(inputs):
         for previous, features in cached:
+            if inputs is previous:
+                stats["encoder_hits"] += 1
+                return features
             if inputs.shape == previous.shape and inputs.dtype == previous.dtype:
                 if bool(mx.array_equal(inputs, previous).item()):
                     stats["encoder_hits"] += 1

@@ -1,6 +1,10 @@
 import Foundation
 
-/// Port of flow.py _apply_snippets.
+private let SNIPPET_TRIGGER_REGEX = try! NSRegularExpression(
+    pattern: "^(?:snippet|inserisci snippet|espandi snippet)\\s+(.+)$",
+    options: [.caseInsensitive]
+)
+
 public func applySnippets(_ text: String, store: HistoryDB, enabled: Bool) -> (String, Int) {
     if text.isEmpty || !enabled { return (text, 0) }
     let snippets = store.listSnippets()
@@ -13,11 +17,10 @@ public func applySnippets(_ text: String, store: HistoryDB, enabled: Bool) -> (S
     }
 
     var key = stripped.lowercased()
-    if let re = try? NSRegularExpression(pattern: "^(?:snippet|inserisci snippet|espandi snippet)\\s+(.+)$",
-                                         options: [.caseInsensitive]),
-       let m = re.firstMatch(in: stripped, range: NSRange(location: 0, length: (stripped as NSString).length)),
+    let nsStripped = stripped as NSString
+    if let m = SNIPPET_TRIGGER_REGEX.firstMatch(in: stripped, range: NSRange(location: 0, length: nsStripped.length)),
        m.numberOfRanges > 1 {
-        key = (stripped as NSString).substring(with: m.range(at: 1))
+        key = nsStripped.substring(with: m.range(at: 1))
             .trimmingCharacters(in: .whitespaces).lowercased()
     }
     if let s = lowerMap[key] {
@@ -43,4 +46,3 @@ public func applySnippets(_ text: String, store: HistoryDB, enabled: Bool) -> (S
     }
     return (out, count)
 }
-

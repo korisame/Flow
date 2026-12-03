@@ -1,7 +1,7 @@
 import AppKit
 
 /// Preserve every representation, including copied images and file references.
-struct ClipboardSnapshot {
+struct ClipboardSnapshot: @unchecked Sendable {
     private let items: [[NSPasteboard.PasteboardType: Data]]
 
     init(_ pasteboard: NSPasteboard) {

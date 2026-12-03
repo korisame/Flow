@@ -3,8 +3,7 @@ import SQLite3
 
 private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-/// One dictation record, mirrors the history table written by flow.py.
-public struct HistoryRecord {
+public struct HistoryRecord: Sendable {
     public var createdAt: String
     public var text: String
     public var rawText: String?
@@ -39,11 +38,13 @@ public struct HistoryRecord {
     }
 }
 
-/// Same DB and schema as the Python app: ~/.flow/flow.sqlite, table history.
-public final class HistoryDB {
-    public static let dbPath = FlowConfig.flowDir.appendingPathComponent("flow.sqlite").path
+public final class HistoryDB: @unchecked Sendable {
+    public static var dbPath: String {
+        FlowConfig.flowDir.appendingPathComponent("flow.sqlite").path
+    }
     private var db: OpaquePointer?
     private let queue = DispatchQueue(label: "flow.history")
+    private var cachedSnippets: [Snippet]? = nil
 
     public init?(path: String = HistoryDB.dbPath) {
         guard sqlite3_open(path, &db) == SQLITE_OK else {
@@ -82,10 +83,16 @@ public final class HistoryDB {
         );
         CREATE INDEX IF NOT EXISTS idx_history_created ON history(created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_history_app ON history(app_bundle, created_at DESC);
+        CREATE TABLE IF NOT EXISTS snippets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            phrase TEXT NOT NULL UNIQUE,
+            replacement TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            use_count INTEGER NOT NULL DEFAULT 0
+        );
         """
         sqlite3_exec(db, schema, nil, nil, nil)
-        // Additive, repeatable migration. Old rows remain NULL; older Flow
-        // versions continue reading and inserting their original columns.
+
         var columns: OpaquePointer?
         var hasLatency = false
         if sqlite3_prepare_v2(db, "PRAGMA table_info(history)", -1, &columns, nil) == SQLITE_OK {
@@ -158,16 +165,23 @@ public final class HistoryDB {
         }
     }
 
-    // MARK: - Snippets (same table as flow.py FlowStore)
+    // MARK: - Snippets
 
-    public struct Snippet {
+    public struct Snippet: Sendable, Equatable {
         public let phrase: String
         public let replacement: String
         public let useCount: Int
+
+        public init(phrase: String, replacement: String, useCount: Int = 0) {
+            self.phrase = phrase
+            self.replacement = replacement
+            self.useCount = useCount
+        }
     }
 
     public func listSnippets() -> [Snippet] {
         queue.sync {
+            if let cached = cachedSnippets { return cached }
             var out: [Snippet] = []
             var stmt: OpaquePointer?
             let sql = """
@@ -182,7 +196,41 @@ public final class HistoryDB {
                 let c = Int(sqlite3_column_int64(stmt, 2))
                 out.append(Snippet(phrase: p, replacement: r, useCount: c))
             }
+            cachedSnippets = out
             return out
+        }
+    }
+
+    public func upsertSnippet(phrase: String, replacement: String) {
+        let p = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        let r = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !p.isEmpty, !r.isEmpty else { return }
+        queue.sync {
+            var stmt: OpaquePointer?
+            let sql = """
+            INSERT INTO snippets (phrase, replacement, enabled)
+            VALUES (?, ?, 1)
+            ON CONFLICT(phrase) DO UPDATE SET replacement = excluded.replacement, enabled = 1
+            """
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, p, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(stmt, 2, r, -1, SQLITE_TRANSIENT)
+            sqlite3_step(stmt)
+            cachedSnippets = nil
+        }
+    }
+
+    public func deleteSnippet(phrase: String) {
+        let p = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !p.isEmpty else { return }
+        queue.sync {
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "DELETE FROM snippets WHERE phrase = ?", -1, &stmt, nil) == SQLITE_OK else { return }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, p, -1, SQLITE_TRANSIENT)
+            sqlite3_step(stmt)
+            cachedSnippets = nil
         }
     }
 
@@ -193,6 +241,7 @@ public final class HistoryDB {
             defer { sqlite3_finalize(stmt) }
             sqlite3_bind_text(stmt, 1, phrase, -1, SQLITE_TRANSIENT)
             sqlite3_step(stmt)
+            cachedSnippets = nil
         }
     }
 
@@ -210,17 +259,41 @@ public final class HistoryDB {
         }
     }
 
-    public func clearHistory() {
-        queue.sync { sqlite3_exec(db, "DELETE FROM history", nil, nil, nil) }
+    public func search(query: String, limit: Int = 25) -> [(String, String)] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return recent(limit: limit) }
+        let escaped = trimmed
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
+        let pattern = "%\(escaped)%"
+        return queue.sync {
+            var out: [(String, String)] = []
+            var stmt: OpaquePointer?
+            let sql = "SELECT created_at, text FROM history WHERE text LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT ?"
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return out }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, pattern, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_int64(stmt, 2, Int64(max(1, limit)))
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                let ts = sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? ""
+                let tx = sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? ""
+                out.append((ts, tx))
+            }
+            return out
+        }
     }
 
-    public struct Stats {
+    public func clearHistory() {
+        queue.sync { _ = sqlite3_exec(db, "DELETE FROM history", nil, nil, nil) }
+    }
+
+    public struct Stats: Sendable {
         public var count = 0
         public var sumChars = 0
         public var avgTotal = 0.0
         public var topApps: [(String, Int)] = []
         public var snippetCount = 0
-
     }
 
     public func stats() -> Stats {
@@ -252,7 +325,6 @@ public final class HistoryDB {
         }
     }
 
-    /// Latest rows for the History menu (created_at, text), newest first.
     public func recent(limit: Int = 10) -> [(String, String)] {
         queue.sync {
             var out: [(String, String)] = []

@@ -2,7 +2,7 @@ import Foundation
 import AppKit
 import ApplicationServices
 
-public struct AppContext {
+public struct AppContext: Sendable {
     public var bundleId: String?
     public var appName: String?
     public var url: String?
@@ -11,13 +11,12 @@ public struct AppContext {
     public init() {}
 }
 
-public struct PasteResult {
+public struct PasteResult: Sendable {
     public var ok: Bool?      // nil = unverified
     public var method: String
     public var error: String?
     public var pasteS: Double = 0
-    /// PID that owned the focused element when the text was pasted. Used to
-    /// prove we are still looking at the same target before correcting it.
+    /// PID that owned the focused element when the text was pasted.
     public var targetPid: pid_t = 0
     public var dispatchedAt: Double?
     public var confirmedAt: Double?
@@ -32,28 +31,89 @@ public struct PasteResult {
     }
 }
 
+struct FocusedSnapshot: Sendable {
+    let pid: pid_t
+    let role: String?
+    let text: String?
+    let charCount: Int?
+    let selectedRange: CFRange?
+
+    init(
+        pid: pid_t = 0,
+        role: String? = nil,
+        text: String? = nil,
+        charCount: Int? = nil,
+        selectedRange: CFRange? = nil
+    ) {
+        self.pid = pid
+        self.role = role
+        self.text = text
+        self.charCount = charCount
+        self.selectedRange = selectedRange
+    }
+}
+
 /// Injectable target/clock for deterministic insertion tests without keystrokes
 /// or accessibility reads against the user's foreground application.
 struct PasteAccess {
-    var focusedInfo: () -> (String?, String?)
-    var focusedPid: () -> pid_t
+    var focusedSnapshot: () -> FocusedSnapshot
     var sendPaste: () -> Void
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     var sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
+
+    init(
+        focusedSnapshot: @escaping () -> FocusedSnapshot,
+        sendPaste: @escaping () -> Void,
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        sleep: @escaping (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
+    ) {
+        self.focusedSnapshot = focusedSnapshot
+        self.sendPaste = sendPaste
+        self.now = now
+        self.sleep = sleep
+    }
+
+    init(
+        focusedInfo: @escaping () -> (String?, String?),
+        focusedPid: @escaping () -> pid_t,
+        sendPaste: @escaping () -> Void,
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        sleep: @escaping (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
+    ) {
+        self.focusedSnapshot = {
+            let (role, text) = focusedInfo()
+            return FocusedSnapshot(pid: focusedPid(), role: role, text: text)
+        }
+        self.sendPaste = sendPaste
+        self.now = now
+        self.sleep = sleep
+    }
 }
 
 /// Paster: pasteboard + synthetic Cmd+V, with clipboard save/restore and
-/// AX verification. Port of flow.py _paste / _verify_paste_result.
-public final class Paster {
+/// bounded-timeout AX verification.
+public final class Paster: @unchecked Sendable {
+    private static let axTimeoutSeconds: Float = 0.25
+
     private var clipboardSaved: ClipboardSnapshot? = nil
     private var clipboardWrittenChangeCount: Int? = nil
     private let pasteboard: NSPasteboard
-    private var access: PasteAccess?
-    private var restoreTimer: Timer? = nil
+    private let access: PasteAccess?
+    private var restoreWorkItem: DispatchWorkItem? = nil
+    private let restoreQueue = DispatchQueue(label: "flow.paster.restore")
     private let lock = NSLock()
-    public var verifyPaste = true
+    private let verifyFlagLock = NSLock()
+    private var _verifyPaste = true
 
-    public init(pasteboard: NSPasteboard = .general) { self.pasteboard = pasteboard }
+    public var verifyPaste: Bool {
+        get { verifyFlagLock.withLock { _verifyPaste } }
+        set { verifyFlagLock.withLock { _verifyPaste = newValue } }
+    }
+
+    public init(pasteboard: NSPasteboard = .general) {
+        self.pasteboard = pasteboard
+        self.access = nil
+    }
 
     init(pasteboard: NSPasteboard, access: PasteAccess) {
         self.pasteboard = pasteboard
@@ -72,24 +132,29 @@ public final class Paster {
 
     // MARK: - Context capture
 
-    public func captureContext(includeText: Bool) -> AppContext {
+    /// Captures frontmost app context quickly; browser URL is excluded from the
+    /// critical path by default and can be resolved post-paste via `captureBrowserURL`.
+    public func captureContext(includeText: Bool, includeURL: Bool = false) -> AppContext {
         var ctx = AppContext()
         if let app = NSWorkspace.shared.frontmostApplication {
             ctx.bundleId = app.bundleIdentifier
             ctx.appName = app.localizedName
         }
         if includeText {
-            let (role, text) = focusedElementInfo()
-            ctx.focusedRole = role
-            ctx.focusedText = text
+            let snap = readSnapshot(includeText: true)
+            ctx.focusedRole = snap.role
+            ctx.focusedText = snap.text
         }
-        if let b = ctx.bundleId, ["com.apple.Safari", "com.google.Chrome"].contains(b) {
-            ctx.url = browserURL(bundleId: b)
+        if includeURL {
+            ctx.url = captureBrowserURL(bundleId: ctx.bundleId)
         }
         return ctx
     }
 
-    private func browserURL(bundleId: String) -> String? {
+    public func captureBrowserURL(bundleId: String?) -> String? {
+        guard let bundleId, ["com.apple.Safari", "com.google.Chrome"].contains(bundleId) else {
+            return nil
+        }
         let script = bundleId == "com.apple.Safari"
             ? "tell application \"Safari\" to get URL of current tab of front window"
             : "tell application \"Google Chrome\" to get URL of active tab of front window"
@@ -100,8 +165,8 @@ public final class Paster {
         p.standardOutput = pipe
         p.standardError = Pipe()
         do { try p.run() } catch { return nil }
-        let deadline = Date().addingTimeInterval(0.8)
-        while p.isRunning && Date() < deadline { usleep(20_000) }
+        let deadline = Date().addingTimeInterval(0.35)
+        while p.isRunning && Date() < deadline { usleep(15_000) }
         if p.isRunning { p.terminate(); return nil }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         let s = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -110,38 +175,43 @@ public final class Paster {
 
     private func focusedElement() -> AXUIElement? {
         let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, Self.axTimeoutSeconds)
         var focused: CFTypeRef?
         guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
               let el = focused else { return nil }
-        return (el as! AXUIElement)
+        let element = (el as! AXUIElement)
+        AXUIElementSetMessagingTimeout(element, Self.axTimeoutSeconds)
+        return element
     }
 
-    /// PID owning the currently focused element. Unlike
-    /// NSWorkspace.frontmostApplication this is a direct AX query, so it is
-    /// accurate when called from the worker thread.
-    private func focusedPid() -> pid_t {
-        if let access { return access.focusedPid() }
-        guard let element = focusedElement() else { return 0 }
+    private func readSnapshot(includeText: Bool) -> FocusedSnapshot {
+        if let access { return access.focusedSnapshot() }
+        guard let element = focusedElement() else { return FocusedSnapshot() }
+
         var pid: pid_t = 0
-        return AXUIElementGetPid(element, &pid) == .success ? pid : 0
-    }
+        let pidValue = AXUIElementGetPid(element, &pid) == .success ? pid : 0
 
-    private func focusedElementInfo() -> (String?, String?) {
-        if let access { return access.focusedInfo() }
-        guard let element = focusedElement() else { return (nil, nil) }
         var roleRef: CFTypeRef?
-        var role: String? = nil
-        if AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef) == .success {
-            role = roleRef as? String
+        let role = AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef) == .success
+            ? (roleRef as? String) : nil
+
+        guard includeText else {
+            return FocusedSnapshot(pid: pidValue, role: role)
         }
+
         var valueRef: CFTypeRef?
         var text: String? = nil
-        if AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef) == .success {
-            if let s = valueRef as? String {
-                text = String(s.suffix(2000))
-            }
+        if AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef) == .success,
+           let s = valueRef as? String {
+            text = String(s.suffix(2000))
         }
-        return (role, text)
+
+        var countRef: CFTypeRef?
+        let charCount = AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute as CFString, &countRef) == .success
+            ? (countRef as? NSNumber)?.intValue : nil
+
+        let range = selectedRange(of: element)
+        return FocusedSnapshot(pid: pidValue, role: role, text: text, charCount: charCount, selectedRange: range)
     }
 
     // MARK: - Clipboard
@@ -149,18 +219,19 @@ public final class Paster {
     func writeClipboard(_ s: String) {
         pasteboard.clearContents()
         pasteboard.setString(s, forType: .string)
-        lock.lock(); clipboardWrittenChangeCount = pasteboard.changeCount; lock.unlock()
+        lock.lock()
+        clipboardWrittenChangeCount = pasteboard.changeCount
+        lock.unlock()
     }
 
     func saveClipboard() {
-        // Cancel an earlier fragment's timer before Cmd+V can see its restore.
-        let cancel = { self.restoreTimer?.invalidate(); self.restoreTimer = nil }
-        if Thread.isMainThread { cancel() }
-        else { DispatchQueue.main.sync(execute: cancel) }
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
+        restoreWorkItem?.cancel()
+        restoreWorkItem = nil
         if clipboardSaved == nil || clipboardWrittenChangeCount != pasteboard.changeCount {
             clipboardSaved = ClipboardSnapshot(pasteboard)
         }
+        lock.unlock()
     }
 
     func restoreClipboardIfUnchanged() {
@@ -169,24 +240,26 @@ public final class Paster {
         let expectedChangeCount = clipboardWrittenChangeCount
         clipboardSaved = nil
         clipboardWrittenChangeCount = nil
+        restoreWorkItem = nil
         lock.unlock()
         guard let saved, pasteboard.changeCount == expectedChangeCount else { return }
         saved.restore(to: pasteboard)
     }
 
     private func scheduleRestore() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.restoreTimer?.invalidate()
-            self.restoreTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self] _ in
-                self?.restoreClipboardIfUnchanged()
-                self?.restoreTimer = nil
-            }
+        lock.lock()
+        restoreWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.restoreClipboardIfUnchanged()
         }
+        restoreWorkItem = item
+        lock.unlock()
+        restoreQueue.asyncAfter(deadline: .now() + 1.2, execute: item)
     }
 
-    /// PID that owns the element with keyboard focus right now.
-    public func focusedTargetPid() -> pid_t { focusedPid() }
+    public func focusedTargetPid() -> pid_t {
+        readSnapshot(includeText: false).pid
+    }
 
     private func selectedRange(of element: AXUIElement) -> CFRange? {
         var rangeRef: CFTypeRef?
@@ -198,10 +271,6 @@ public final class Paster {
         return range
     }
 
-    /// Put the insertion point back at the end of the text after a whole-value
-    /// rewrite, so the next paste appends instead of landing at the top.
-    /// Only done when the caret was at the end to begin with: if the user had
-    /// deliberately clicked somewhere else, leave their cursor alone.
     private func restoreCaret(in element: AXUIElement, wasAtEnd: Bool, newLength: Int) {
         guard wasAtEnd else { return }
         var range = CFRange(location: newLength, length: 0)
@@ -213,7 +282,6 @@ public final class Paster {
         }
     }
 
-    /// Where the insertion point is, for diagnosing out-of-order pastes.
     public func describeCaret() -> String {
         guard let element = focusedElement() else { return "caret: no focused element" }
         var valueRef: CFTypeRef?
@@ -222,20 +290,13 @@ public final class Paster {
         var roleRef: CFTypeRef?
         let role = AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef) == .success
             ? (roleRef as? String) : nil
-        var rangeRef: CFTypeRef?
         var caret = "n/a"
-        if AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
-           let axValue = rangeRef, CFGetTypeID(axValue) == AXValueGetTypeID() {
-            var range = CFRange()
-            if AXValueGetValue(axValue as! AXValue, .cfRange, &range) {
-                caret = "loc=\(range.location) len=\(range.length)"
-            }
+        if let range = selectedRange(of: element) {
+            caret = "loc=\(range.location) len=\(range.length)"
         }
         return "caret: role=\(role ?? "?") textLen=\(value?.count ?? -1) \(caret)"
     }
 
-    /// Does the focused field still end with exactly this text? Used to decide
-    /// whether a previous dictation is still intact and can be extended.
     public func focusedTextEndsWith(_ text: String) -> Bool {
         guard !text.isEmpty, let element = focusedElement() else { return false }
         var valueRef: CFTypeRef?
@@ -244,26 +305,18 @@ public final class Paster {
         return current.hasSuffix(text)
     }
 
-    /// Put `text` on the clipboard and keep it there, so the user can recover a
-    /// dictation that could not be placed with a plain Cmd+V.
     public func stageOnClipboard(_ text: String) {
         writeClipboard(text)
         keepTextOnClipboard()
     }
 
-    /// Leave the transcript on the clipboard instead of restoring the previous
-    /// contents, and cancel any restore already armed by an earlier fragment of
-    /// the same burst. Used when the paste could not be confirmed: the text is
-    /// then one Cmd+V away instead of being silently discarded.
     private func keepTextOnClipboard() {
         lock.lock()
         clipboardSaved = nil
         clipboardWrittenChangeCount = nil
+        restoreWorkItem?.cancel()
+        restoreWorkItem = nil
         lock.unlock()
-        DispatchQueue.main.async { [weak self] in
-            self?.restoreTimer?.invalidate()
-            self?.restoreTimer = nil
-        }
     }
 
     // MARK: - Key synthesis
@@ -294,33 +347,25 @@ public final class Paster {
 
     // MARK: - Paste
 
-    /// Roles that cannot receive text. Cmd+V into one of these does nothing at
-    /// all, so send the transcript to the clipboard rather than into a menu.
-    /// Menu roles only: unambiguous, and both observed cases were AXMenuItem.
-    /// Deliberately excludes AXButton — some web/Electron composers report it
-    /// while a real editable field has focus.
     private static let nonEditableRoles: Set<String> = [
         "AXMenuItem", "AXMenu", "AXMenuBar", "AXMenuBarItem",
     ]
 
     public func paste(_ text: String, contextBefore: AppContext? = nil) -> PasteResult {
         let t0 = now
-        var result = PasteResult(ok: nil, method: "unverified", error: nil)
-        // Re-read the focused element NOW. `contextBefore` was captured before
-        // the cleanup LLM ran and is seconds stale, so using its text as the
-        // length baseline compared against the wrong field contents.
-        let (roleNow, textNow) = verifyPaste ? focusedElementInfo() : (nil, nil)
-        // The fresh AX baseline above is sufficient. Do not repeat that read
-        // or launch a browser AppleScript on the insertion critical path.
+        let shouldVerify = verifyPaste
+        let snapNow = readSnapshot(includeText: shouldVerify)
+
         var before = contextBefore ?? AppContext()
-        if verifyPaste { before.focusedText = textNow }
+        if shouldVerify {
+            before.focusedText = snapNow.text
+            if before.focusedRole == nil { before.focusedRole = snapNow.role }
+        }
 
-        // Save clipboard once per burst
         saveClipboard()
-
         writeClipboard(text)
 
-        if let role = roleNow, Self.nonEditableRoles.contains(role) {
+        if let role = snapNow.role, Self.nonEditableRoles.contains(role) {
             keepTextOnClipboard()
             var r = PasteResult(ok: false, method: "target-not-editable",
                                 error: "focused element is \(role) — text left on the clipboard")
@@ -328,19 +373,15 @@ public final class Paster {
             return r
         }
 
-        let pid = focusedPid()
-        // NSPasteboard.setString is synchronous. Let AX confirmation determine
-        // when the target has consumed Cmd+V instead of sleeping unconditionally.
+        let pid = snapNow.pid
         let dispatchedAt = now
         sendPaste()
 
-        result = verifyResult(text: text, before: before)
+        var result = verifyResult(text: text, before: before, beforeSnapshot: snapNow)
         result.dispatchedAt = dispatchedAt
         if result.ok == true { result.confirmedAt = now }
         result.targetPid = pid
         if result.ok == false {
-            // Genuinely not confirmed: keep the transcript reachable with Cmd+V
-            // instead of restoring the old clipboard over it.
             keepTextOnClipboard()
         } else {
             scheduleRestore()
@@ -349,24 +390,18 @@ public final class Paster {
         return result
     }
 
-    // MARK: - Two-phase paste (draft now, polish later)
+    // MARK: - Two-phase paste
 
-    public enum ReplaceOutcome: String {
-        case replaced          // corrected in place
-        case identical         // nothing to change
-        case focusChanged      // user moved on: draft left alone
-        case textChanged       // user kept typing: draft left alone
-        case caretMoved        // insertion point left the text we pasted
-        case tooLongToRetype   // no settable AX value and too big to backspace
-        case unavailable       // no AX access
+    public enum ReplaceOutcome: String, Sendable {
+        case replaced
+        case identical
+        case focusChanged
+        case textChanged
+        case caretMoved
+        case tooLongToRetype
+        case unavailable
     }
 
-    /// Replace a draft that was just pasted with its cleaned-up version.
-    ///
-    /// This only ever runs when we can prove the draft is still the tail of the
-    /// focused field, so a user who kept typing, switched app, or sent the
-    /// message never gets characters eaten. When it cannot prove that, the
-    /// draft simply stays — it is valid text, just missing a few commas.
     public func replaceDraft(_ draft: String, with final: String,
                              expectedPid: pid_t) -> ReplaceOutcome {
         if draft == final { return .identical }
@@ -382,42 +417,26 @@ public final class Paster {
         guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef) == .success,
               let current = valueRef as? String else { return .unavailable }
 
-        // The draft must still be exactly what sits at the end of the field.
         guard current.hasSuffix(draft) else { return .textChanged }
-
         guard let caretBefore = selectedRange(of: element) else { return .unavailable }
         guard FlowTextSelection.isCaretAtEnd(caretBefore, of: current) else { return .caretMoved }
 
-        // Preferred path: rewrite the value directly. Instant, atomic, and it
-        // cannot race the keyboard. Plain AppKit text fields support it.
         var settable = DarwinBoolean(false)
         if AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success,
            settable.boolValue {
             let rewritten = String(current.dropLast(draft.count)) + final
             if AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString,
                                             rewritten as CFTypeRef) == .success {
-                // Replacing the whole value resets the insertion point in most
-                // implementations, usually to 0. Leaving it there sent the NEXT
-                // dictation to the top of the field, above the previous one.
                 restoreCaret(in: element, wasAtEnd: true,
                              newLength: rewritten.utf16.count)
                 return .replaced
             }
         }
 
-        // Fallback for Electron/WebKit composers, which expose the value but
-        // refuse to have it set: retype the tail. Bounded, so a long dictation
-        // never turns into a thousand synthetic keystrokes.
         guard draft.count <= 300 else { return .tooLongToRetype }
-
-        // Backspaces delete whatever sits before the insertion point, so they
-        // are only safe when the insertion point is still at the end of the
-        // text we pasted. If the app moved it, or the user selected something,
-        // deleting here would eat the wrong characters.
         guard FlowTextSelection.isCaretAtEnd(selectedRange(of: element), of: current) else { return .caretMoved }
 
         saveClipboard()
-
         sendBackspaces(draft.count)
         Thread.sleep(forTimeInterval: 0.05)
         writeClipboard(final)
@@ -428,12 +447,7 @@ public final class Paster {
         return .replaced
     }
 
-    /// Poll the focused element instead of reading it once. Electron and
-    /// WebKit composers (Claude, ChatGPT, Safari) publish the new AX value tens
-    /// to hundreds of ms after Cmd+V, so a single early read reported perfectly
-    /// good pastes as failures. Returns as soon as the text is visible, so the
-    /// common case stays as fast as before.
-    private func verifyResult(text: String, before: AppContext) -> PasteResult {
+    private func verifyResult(text: String, before: AppContext, beforeSnapshot: FocusedSnapshot) -> PasteResult {
         if !verifyPaste { return PasteResult(ok: nil, method: "unverified", error: nil) }
         if text.isEmpty { return PasteResult(ok: true, method: "empty", error: nil) }
 
@@ -442,24 +456,18 @@ public final class Paster {
         }
         let needle = normalize(String(text.suffix(180)))
         let beforeLen = before.focusedText?.count ?? 0
+        let minDelta = max(1, min(text.count / 2, 20))
 
         let started = now
-        // Preserve the previous post-key budget (120ms + 1.2s verification).
         let deadline = started + 1.32
         var sawAX = false
         repeat {
-            let (_, afterText) = focusedElementInfo()
-            if let after = afterText {
+            let snap = readSnapshot(includeText: true)
+            if let after = snap.text {
                 sawAX = true
                 let haystack = normalize(after)
-                // Repeating the last dictation can match text already present
-                // before Cmd+V. Only confirm early when the field changed.
-                // For identical replacements retain the old 120ms settle time.
                 let mayConfirm = after != before.focusedText || now - started >= 0.12
                 if mayConfirm && !needle.isEmpty && haystack.contains(needle) {
-                    // Landing anywhere other than the end means the insertion
-                    // point was not where the previous dictation left it, which
-                    // is how a follow-up ends up above the text it should follow.
                     let atEnd = haystack.hasSuffix(needle)
                     return PasteResult(ok: true,
                                        method: atEnd ? "ax-text-match" : "ax-text-match-midfield",
@@ -467,6 +475,20 @@ public final class Paster {
                 }
                 if mayConfirm && after.count > beforeLen + max(1, min(text.count, 20)) {
                     return PasteResult(ok: true, method: "ax-length-delta", error: nil)
+                }
+            }
+            if let afterChars = snap.charCount, let beforeChars = beforeSnapshot.charCount {
+                sawAX = true
+                let changed = afterChars != beforeChars || now - started >= 0.12
+                if changed && afterChars >= beforeChars + minDelta {
+                    return PasteResult(ok: true, method: "ax-char-count-delta", error: nil)
+                }
+            }
+            if let afterRange = snap.selectedRange, let beforeRange = beforeSnapshot.selectedRange {
+                sawAX = true
+                let changed = afterRange.location != beforeRange.location || now - started >= 0.12
+                if changed && afterRange.length == 0 && afterRange.location >= beforeRange.location + minDelta {
+                    return PasteResult(ok: true, method: "ax-char-count-delta", error: nil)
                 }
             }
             let remaining = deadline - now
@@ -481,4 +503,3 @@ public final class Paster {
                            error: "pasted text not found in focused field")
     }
 }
-

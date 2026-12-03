@@ -1,9 +1,14 @@
 import Foundation
 import Darwin
 
+struct ASRWorkerTranscript: Sendable, Equatable {
+    let text: String
+    let language: String?
+}
+
 /// One on-demand child, with bounded JSON-lines I/O. ModelSession serializes
 /// ownership; blocking pipe operations run off the main/Swift executor threads.
-final class ASRWorkerProcess {
+final class ASRWorkerProcess: @unchecked Sendable {
     let configuration: ASRWorkerConfiguration
     private let process = Process()
     private let input = Pipe()
@@ -23,7 +28,7 @@ final class ASRWorkerProcess {
     init(configuration: ASRWorkerConfiguration) { self.configuration = configuration }
     deinit { stopNow(); cleanupFiles() }
 
-    private func perform<T>(_ operation: @escaping () throws -> T) async throws -> T {
+    private func perform<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 do { continuation.resume(returning: try operation()) }
@@ -57,6 +62,7 @@ final class ASRWorkerProcess {
             configuration.environment.forEach { environment[$0.key] = $0.value }
             environment["HF_HUB_OFFLINE"] = "1"; environment["TRANSFORMERS_OFFLINE"] = "1"
             environment["TOKENIZERS_PARALLELISM"] = "false"
+            environment["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
             // Bundled Python resources are part of the signed app. Never add
             // __pycache__ files to the installed bundle during inference.
             environment["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -86,7 +92,7 @@ final class ASRWorkerProcess {
         }
     }
 
-    func transcribe(_ samples: [Float], dictionary: [String], language: String?) async throws -> String {
+    func transcribe(_ samples: [Float], dictionary: [String], language: String?) async throws -> ASRWorkerTranscript {
         try await perform { [self] in
             guard isRunning else { throw ASRWorkerError.exited }
             let audio = directory.appendingPathComponent("\(UUID().uuidString).wav")
@@ -100,11 +106,25 @@ final class ASRWorkerProcess {
             do {
                 try send(request, deadline: deadline)
                 let response = try receive(deadline: deadline)
-                if response["error"] != nil { throw responseError(response) }
+                if response["error"] != nil {
+                    // Application-level error over a healthy JSONL pipe: keep the warm worker alive.
+                    throw responseError(response)
+                }
                 guard let text = response["text"] as? String else { throw ASRWorkerError.invalidResponse }
                 recognitionTiming = Self.timing(response["timing"])
-                return text
-            } catch { stopNow(); throw error }
+                let detectedLang = (response["language"] as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased()
+                return ASRWorkerTranscript(
+                    text: text,
+                    language: (detectedLang?.isEmpty == false) ? detectedLang : nil
+                )
+            } catch let error as ASRWorkerError {
+                if case .reported = error { throw error }
+                stopNow(); throw error
+            } catch {
+                stopNow(); throw error
+            }
         }
     }
 
@@ -212,17 +232,50 @@ final class ASRWorkerProcess {
     }
 
     static func writeWAV(_ samples: [Float], to url: URL, pcm16: Bool) throws {
-        var data = Data(); let width = pcm16 ? 2 : 4; let size = samples.count * width
+        let width = pcm16 ? 2 : 4
+        let size = samples.count * width
         guard size < Int(UInt32.max) - 36 else { throw ASRWorkerError.excessiveResponse }
+        var data = Data()
+        data.reserveCapacity(44 + size)
         func u16(_ v: UInt16) { var value = v.littleEndian; withUnsafeBytes(of: &value) { data.append(contentsOf: $0) } }
         func u32(_ v: UInt32) { var value = v.littleEndian; withUnsafeBytes(of: &value) { data.append(contentsOf: $0) } }
         data.append(contentsOf: "RIFF".utf8); u32(UInt32(36 + size)); data.append(contentsOf: "WAVEfmt ".utf8)
         u32(16); u16(pcm16 ? 1 : 3); u16(1); u32(16000); u32(UInt32(16000 * width)); u16(UInt16(width)); u16(UInt16(width * 8))
         data.append(contentsOf: "data".utf8); u32(UInt32(size))
-        for sample in samples {
-            let value = sample.isFinite ? sample : 0
-            if pcm16 { u16(UInt16(bitPattern: Int16(clamping: Int((max(-1, min(0.9999695, value)) * 32768).rounded())))) }
-            else { u32(value.bitPattern) }
+        if pcm16 {
+            var pcm = [Int16]()
+            pcm.reserveCapacity(samples.count)
+            for sample in samples {
+                let value = sample.isFinite ? sample : 0
+                pcm.append(Int16(clamping: Int((max(-1, min(0.9999695, value)) * 32768).rounded())).littleEndian)
+            }
+            pcm.withUnsafeBytes { raw in
+                if let base = raw.baseAddress, !raw.isEmpty {
+                    data.append(base.assumingMemoryBound(to: UInt8.self), count: raw.count)
+                }
+            }
+        } else {
+            #if _endian(little)
+            if samples.contains(where: { !$0.isFinite }) {
+                let sanitized = samples.map { $0.isFinite ? $0 : Float(0) }
+                sanitized.withUnsafeBytes { raw in
+                    if let base = raw.baseAddress, !raw.isEmpty {
+                        data.append(base.assumingMemoryBound(to: UInt8.self), count: raw.count)
+                    }
+                }
+            } else {
+                samples.withUnsafeBytes { raw in
+                    if let base = raw.baseAddress, !raw.isEmpty {
+                        data.append(base.assumingMemoryBound(to: UInt8.self), count: raw.count)
+                    }
+                }
+            }
+            #else
+            for sample in samples {
+                let value = sample.isFinite ? sample : 0
+                u32(value.bitPattern)
+            }
+            #endif
         }
         try data.write(to: url, options: .atomic)
     }

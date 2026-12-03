@@ -10,7 +10,6 @@ APP="$STAGE/FlowSwift.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$PROJ/Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "$BIN" "$APP/Contents/MacOS/FlowApp"
-cp "$PROJ/Resources/punctuation_worker.py" "$APP/Contents/Resources/"
 cp "$PROJ/Resources/AppIcon.icns" "$APP/Contents/Resources/"
 for RESOURCE in "$BIN_DIR"/*.bundle; do
     [ ! -d "$RESOURCE" ] || cp -R "$RESOURCE" "$APP/Contents/Resources/"

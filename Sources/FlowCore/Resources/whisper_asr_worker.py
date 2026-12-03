@@ -15,7 +15,13 @@ sys.dont_write_bytecode = True
 
 import psutil
 
-os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", TOKENIZERS_PARALLELISM="false")
+os.environ.update(
+    HF_HUB_OFFLINE="1",
+    TRANSFORMERS_OFFLINE="1",
+    TOKENIZERS_PARALLELISM="false",
+    HF_HUB_DISABLE_PROGRESS_BARS="1",
+)
+os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
 
 
 def watch_resources():

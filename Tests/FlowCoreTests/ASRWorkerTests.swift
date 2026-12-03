@@ -4,11 +4,21 @@ import Darwin
 
 final class ASRWorkerTests: XCTestCase {
     private var directory: URL!
+    private var previousFlowDataDir: String?
     override func setUpWithError() throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("FlowWorkerTest-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        previousFlowDataDir = getenv("FLOW_DATA_DIR").map { String(cString: $0) }
+        setenv("FLOW_DATA_DIR", directory.path, 1)
     }
-    override func tearDownWithError() throws { try FileManager.default.removeItem(at: directory) }
+    override func tearDownWithError() throws {
+        if let prev = previousFlowDataDir {
+            setenv("FLOW_DATA_DIR", prev, 1)
+        } else {
+            unsetenv("FLOW_DATA_DIR")
+        }
+        try FileManager.default.removeItem(at: directory)
+    }
 
     private func profile(script: String, extra: [String: Any] = [:]) throws -> ASRWorkerConfiguration {
         let binary = directory.appendingPathComponent("FlowMockSpeech")
@@ -125,5 +135,75 @@ final class ASRWorkerTests: XCTestCase {
         XCTAssertEqual(ASRWorkerProcess.requestBudget(base: 180, audioSeconds: 5), 180)
         XCTAssertEqual(ASRWorkerProcess.requestBudget(base: 1, audioSeconds: 0.1), 1)
         XCTAssertGreaterThan(ASRWorkerProcess.requestBudget(base: 180, audioSeconds: 1800), 1800)
+    }
+
+    func testWorkerReportedErrorKeepsWarmChildAliveAndPropagatesLanguage() async throws {
+        let countFile = directory.appendingPathComponent("call_count.txt")
+        let script = """
+        printf '%s\\n' '{"ready":true}'
+        COUNT_FILE="\(countFile.path)"
+        N=0
+        while IFS= read -r request; do
+          N=$((N + 1))
+          printf '%s\\n' "$N" > "$COUNT_FILE"
+          case "$request" in
+            *unload*) printf '%s\\n' '{"unloaded":true}'; exit 0 ;;
+            *)
+              if [ "$N" -eq 1 ]; then
+                printf '%s\\n' '{"error":"decode_failed"}'
+              else
+                printf '%s\\n' '{"text":"Secondo tentativo ok","language":"IT"}'
+              fi
+              ;;
+          esac
+        done
+        """
+        let transcriber = Transcriber(configuration: .worker(try profile(script: script)))
+        do {
+            _ = try await transcriber.transcribe([0, 0.25])
+            XCTFail("Expected first request to throw reported worker error")
+        } catch let error as ASRWorkerError {
+            guard case .reported(let message) = error else {
+                return XCTFail("Expected .reported error, got \(error)")
+            }
+            XCTAssertEqual(message, "decode_failed")
+        }
+        XCTAssertTrue(transcriber.isLoaded, "Application-level reported error must keep warm child alive")
+        let keptPID = try XCTUnwrap(transcriber.workerPID)
+
+        let second = try await transcriber.transcribe([0, 0.25, -0.25])
+        XCTAssertEqual(second.text, "Secondo tentativo ok")
+        XCTAssertEqual(second.detectedLanguage, "it")
+        XCTAssertEqual(transcriber.workerPID, keptPID)
+        await transcriber.unload()
+    }
+
+    func testPCM16WAVWritesValidHeaderClampedSamplesAndSanitizesNonfinite() throws {
+        let url = directory.appendingPathComponent("pcm16.wav")
+        let samples: [Float] = [0, 0.5, -0.5, 2.0, -2.0, .nan, .infinity]
+        try ASRWorkerProcess.writeWAV(samples, to: url, pcm16: true)
+        let data = try Data(contentsOf: url)
+        XCTAssertEqual(data.count, 44 + samples.count * 2)
+        XCTAssertEqual(String(data: data[0..<4], encoding: .ascii), "RIFF")
+        XCTAssertEqual(String(data: data[8..<16], encoding: .ascii), "WAVEfmt ")
+        XCTAssertEqual(data.subdata(in: 20..<22).withUnsafeBytes { $0.load(as: UInt16.self).littleEndian }, 1)
+        XCTAssertEqual(data.subdata(in: 34..<36).withUnsafeBytes { $0.load(as: UInt16.self).littleEndian }, 16)
+
+        var decodedSamples: [Int16] = []
+        for idx in 0..<samples.count {
+            let start = 44 + idx * 2
+            let raw = data.subdata(in: start..<(start + 2)).withUnsafeBytes { $0.load(as: Int16.self) }
+            decodedSamples.append(Int16(littleEndian: raw))
+        }
+        XCTAssertEqual(decodedSamples[0], 0)
+        XCTAssertEqual(decodedSamples[1], 16384)
+        XCTAssertEqual(decodedSamples[2], -16384)
+        XCTAssertEqual(decodedSamples[3], 32767)
+        XCTAssertEqual(decodedSamples[4], -32768)
+        XCTAssertEqual(decodedSamples[5], 0)
+        XCTAssertEqual(decodedSamples[6], 0)
+
+        let reloaded = try WavIO.loadAsFlowSamples(url)
+        XCTAssertEqual(reloaded.count, samples.count)
     }
 }

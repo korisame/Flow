@@ -115,4 +115,61 @@ final class PasteLatencyTests: XCTestCase {
         XCTAssertEqual(paster.paste(transcript).ok, true)
         XCTAssertEqual(clock, 0.12, accuracy: 0.001)
     }
+
+    func testCharCountDeltaConfirmsElectronStyleTargetsWithoutAXValue() {
+        let board = NSPasteboard(name: .init("flow-charcount-test-" + UUID().uuidString))
+        defer { board.releaseGlobally() }
+        var clock = 0.0
+        var sent = false
+        let access = PasteAccess(
+            focusedSnapshot: {
+                FocusedSnapshot(
+                    pid: 88,
+                    role: "AXTextArea",
+                    text: nil,
+                    charCount: sent && clock >= 0.04 ? 100 + self.transcript.count : 100,
+                    selectedRange: nil
+                )
+            },
+            sendPaste: { sent = true },
+            now: { clock },
+            sleep: { clock += $0 }
+        )
+        let paster = Paster(pasteboard: board, access: access)
+        let result = paster.paste(transcript)
+        XCTAssertEqual(result.ok, true)
+        XCTAssertEqual(result.method, "ax-char-count-delta")
+        XCTAssertEqual(result.targetPid, 88)
+        XCTAssertEqual(clock, 0.04, accuracy: 0.001)
+    }
+
+    func testSelectedRangeDeltaConfirmsWhenTextAndCharCountUnavailable() {
+        let board = NSPasteboard(name: .init("flow-range-test-" + UUID().uuidString))
+        defer { board.releaseGlobally() }
+        var clock = 0.0
+        var sent = false
+        let access = PasteAccess(
+            focusedSnapshot: {
+                FocusedSnapshot(
+                    pid: 99,
+                    role: "AXTextField",
+                    text: nil,
+                    charCount: nil,
+                    selectedRange: CFRange(
+                        location: sent && clock >= 0.02 ? 10 + self.transcript.count : 10,
+                        length: 0
+                    )
+                )
+            },
+            sendPaste: { sent = true },
+            now: { clock },
+            sleep: { clock += $0 }
+        )
+        let paster = Paster(pasteboard: board, access: access)
+        let result = paster.paste(transcript)
+        XCTAssertEqual(result.ok, true)
+        XCTAssertEqual(result.method, "ax-char-count-delta")
+        XCTAssertEqual(result.targetPid, 99)
+        XCTAssertEqual(clock, 0.02, accuracy: 0.001)
+    }
 }

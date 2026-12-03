@@ -13,25 +13,33 @@ let package = Package(
             dependencies: [
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ],
-            resources: [.copy("Resources/whisper_asr_worker.py"), .copy("Resources/flow_whisper_runtime.py"),
-                        .copy("Resources/flow_whisper_transcription.py")],
-            swiftSettings: [.swiftLanguageMode(.v5)]
+            resources: [
+                .copy("Resources/whisper_asr_worker.py"),
+                .copy("Resources/flow_whisper_runtime.py"),
+                .copy("Resources/flow_whisper_transcription.py"),
+                .copy("Resources/punctuation_worker.py"),
+            ],
+            swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .executableTarget(
             name: "FlowCLI",
             dependencies: ["FlowCore"],
-            swiftSettings: [.swiftLanguageMode(.v5)]
+            swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .executableTarget(
             name: "FlowApp",
             dependencies: ["FlowCore"],
-            swiftSettings: [.swiftLanguageMode(.v5)]
+            swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .testTarget(
             name: "FlowCoreTests",
             dependencies: ["FlowCore"],
-            exclude: ["test_whisper_runtime.py", "test_whisper_transcription.py"],
-            swiftSettings: [.swiftLanguageMode(.v5)]
+            exclude: [
+                "test_whisper_runtime.py",
+                "test_whisper_transcription.py",
+                "test_punctuation_worker.py",
+            ],
+            swiftSettings: [.swiftLanguageMode(.v6)]
         ),
     ]
 )

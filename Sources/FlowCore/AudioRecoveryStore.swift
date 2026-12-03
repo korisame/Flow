@@ -2,7 +2,7 @@ import Foundation
 
 /// Five recent original recordings, private and durable before recognition.
 /// Audio never enters the history database, logs, or source repository.
-public final class AudioRecoveryStore {
+public final class AudioRecoveryStore: @unchecked Sendable {
     public let directory: URL
     private let limit: Int
     private let queue = DispatchQueue(label: "flow.audio-recovery")

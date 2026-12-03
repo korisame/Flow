@@ -22,6 +22,9 @@ def repetition_loop(text):
 
 def safe_options(options, duration, retry=False):
     result = dict(options, task="transcribe")
+    if result.get("verbose") is False:
+        # mlx_audio uses `disable=verbose is not False` on tqdm, so False prints bars to stderr.
+        result["verbose"] = None
     # A no-timestamp decode advances a full 30 seconds even if its token budget
     # ended early. Previous output can then propagate a loop over the rest of
     # the recording. Keep the qualified short-dictation path unchanged.

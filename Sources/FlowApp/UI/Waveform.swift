@@ -1,8 +1,6 @@
 import SwiftUI
 
 /// Forma d'onda a barre alimentata dal livello reale del microfono.
-/// Ogni barra e' un campione che scorre verso sinistra, cosi' la voce si "vede"
-/// scorrere invece di pulsare a caso.
 struct Waveform: View {
     var level: Double            // 0...1
     var active: Bool
@@ -24,12 +22,12 @@ struct Waveform: View {
                     let h = max(barWidth, CGFloat(value) * size.height)
                     let x = CGFloat(i) * slot + (slot - barWidth) / 2
                     let rect = CGRect(x: x, y: (size.height - h) / 2, width: barWidth, height: h)
-                    let fade = 0.35 + 0.65 * Double(i) / Double(count)   // piu' vivo verso destra
+                    let fade = 0.35 + 0.65 * Double(i) / Double(count)
                     ctx.fill(Path(roundedRect: rect, cornerRadius: barWidth / 2),
                              with: .color(tint.opacity(active ? fade : 0.25)))
                 }
             }
-            .onChange(of: context.date) { _ in push() }
+            .onChange(of: context.date) { _, _ in push() }
         }
         .frame(height: height)
         .onAppear { if samples.isEmpty { samples = Array(repeating: 0.06, count: bars) } }
@@ -40,14 +38,10 @@ struct Waveform: View {
         return samples[index]
     }
 
-    /// Scorre la finestra e aggiunge il campione corrente, con un filo di
-    /// oscillazione perche' una barra perfettamente piatta sembra un blocco morto.
     private func push() {
         var next = samples
         if next.count != bars { next = Array(repeating: 0.06, count: bars) }
         next.removeFirst()
-        // Curva generosa: il parlato normale sta in basso nella scala RMS e
-        // barre da 2 px non si leggono in una pillola da 18 punti.
         let shaped = pow(max(0, min(1, level)), 0.62)
         let wobble = active ? (sin(phase) * 0.06 + 0.10) : 0.02
         next.append(min(1, max(0.06, shaped * 0.9 + wobble)))
@@ -56,8 +50,7 @@ struct Waveform: View {
     }
 }
 
-/// Onda a riposo: quattro barre ferme con altezze studiate. Serve un glifo che
-/// dica "dettatura" anche da spento, senza sembrare un microfono di sistema.
+/// Onda a riposo: quattro barre ferme.
 struct IdleWave: View {
     var tint: Color = .primary
     var height: CGFloat = 13
@@ -91,4 +84,3 @@ struct BusyHalo: View {
             .onAppear { animate = true }
     }
 }
-
