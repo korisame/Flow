@@ -3,7 +3,10 @@ from pathlib import Path
 import sys
 import unittest
 
-import mlx.core as mx
+try:
+    import mlx.core as mx
+except ModuleNotFoundError as exc:
+    raise unittest.SkipTest(f"Optional MLX speech runtime dependency missing: {exc.name}") from exc
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'Sources/FlowCore/Resources'))
 from flow_whisper_runtime import encoder_reuse, cross_attention_reuse, fused_attention, fused_qkv_attention, prepare_dense_encoder

@@ -4,7 +4,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-import soundfile as sf
+try:
+    import soundfile as sf
+except ModuleNotFoundError as exc:
+    raise unittest.SkipTest(f"Optional MLX speech runtime dependency missing: {exc.name}") from exc
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "Sources/FlowCore/Resources"))
 from flow_whisper_runtime import capture_language_scores
