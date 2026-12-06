@@ -53,6 +53,17 @@ public final class FlowConfig: @unchecked Sendable {
             "preferred_asr_engine": FlowModelID.customProfile.rawValue,
             "ui_language": FlowLocalization.systemPreference,
             "hotkey": FlowHotkey.fn.rawValue,
+            "prompt_hotkey": FlowOptionalHotkey.none.rawValue,
+            "voice_command_mode": true,
+            "smart_app_modes": true,
+            "prompt_voice_send": false,
+            "screen_context_grounding": true,
+            "auto_learn_dictionary": true,
+            "auto_learn_autopromote": false,
+            "smart_itn": true,
+            "noise_suppression": false,
+            "acoustic_vocab_boost": false,
+            "last_seen_welcome_version": "",
             "input_device_uid": FlowAudioDevices.systemDefaultUID,
             "hud_position": FlowHUDPosition.bottomCenter.rawValue,
             "duck_audio_while_recording": true,
@@ -183,6 +194,21 @@ public final class FlowConfig: @unchecked Sendable {
     public var onboardingCompleted: Bool { bool("onboarding_completed", default: false) }
     public var uiLanguage: String { FlowLocalization.normalizePreference(string("ui_language")) }
     public var hotkey: FlowHotkey { FlowHotkey.normalized(string("hotkey")) }
+    public var promptHotkey: FlowOptionalHotkey {
+        FlowOptionalHotkey.normalized(string("prompt_hotkey"), avoiding: hotkey)
+    }
+    public var voiceCommandMode: Bool { bool("voice_command_mode", default: true) }
+    public var smartAppModes: Bool { bool("smart_app_modes", default: true) }
+    public var promptVoiceSend: Bool { bool("prompt_voice_send", default: false) }
+    public var screenContextGrounding: Bool { bool("screen_context_grounding", default: true) }
+    public var autoLearnDictionary: Bool { bool("auto_learn_dictionary", default: true) }
+    public var autoLearnAutopromote: Bool { bool("auto_learn_autopromote", default: false) }
+    public var smartITN: Bool { bool("smart_itn", default: true) }
+    public var noiseSuppression: Bool { bool("noise_suppression", default: false) }
+    public var acousticVocabBoost: Bool { bool("acoustic_vocab_boost", default: false) }
+    public var lastSeenWelcomeVersion: String {
+        string("last_seen_welcome_version")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
     public var inputDeviceUID: String {
         let raw = string("input_device_uid")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return raw.isEmpty ? FlowAudioDevices.systemDefaultUID : raw

@@ -13,6 +13,9 @@ final class FlowUIModel {
     var hudFeedback: FlowHUDFeedback? = nil
     var hudPosition: FlowHUDPosition = .bottomCenter
     var state: FlowState = .loading
+    var activeDictationMode: FlowDictationMode = .normal
+    var selectedTextCharCount: Int = 0
+    var lastDelivery: LastDeliveryInfo? = nil
     var statusLine: String = L10n.s(.loadingModelEllipsis)
     var recordingSince: Date?
     var micLevel: Double = 0
@@ -27,7 +30,7 @@ final class FlowUIModel {
     var activeSnippetCount: Int = 0
     var hasRecoveryAudio = false
 
-    // Native Flow Hub & Vocabulary Editor state
+    // Native Flow Hub, Meetings & Vocabulary Editor state
     var selectedHubTab: FlowHubTab = .history
     var hubHistory: [(stamp: String, text: String)] = []
     var hubSearchResults: [(stamp: String, text: String)] = []
@@ -35,13 +38,29 @@ final class FlowUIModel {
         didSet { reloadHubSearch() }
     }
     var recoveryRecordings: [AudioRecoveryEntry] = []
+    var meetingsList: [HistoryDB.MeetingRecord] = []
+    var isRecordingMeeting: Bool = false
+    var meetingRecordingSince: Date? = nil
+    var meetingMicLevel: Double = 0
+    var meetingIncludeSystemAudio: Bool = true
+    var meetingDiarize: Bool = true
+    var meetingSummarize: Bool = true
+    var isImportingAudioFile: Bool = false
+    var audioImportProgress: Double = 0
+    var audioImportPhase: String = ""
+    var audioImportError: String? = nil
 
     var selectedVocabularyTab: VocabularyTab = .dictionary
     var dictionaryTerms: [String] = []
     var aliasesMap: [String: String] = [:]
     var snippetsList: [HistoryDB.Snippet] = []
     var suggestionResults: [DictionarySuggestion] = []
+    var pendingLearnedCorrections: [LearnedCorrectionRecord] = []
     var isScanningSuggestions: Bool = false
+
+    // Updates state
+    var isDownloadingUpdate: Bool = false
+    var updateStatusMessage: String? = nil
 
     private var levelTimer: Timer?
 
@@ -87,6 +106,8 @@ final class FlowUIModel {
         guard let store = app.store else { return }
         history = store.recent(limit: 12).map { (stamp: $0.0, text: $0.1) }
         hubHistory = store.recent(limit: 200).map { (stamp: $0.0, text: $0.1) }
+        meetingsList = store.listMeetings(limit: 100)
+        pendingLearnedCorrections = store.listLearnedCorrections(status: "pending", limit: 40)
         let s = store.stats()
         stats = (s.count, s.sumChars / 5, s.avgTotal)
         topApps = s.topApps.map { (name: $0.0, count: $0.1) }
@@ -141,6 +162,8 @@ final class FlowUIModel {
     var activeLanguage: FlowAppLanguage = FlowLocalization.current
     var hasPermissionWarning: Bool = false
     var selectedHotkey: FlowHotkey = .fn
+    var selectedPromptHotkey: FlowOptionalHotkey = .none
+    var appleIntelligenceAvailable: Bool = FlowAppleIntelligence.isAvailable
     var inputDevices: [FlowAudioInputDevice] = []
     var selectedInputDeviceUID: String = FlowAudioDevices.systemDefaultUID
     var availableUpdate: FlowUpdateInfo? = nil
@@ -170,6 +193,8 @@ final class FlowUIModel {
         uiLanguagePreference = app.cfg.uiLanguage
         activeLanguage = FlowLocalization.current
         selectedHotkey = app.cfg.hotkey
+        selectedPromptHotkey = app.cfg.promptHotkey
+        appleIntelligenceAvailable = FlowAppleIntelligence.isAvailable
         selectedInputDeviceUID = app.cfg.inputDeviceUID
         hudPosition = app.cfg.hudPosition
         activeModelID = t.modelID
@@ -179,7 +204,7 @@ final class FlowUIModel {
         for row in FlowPanelView.switchDefinitions {
             next[row.key] = row.key == "launch_at_login"
                 ? LaunchAgentManager.isInstalled()
-                : app.cfg.bool(row.key, default: true)
+                : app.cfg.bool(row.key, default: row.defaultValue)
         }
         flags = next
         refreshModels()
@@ -227,6 +252,10 @@ final class FlowUIModel {
         app?.setHotkey(hotkey)
     }
 
+    func setPromptHotkey(_ opt: FlowOptionalHotkey) {
+        app?.setPromptHotkey(opt)
+    }
+
     func setInputDevice(_ uid: String) {
         app?.setInputDevice(uid)
     }
@@ -252,14 +281,54 @@ final class FlowUIModel {
     }
 
     func openOnboarding() {
-        app?.openOnboarding()
+        app?.openGuide(mode: .firstRun)
+    }
+
+    func openWhatsNew() {
+        app?.openGuide(mode: .whatsNew)
     }
 
     func toggle(_ key: String) {
-        let newValue = !flag(key)
+        let def = FlowPanelView.switchDefinitions.first(where: { $0.key == key })?.defaultValue ?? true
+        let newValue = !flag(key, default: def)
         app?.setFlag(key, newValue)
         flags[key] = key == "launch_at_login" ? LaunchAgentManager.isInstalled() : newValue
     }
+
+    func undoLastPaste() { app?.undoLastDelivery() }
+    func replaceLastWithRaw() { app?.replaceLastDeliveryWithRaw() }
+    func polishLastDelivery() { app?.polishLastDelivery() }
+    func copyLastDelivery() {
+        guard let text = lastDelivery?.finalText ?? history.first?.text else { return }
+        copy(text)
+    }
+
+    func promoteLearnedToAlias(_ item: LearnedCorrectionRecord) {
+        upsertAlias(spoken: item.wrong, replacement: item.right)
+        app?.store?.setLearnedCorrectionStatus(id: item.id, status: "promoted")
+        pendingLearnedCorrections.removeAll { $0.id == item.id }
+    }
+
+    func addLearnedWordToDictionary(_ item: LearnedCorrectionRecord) {
+        addDictionaryTerm(item.right)
+        app?.store?.setLearnedCorrectionStatus(id: item.id, status: "promoted")
+        pendingLearnedCorrections.removeAll { $0.id == item.id }
+    }
+
+    func dismissLearnedCorrection(_ item: LearnedCorrectionRecord) {
+        app?.store?.setLearnedCorrectionStatus(id: item.id, status: "dismissed")
+        pendingLearnedCorrections.removeAll { $0.id == item.id }
+    }
+
+    func toggleMeetingRecording() { app?.toggleMeetingRecording() }
+    func importAudioFilesFromPicker() { app?.importAudioFilesFromPicker() }
+    func importAudioFiles(_ urls: [URL]) { app?.importAudioFiles(urls) }
+    func summarizeMeeting(_ id: Int64) { app?.resummarizeMeeting(id) }
+    func deleteMeeting(_ id: Int64) {
+        app?.store?.deleteMeeting(id: id)
+        reloadHistory()
+    }
+    func exportMeetingMarkdown(_ meeting: HistoryDB.MeetingRecord) { app?.exportMeetingMarkdown(meeting) }
 
     // MARK: - Vocabulary CRUD
 
@@ -270,6 +339,7 @@ final class FlowUIModel {
         let snippets = app.store?.listSnippets() ?? []
         snippetsList = snippets
         activeSnippetCount = snippets.count
+        pendingLearnedCorrections = app.store?.listLearnedCorrections(status: "pending", limit: 40) ?? []
     }
 
     func addDictionaryTerm(_ raw: String) {
@@ -425,6 +495,7 @@ final class FlowUIModel {
     func editSnippets() { app?.openVocabulary(tab: .snippets) }
     func suggestDictionary() { app?.openVocabulary(tab: .suggestions) }
     func checkForUpdates(manual: Bool = true) { app?.checkForUpdates(manual: manual) }
+    func installAvailableUpdate() { app?.installAvailableUpdate() }
     func openUpdateRelease() { app?.openUpdateRelease() }
     func dismissUpdateBanner() { availableUpdate = nil }
     func openKeyboardSettings() { app?.openKeyboardSettings() }

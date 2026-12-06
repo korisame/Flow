@@ -50,6 +50,7 @@ public struct ASRWorkerConfiguration: @unchecked Sendable {
 
 public enum TranscriberConfiguration: @unchecked Sendable {
     case parakeet(AsrModelVersion)
+    case canary1bV2
     case senseVoice
     case worker(ASRWorkerConfiguration)
     case invalid(String)
@@ -79,6 +80,8 @@ public enum TranscriberConfiguration: @unchecked Sendable {
             return .parakeet(.ultra)
         case FlowModelID.parakeetV2.rawValue:
             return .parakeet(.v2)
+        case FlowModelID.canary1bV2.rawValue:
+            return .canary1bV2
         case FlowModelID.senseVoice.rawValue:
             return .senseVoice
         default:

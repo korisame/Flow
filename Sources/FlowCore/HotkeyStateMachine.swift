@@ -63,6 +63,38 @@ public enum FlowHotkey: String, CaseIterable, Codable, Sendable, Identifiable {
     }
 }
 
+/// Optional secondary trigger modifier (for Prompt Mode), or `.none` when disabled.
+public enum FlowOptionalHotkey: String, CaseIterable, Codable, Sendable, Identifiable {
+    case none = "none"
+    case fn = "fn"
+    case rightOption = "right_option"
+    case rightCommand = "right_command"
+    case rightControl = "right_control"
+
+    public var id: String { rawValue }
+
+    public var hotkey: FlowHotkey? {
+        switch self {
+        case .none: return nil
+        case .fn: return .fn
+        case .rightOption: return .rightOption
+        case .rightCommand: return .rightCommand
+        case .rightControl: return .rightControl
+        }
+    }
+
+    public static func normalized(_ raw: String?, avoiding primary: FlowHotkey? = nil) -> FlowOptionalHotkey {
+        guard let clean = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              let matched = FlowOptionalHotkey(rawValue: clean) else {
+            return .none
+        }
+        if let primary, matched.hotkey == primary {
+            return .none
+        }
+        return matched
+    }
+}
+
 /// Pure state machine governing push-to-talk, double-press hands-free,
 /// accidental short-tap skip, Escape cancellation, and external IPC triggers.
 public struct HotkeyStateMachine: Sendable, Equatable {

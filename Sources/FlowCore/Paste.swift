@@ -8,7 +8,20 @@ public struct AppContext: Sendable {
     public var url: String?
     public var focusedRole: String?
     public var focusedText: String?
+    public var windowTitle: String?
     public init() {}
+}
+
+public struct SelectedTextSnapshot: Sendable, Equatable {
+    public let text: String
+    public let pid: pid_t
+    public let role: String?
+
+    public init(text: String, pid: pid_t, role: String?) {
+        self.text = text
+        self.pid = pid
+        self.role = role
+    }
 }
 
 public struct PasteResult: Sendable {
@@ -139,6 +152,7 @@ public final class Paster: @unchecked Sendable {
         if let app = NSWorkspace.shared.frontmostApplication {
             ctx.bundleId = app.bundleIdentifier
             ctx.appName = app.localizedName
+            ctx.windowTitle = readFocusedWindowTitle(pid: app.processIdentifier)
         }
         if includeText {
             let snap = readSnapshot(includeText: true)
@@ -149,6 +163,78 @@ public final class Paster: @unchecked Sendable {
             ctx.url = captureBrowserURL(bundleId: ctx.bundleId)
         }
         return ctx
+    }
+
+    public func readFocusedWindowTitle(pid targetPid: pid_t? = nil) -> String? {
+        guard access == nil else { return nil }
+        let pid = targetPid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+        guard pid != 0 else { return nil }
+        let appEl = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appEl, 0.15)
+        var winRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &winRef) == .success,
+              let win = winRef else { return nil }
+        let winEl = (win as! AXUIElement)
+        AXUIElementSetMessagingTimeout(winEl, 0.15)
+        var titleRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(winEl, kAXTitleAttribute as CFString, &titleRef) == .success,
+              let title = titleRef as? String else { return nil }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    public func readSelectedText(maxLength: Int = 8_000) -> SelectedTextSnapshot? {
+        guard access == nil, let element = focusedElement() else { return nil }
+        var pid: pid_t = 0
+        let pidValue = AXUIElementGetPid(element, &pid) == .success ? pid : 0
+
+        var roleRef: CFTypeRef?
+        let role = AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef) == .success
+            ? (roleRef as? String) : nil
+        if role == "AXSecureTextField" { return nil }
+
+        var selectedRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &selectedRef) == .success,
+           let direct = selectedRef as? String {
+            let trimmed = direct.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, direct.count <= maxLength {
+                return SelectedTextSnapshot(text: direct, pid: pidValue, role: role)
+            }
+        }
+
+        guard let range = selectedRange(of: element), range.length > 0, range.length <= maxLength else {
+            return nil
+        }
+        var valueRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef) == .success,
+              let full = valueRef as? String else { return nil }
+        let ns = full as NSString
+        guard range.location >= 0, range.location + range.length <= ns.length else { return nil }
+        let sliced = ns.substring(with: NSRange(location: range.location, length: range.length))
+        guard !sliced.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return SelectedTextSnapshot(text: sliced, pid: pidValue, role: role)
+    }
+
+    public func readFocusedFieldText(expectedPid: pid_t, maxChars: Int = 4_000) -> String? {
+        if let access {
+            let snap = access.focusedSnapshot()
+            guard expectedPid == 0 || snap.pid == expectedPid else { return nil }
+            return snap.text.map { String($0.suffix(maxChars)) }
+        }
+        guard let element = focusedElement() else { return nil }
+        if expectedPid != 0 {
+            var pid: pid_t = 0
+            guard AXUIElementGetPid(element, &pid) == .success, pid == expectedPid else { return nil }
+        }
+        var roleRef: CFTypeRef?
+        let role = AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef) == .success
+            ? (roleRef as? String) : nil
+        if role == "AXSecureTextField" { return nil }
+
+        var valueRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef) == .success,
+              let text = valueRef as? String else { return nil }
+        return String(text.suffix(maxChars))
     }
 
     public func captureBrowserURL(bundleId: String?) -> String? {
@@ -337,6 +423,10 @@ public final class Paster: @unchecked Sendable {
         postKey(6, flags: .maskCommand)  // Cmd+Z
     }
 
+    public func sendReturn() {
+        postKey(36, flags: [])  // kVK_Return
+    }
+
     public func sendBackspaces(_ n: Int) {
         guard n > 0 else { return }
         for _ in 0..<n {
@@ -368,7 +458,7 @@ public final class Paster: @unchecked Sendable {
         if let role = snapNow.role, Self.nonEditableRoles.contains(role) {
             keepTextOnClipboard()
             var r = PasteResult(ok: false, method: "target-not-editable",
-                                error: "focused element is \(role) — text left on the clipboard")
+                                error: "focused element is \(role), text left on the clipboard")
             r.pasteS = now - t0
             return r
         }

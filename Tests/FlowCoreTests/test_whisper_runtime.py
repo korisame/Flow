@@ -30,6 +30,12 @@ class Model:
 
 
 class EncoderReuseTests(unittest.TestCase):
+    def setUp(self):
+        try:
+            import mlx_audio.stt.models.whisper.audio  # noqa: F401
+        except ModuleNotFoundError as exc:
+            self.skipTest(f"Optional mlx_audio dependency missing: {exc.name}")
+
     def test_equal_values_share_features_but_different_padding_does_not(self):
         model = Model()
         inputs = mx.array([[[1.0], [0.0]]])
@@ -78,7 +84,10 @@ class EncoderReuseTests(unittest.TestCase):
 
 class FusedAttentionTests(unittest.TestCase):
     def test_matches_original_scaling_and_masks(self):
-        from mlx_audio.stt.models.whisper.whisper import MultiHeadAttention
+        try:
+            from mlx_audio.stt.models.whisper.whisper import MultiHeadAttention
+        except ModuleNotFoundError as exc:
+            self.skipTest(f"Optional mlx_audio dependency missing: {exc.name}")
 
         attention = MultiHeadAttention(32, 4)
         mx.random.seed(32)
@@ -95,7 +104,10 @@ class FusedAttentionTests(unittest.TestCase):
 
     def test_override_restores_encoder_and_decoder_after_failure(self):
         from types import SimpleNamespace
-        from mlx_audio.stt.models.whisper.whisper import MultiHeadAttention
+        try:
+            from mlx_audio.stt.models.whisper.whisper import MultiHeadAttention
+        except ModuleNotFoundError as exc:
+            self.skipTest(f"Optional mlx_audio dependency missing: {exc.name}")
 
         encoder = MultiHeadAttention(32, 4)
         decoder = MultiHeadAttention(32, 4)
@@ -143,7 +155,10 @@ class PreparedRuntimeTests(unittest.TestCase):
 class CrossAttentionReuseTests(unittest.TestCase):
     def test_real_decoder_reuses_only_audio_projection_and_matches_all_logits(self):
         from types import SimpleNamespace
-        from mlx_audio.stt.models.whisper.whisper import TextDecoder
+        try:
+            from mlx_audio.stt.models.whisper.whisper import TextDecoder
+        except ModuleNotFoundError as exc:
+            self.skipTest(f"Optional mlx_audio dependency missing: {exc.name}")
 
         decoder = TextDecoder(512, 32, 32, 4, 2)
         decoder.set_dtype(mx.float16)

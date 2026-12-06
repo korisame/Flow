@@ -90,6 +90,7 @@ struct ModelSelectorView: View {
                         .font(.system(size: 9.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.88)
                 }
 
                 Spacer(minLength: 4)
@@ -206,7 +207,11 @@ struct ModelSelectorView: View {
                 parts.append("\(mb) MB")
             }
         } else if desc.approxDownloadMB > 0 {
-            parts.append("~\(desc.approxDownloadMB) MB")
+            if desc.approxDownloadMB >= 1000 {
+                parts.append(String(format: "~%.1f GB", Double(desc.approxDownloadMB) / 1000.0))
+            } else {
+                parts.append("~\(desc.approxDownloadMB) MB")
+            }
         }
         if desc.recommendedMinRAMGB >= 16 {
             parts.append("16 GB+ RAM")

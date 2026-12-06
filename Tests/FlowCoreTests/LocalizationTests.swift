@@ -40,6 +40,9 @@ final class LocalizationTests: XCTestCase {
             .updateAvailableBanner,
             .upToDateBody,
             .removeCustomProfileTitle,
+            .meetingsTranscribingProgress,
+            .menuWhatsNew,
+            .whatsNewWindowTitle,
         ]
 
         let twoArgKeys: Set<FlowL10nKey> = [
@@ -52,6 +55,10 @@ final class LocalizationTests: XCTestCase {
                 XCTAssertFalse(
                     raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                     "Empty string for \(key.rawValue) in \(lang.rawValue)"
+                )
+                XCTAssertFalse(
+                    raw.contains("\u{2014}") || raw.contains("\u{2013}"),
+                    "Found forbidden em/en-dash in \(key.rawValue) for \(lang.rawValue): \(raw)"
                 )
                 if singleArgKeys.contains(key) {
                     XCTAssertTrue(

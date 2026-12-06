@@ -2,10 +2,11 @@ import AppKit
 import Darwin
 import Foundation
 import os
+import UniformTypeIdentifiers
 import FlowCore
 
 let APP_NAME = "Flow"
-let APP_VERSION = "2.11.2"
+let APP_VERSION = "3.0.0"
 let KOFI_URL = "https://ko-fi.com/shaungori"
 
 @MainActor
@@ -51,6 +52,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let audioRecovery = AudioRecoveryStore()
     let paster = Paster()
     let cleanupModel: LocalCleanupModel
+    let appleIntelligence = FlowAppleIntelligence()
+    let audioEnhancer = FlowAudioEnhancer()
+    let vocabBooster = FlowAcousticVocabBooster()
+    let meetingRecorder = MeetingRecorder()
     let ai: AICleanup
     let ui = FlowUIModel()
 
@@ -58,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let snapshotLock = OSAllocatedUnfairLock(
         initialState: (state: "loading", modelReady: false, statusKind: StatusKind.loading)
     )
+    private let pendingJobContextLock = OSAllocatedUnfairLock<DictationPipeline.DictationJobContext>(initialState: .standard)
     private let runtime = FlowRuntime()
 
     private var hud: HudPanel?
@@ -66,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var vocabularyController: VocabularyWindowController?
     private var hubController: FlowHubWindowController?
     private var livePreviewTask: Task<Void, Never>?
+    private var meetingMeterTimer: Timer?
     private var sigtermSource: DispatchSourceSignal?
 
     override init() {
@@ -78,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             modelPath: cfg.string("punctuation_model")
         )
         self.cleanupModel = cleanup
-        self.ai = AICleanup(cfg: cfg, llm: cleanup)
+        self.ai = AICleanup(cfg: cfg, llm: cleanup, appleLLM: appleIntelligence)
         super.init()
         ui.uiLanguagePreference = cfg.uiLanguage
         ui.activeLanguage = FlowLocalization.current
@@ -103,6 +110,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        if let captureDir = ProcessInfo.processInfo.environment["FLOW_CAPTURE_PREVIEWS_DIR"],
+           !captureDir.isEmpty {
+            FlowPreviewCapture.runIfRequested(outputDir: captureDir)
+            exit(0)
+        }
+        #endif
+
         paster.verifyPaste = cfg.bool("verify_paste", default: true)
         recorder.preferredInputDeviceUID = cfg.inputDeviceUID
 
@@ -115,6 +130,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             isBusy: { [weak self] in
                 guard let self else { return false }
                 return self.recorder.isRecording || (self.runtime.pipeline?.isBusy ?? false)
+            },
+            onUnloadExtras: { [audioEnhancer, vocabBooster] in
+                Task.detached {
+                    await audioEnhancer.unload()
+                    await vocabBooster.unload()
+                }
             }
         )
         runtime.memoryManager = memoryManager
@@ -130,6 +151,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ai: { [ai] in ai },
             memory: { [weak self] in self?.runtime.memoryManager },
             recorder: { [recorder] in recorder },
+            audioEnhancer: { [audioEnhancer] in audioEnhancer },
+            vocabBooster: { [vocabBooster] in vocabBooster },
             onStateChange: { [weak self] legacy in
                 self?.setState(legacy)
             },
@@ -158,10 +181,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onPlaySound: { [cfg] path in
                 SoundPlayer.shared.play(path, enabled: cfg.soundFeedback)
             },
+            onDeliveryReady: { [weak self] info in
+                Task { @MainActor [weak self] in
+                    self?.ui.lastDelivery = info
+                }
+            },
             onDeliveryFeedback: { [weak self] kind in
                 Task { @MainActor [weak self] in
                     guard let self, let fb = FlowHUDFeedback(rawValue: kind) else { return }
                     self.hud?.showConfirmation(fb)
+                }
+            },
+            onLearnedCorrectionsChanged: { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.ui.pendingLearnedCorrections = self.store?.listLearnedCorrections(status: "pending", limit: 40) ?? []
+                    self.ui.reloadVocabulary()
                 }
             },
             onIPCEvent: { [weak self] event in
@@ -177,9 +212,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         runtime.pipeline = pipeline
 
         let hotkeyController = HotkeyController(callbacks: HotkeyController.Callbacks(
-            onStartRecording: { [weak self] isIPC in
+            onStartRecording: { [weak self] mode, isIPC in
                 guard let self else { return }
-                try self.beginRecording(isIPC: isIPC)
+                try self.beginRecording(mode: mode, isIPC: isIPC)
             },
             onPromoteHandsFree: { [recorder] in
                 recorder.setHandsFree(true)
@@ -237,6 +272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ))
         runtime.hotkeyController = hotkeyController
         hotkeyController.setHotkey(cfg.hotkey)
+        hotkeyController.setPromptHotkey(cfg.promptHotkey)
 
         let ipcController = IPCController(
             statusProvider: IPCController.StatusProvider(
@@ -248,7 +284,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 recorder: { [recorder] in recorder },
                 pendingItems: { [weak self] in self?.runtime.pipeline?.pendingCount ?? 0 },
                 aiBackend: { [cfg] in cfg.aiBackend },
-                inputHookEnabled: { [weak self] in self?.runtime.hotkeyController?.isTapEnabled ?? false }
+                inputHookEnabled: { [weak self] in self?.runtime.hotkeyController?.isTapEnabled ?? false },
+                lastTranscript: { [store] in store?.recent(limit: 1).first }
             ),
             hotkeyController: hotkeyController
         )
@@ -263,25 +300,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onFreeMemory: { [weak self] in self?.freeMemory() },
                 onReset: { [weak self] in self?.emergencyReset() },
                 onOpenHub: { [weak self] in self?.openHub() },
+                onOpenWhatsNew: { [weak self] in self?.openGuide(mode: .whatsNew) },
+                onOpenSetupGuide: { [weak self] in self?.openGuide(mode: .firstRun) },
+                onDropAudioFiles: { [weak self] urls in self?.importAudioFiles(urls) },
                 onRestart: { [weak self] in self?.restartApp() },
                 onQuit: { NSApp.terminate(nil) }
             )
         )
         menuBar?.setup()
+        flowLog("[app] Flow v\(APP_VERSION) launched (appleAI=\(FlowAppleIntelligence.isAvailable))")
         ui.reloadConfig()
         ui.reloadHistory()
 
         setState("loading")
         updateStatus(.loading)
-
-        #if DEBUG
-        if let captureDir = ProcessInfo.processInfo.environment["FLOW_CAPTURE_PREVIEWS_DIR"],
-           !captureDir.isEmpty {
-            FlowPreviewCapture.runIfRequested(outputDir: captureDir)
-            NSApp.terminate(nil)
-            return
-        }
-        #endif
 
         let smokeTest = ProcessInfo.processInfo.environment["FLOW_SMOKE_TEST"] == "1"
         if !smokeTest {
@@ -295,6 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             cfg.set("onboarding_completed", true)
         }
         let needsOnboarding = !smokeTest && !cfg.onboardingCompleted
+        let needsWhatsNew = !smokeTest && cfg.onboardingCompleted && cfg.lastSeenWelcomeVersion != APP_VERSION
         let startupTranscriber = currentTranscriber
         let startupCached = startupTranscriber.isOnDemand
             || startupTranscriber.modelID.map { FlowModelCatalog.isDownloaded($0) } == true
@@ -332,7 +365,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 setupDebugIPC()
             }
             if needsOnboarding {
-                openOnboarding()
+                openGuide(mode: .firstRun)
+            } else if needsWhatsNew {
+                openGuide(mode: .whatsNew)
             }
             Task.detached(priority: .utility) { [weak self] in
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
@@ -367,24 +402,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         runtime.memoryManager?.scheduleAsrIdleUnload()
     }
 
-    // MARK: - Recording & Pipeline control (nonisolated, synchronized on hotkeyQueue / pipeline)
+    // MARK: - Recording & Pipeline control
 
-    private nonisolated func beginRecording(isIPC: Bool) throws {
+    private nonisolated func beginRecording(mode requestedMode: FlowDictationMode, isIPC: Bool) throws {
         guard !recorder.isRecording else {
             flowLog("[rec] start ignored: already recording")
             return
         }
+
+        var effectiveMode: FlowDictationMode = requestedMode
+        var selectedSnap: SelectedTextSnapshot? = nil
+        if requestedMode == .normal && !isIPC && cfg.voiceCommandMode && FlowAppleIntelligence.isAvailable {
+            if let snap = paster.readSelectedText() {
+                effectiveMode = .command
+                selectedSnap = snap
+            }
+        }
+
+        let contextEnabled = cfg.screenContextGrounding
+        var ephemeralTerms: [String] = []
+        if contextEnabled {
+            let appCtx = paster.captureContext(includeText: true, includeURL: false)
+            ephemeralTerms = ScreenContextExtractor.extractTerms(
+                from: appCtx.focusedText,
+                windowTitle: appCtx.windowTitle,
+                appName: appCtx.appName
+            )
+        }
+
+        let jobContext = DictationPipeline.DictationJobContext(
+            mode: effectiveMode,
+            selectedText: selectedSnap,
+            ephemeralTerms: ephemeralTerms
+        )
+        pendingJobContextLock.withLock { $0 = jobContext }
+
+        let selChars = selectedSnap?.text.count ?? 0
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.ui.activeDictationMode = effectiveMode
+            self.ui.selectedTextCharCount = selChars
+        }
+
         let transcriber = currentTranscriber
-        let keepSession = transcriber.supportsLivePreview && cfg.bool("live_preview", default: true)
+        let keepSession = effectiveMode == .normal && transcriber.supportsLivePreview && cfg.bool("live_preview", default: true)
         audioDucker.duckIfNeeded(enabled: cfg.duckAudioWhileRecording)
         do {
             try recorder.start(handsFree: false, keepSessionBuffer: keepSession)
         } catch {
+            pendingJobContextLock.withLock { $0 = .standard }
             audioDucker.restore()
             throw error
         }
         runtime.pipeline?.resetFragmentFlag()
-        runtime.pipeline?.startIncrementalIfNeeded()
+        if effectiveMode == .normal {
+            runtime.pipeline?.startIncrementalIfNeeded()
+        }
         if keepSession {
             startLivePreview()
         }
@@ -402,6 +475,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         stopLivePreview()
         let ipcContext = runtime.ipcController?.takeRecordingContext()
+        let jobContext = pendingJobContextLock.withLock { current -> DictationPipeline.DictationJobContext in
+            let old = current
+            current = .standard
+            return old
+        }
         let capturedAudio = recorder.stop(skipTail: skipTail)
         audioDucker.restore()
         latency.recordingComplete = DictationTiming.now
@@ -410,8 +488,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let activity = voiceActivity(in: audio)
         let capturedAudioS = Double(capturedAudio.count) / Double(FlowAudio.sampleRate)
         let audioS = Double(audio.count) / Double(FlowAudio.sampleRate)
-        flowLog(String(format: "[rec] stopped: %.2fs captured, %.2fs trimmed, voiced=%d/%d",
-                       capturedAudioS, audioS, activity.voicedWindows, activity.totalWindows))
+        flowLog(String(format: "[rec] stopped: %.2fs captured, %.2fs trimmed, voiced=%d/%d mode=%@",
+                       capturedAudioS, audioS, activity.voicedWindows, activity.totalWindows, jobContext.mode.rawValue))
 
         if skipTail || capturedAudio.count <= FlowAudio.sampleRate {
             runtime.pipeline?.cancelIncrementalOnly()
@@ -438,7 +516,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             audio: capturedAudio,
             correlationID: ipcContext?.correlationID,
             pasteOutput: ipcContext?.pasteOutput ?? true,
-            latency: latency
+            latency: latency,
+            context: jobContext
         )
         return true
     }
@@ -446,6 +525,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private nonisolated func discardShortTap() {
         stopLivePreview()
         let ipcContext = runtime.ipcController?.takeRecordingContext()
+        pendingJobContextLock.withLock { $0 = .standard }
         _ = recorder.stop(skipTail: true)
         audioDucker.restore()
         runtime.pipeline?.cancelIncrementalOnly()
@@ -468,6 +548,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private nonisolated func cancelActive(trigger: String) {
         stopLivePreview()
+        pendingJobContextLock.withLock { $0 = .standard }
         _ = recorder.stop(skipTail: true)
         audioDucker.restore()
         runtime.ipcController?.clearRecordingContext()
@@ -503,7 +584,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    // MARK: - Live preview (Parakeet Ultra)
+    // MARK: - Live preview
 
     private nonisolated func startLivePreview() {
         let transcriber = currentTranscriber
@@ -529,7 +610,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             self.hud?.show()
                         }
                     }
-                    do { try await Task.sleep(nanoseconds: 2_500_000_000) }
+                    do { try await Task.sleep(nanoseconds: 1_800_000_000) }
                     catch { break }
                 }
             }
@@ -542,6 +623,242 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.livePreviewTask = nil
             self?.ui.preview = ""
         }
+    }
+
+    // MARK: - Interactive HUD Post-Paste Actions
+
+    func undoLastDelivery() {
+        guard ui.lastDelivery != nil else { return }
+        hud?.hideImmediately()
+        DispatchQueue.global(qos: .userInitiated).async { [paster] in
+            paster.undo()
+        }
+    }
+
+    func replaceLastDeliveryWithRaw() {
+        guard let info = ui.lastDelivery, info.aiModified else { return }
+        hud?.hideImmediately()
+        DispatchQueue.global(qos: .userInitiated).async { [paster] in
+            let outcome = paster.replaceDraft(info.finalText, with: info.rawText, expectedPid: info.targetPid)
+            if outcome != .replaced {
+                paster.stageOnClipboard(info.rawText)
+            }
+        }
+        ui.lastDelivery = LastDeliveryInfo(
+            finalText: info.rawText,
+            rawText: info.rawText,
+            aiModified: false,
+            pasted: info.pasted,
+            targetPid: info.targetPid
+        )
+    }
+
+    func polishLastDelivery() {
+        guard let info = ui.lastDelivery, !info.aiModified, FlowAppleIntelligence.isAvailable else { return }
+        hud?.hideImmediately()
+        Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self,
+                  let polished = await self.appleIntelligence.cleanup(info.finalText),
+                  polished != info.finalText else { return }
+            let outcome = self.paster.replaceDraft(info.finalText, with: polished, expectedPid: info.targetPid)
+            if outcome != .replaced {
+                self.paster.stageOnClipboard(polished)
+            }
+            await MainActor.run {
+                self.ui.lastDelivery = LastDeliveryInfo(
+                    finalText: polished,
+                    rawText: info.rawText,
+                    aiModified: true,
+                    pasted: info.pasted,
+                    targetPid: info.targetPid
+                )
+            }
+        }
+    }
+
+    // MARK: - Meetings & Audio File Import
+
+    func toggleMeetingRecording() {
+        if meetingRecorder.isRecording {
+            stopMeetingRecordingAndTranscribe()
+        } else {
+            startMeetingRecording()
+        }
+    }
+
+    private func startMeetingRecording() {
+        let includeSys = ui.meetingIncludeSystemAudio
+        let micUID = cfg.inputDeviceUID
+        ui.audioImportError = nil
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let sysActive = try await self.meetingRecorder.start(
+                    includeSystemAudio: includeSys,
+                    inputDeviceUID: micUID
+                )
+                self.ui.isRecordingMeeting = true
+                self.ui.meetingRecordingSince = Date()
+                if includeSys && !sysActive {
+                    self.ui.meetingIncludeSystemAudio = false
+                }
+                self.startMeetingMeter()
+            } catch {
+                self.ui.audioImportError = error.localizedDescription
+            }
+        }
+    }
+
+    private func stopMeetingRecordingAndTranscribe() {
+        stopMeetingMeter()
+        ui.isRecordingMeeting = false
+        ui.meetingRecordingSince = nil
+        ui.meetingMicLevel = 0
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let wavURL = await self.meetingRecorder.stop() else { return }
+            self.importAudioFiles([wavURL], sourceKind: "meeting")
+        }
+    }
+
+    private func startMeetingMeter() {
+        meetingMeterTimer?.invalidate()
+        meetingMeterTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 18.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.ui.meetingMicLevel = Double(self.meetingRecorder.inputLevel)
+            }
+        }
+    }
+
+    private func stopMeetingMeter() {
+        meetingMeterTimer?.invalidate()
+        meetingMeterTimer = nil
+    }
+
+    func importAudioFilesFromPicker() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.audio, .mpeg4Movie, .quickTimeMovie, .movie]
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        importAudioFiles(panel.urls, sourceKind: "file")
+    }
+
+    func importAudioFiles(_ urls: [URL], sourceKind: String = "file") {
+        let audioURLs = urls.filter { AudioFileTranscriber.isSupportedAudioFile($0) }
+        guard !audioURLs.isEmpty else { return }
+        openHub(tab: .meetings)
+        guard !ui.isImportingAudioFile else { return }
+
+        ui.isImportingAudioFile = true
+        ui.audioImportProgress = 0.02
+        ui.audioImportPhase = "decoding"
+        ui.audioImportError = nil
+
+        let diarize = ui.meetingDiarize
+        let summarize = ui.meetingSummarize
+        let smartITN = cfg.smartITN
+        let removeFillers = cfg.removeFillers
+        let userDict = cfg.userDictionary
+        let userAliases = cfg.userAliases
+        let transcriber = currentTranscriber
+        let appleAI = appleIntelligence
+        let store = store
+        let ui = self.ui
+        let onProgress: @Sendable (Double, String) -> Void = { fraction, phase in
+            Task { @MainActor in
+                ui.audioImportProgress = fraction
+                ui.audioImportPhase = phase
+            }
+        }
+
+        Task.detached(priority: .userInitiated) {
+            for url in audioURLs {
+                do {
+                    let options = AudioFileTranscriptionOptions(
+                        diarize: diarize,
+                        summarize: summarize,
+                        smartITN: smartITN,
+                        removeFillers: removeFillers,
+                        userDictionary: userDict,
+                        userAliases: userAliases
+                    )
+                    let result = try await AudioFileTranscriber.transcribeFile(
+                        url: url,
+                        transcriber: transcriber,
+                        appleAI: appleAI,
+                        options: options,
+                        onProgress: onProgress
+                    )
+
+                    let formatter = DateFormatter()
+                    formatter.locale = Locale(identifier: "en_US_POSIX")
+                    formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+
+                    let rec = HistoryDB.MeetingRecord(
+                        createdAt: formatter.string(from: Date()),
+                        title: result.title,
+                        durationS: result.durationS,
+                        sourceKind: sourceKind,
+                        audioPath: url.path,
+                        transcript: result.transcript,
+                        segments: result.segments,
+                        summaryMarkdown: result.summaryMarkdown,
+                        model: result.modelLabel
+                    )
+                    store?.insertMeeting(rec)
+                } catch {
+                    await MainActor.run {
+                        ui.audioImportError = error.localizedDescription
+                    }
+                }
+            }
+            await MainActor.run {
+                ui.isImportingAudioFile = false
+                ui.audioImportProgress = 0
+                ui.audioImportPhase = ""
+                ui.reloadHistory()
+            }
+        }
+    }
+
+    func resummarizeMeeting(_ id: Int64) {
+        guard let meeting = ui.meetingsList.first(where: { $0.id == id }),
+              FlowAppleIntelligence.isAvailable,
+              !meeting.transcript.isEmpty else { return }
+        Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self,
+                  let summary = await self.appleIntelligence.summarizeMeeting(meeting.transcript) else { return }
+            self.store?.updateMeetingSummary(id: id, title: summary.title, summaryMarkdown: summary.markdown)
+            await MainActor.run {
+                self.ui.reloadHistory()
+            }
+        }
+    }
+
+    func exportMeetingMarkdown(_ meeting: HistoryDB.MeetingRecord) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType.plainText]
+        let safeName = meeting.title
+            .replacingOccurrences(of: "/", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        panel.nameFieldStringValue = "\(safeName.isEmpty ? "meeting" : safeName).md"
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let target = panel.url else { return }
+
+        var md = "# \(meeting.title)\n\n"
+        md += "- Date: \(meeting.createdAt)\n"
+        md += "- Duration: \(FlowTheme.clockDuration(meeting.durationS))\n"
+        if let model = meeting.model { md += "- Model: \(model)\n" }
+        md += "\n"
+        if let summary = meeting.summaryMarkdown, !summary.isEmpty {
+            md += "\(summary)\n\n"
+        }
+        md += "## Transcript\n\n\(meeting.transcript)\n"
+        try? md.write(to: target, atomically: true, encoding: .utf8)
     }
 
     // MARK: - State, Settings & Actions
@@ -581,7 +898,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ui.statusLine = kind.text(in: lang)
         ui.hasPermissionWarning = kind.isPermissionWarning
         menuBar?.rebuildContextMenu()
-        onboardingController?.updateWindowTitle()
+        onboardingController?.updateWindowTitle(language: lang)
         vocabularyController?.updateWindowTitle(language: lang)
         hubController?.updateWindowTitle(language: lang)
     }
@@ -760,13 +1077,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func openOnboarding() {
+        openGuide(mode: .firstRun)
+    }
+
+    func openGuide(mode: FlowGuideMode) {
         closePanel()
+        flowLog("[guide] opened mode=\(mode == .whatsNew ? "whatsNew" : "firstRun")")
         let controller = onboardingController ?? OnboardingWindowController()
         onboardingController = controller
         ui.refreshModels()
-        controller.show(model: ui) { [weak self] in
+        ui.refreshAudioDevices()
+        controller.show(model: ui, mode: mode) { [weak self] completedMode in
             guard let self else { return }
-            self.cfg.set("onboarding_completed", true)
+            if completedMode == .firstRun {
+                self.cfg.set("onboarding_completed", true)
+            }
+            self.cfg.set("last_seen_welcome_version", APP_VERSION)
             self.ui.reloadConfig()
         }
     }
@@ -833,6 +1159,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         cfg.set("hotkey", hotkey.rawValue)
         runtime.hotkeyController?.setHotkey(hotkey)
         ui.selectedHotkey = hotkey
+        if cfg.promptHotkey.hotkey == hotkey {
+            setPromptHotkey(.none)
+        }
+    }
+
+    func setPromptHotkey(_ opt: FlowOptionalHotkey) {
+        let normalized = FlowOptionalHotkey.normalized(opt.rawValue, avoiding: cfg.hotkey)
+        cfg.set("prompt_hotkey", normalized.rawValue)
+        runtime.hotkeyController?.setPromptHotkey(normalized)
+        ui.selectedPromptHotkey = normalized
     }
 
     func setHUDPosition(_ position: FlowHUDPosition) {
@@ -882,6 +1218,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     if manual {
                         self.notify(APP_NAME, L10n.s(.updateCheckFailedBody))
                     }
+                }
+            }
+        }
+    }
+
+    func installAvailableUpdate() {
+        guard let info = ui.availableUpdate, !ui.isDownloadingUpdate else { return }
+        guard info.dmgDownloadURL != nil else {
+            openUpdateRelease()
+            return
+        }
+        ui.isDownloadingUpdate = true
+        ui.updateStatusMessage = L10n.s(.downloadingUpdateStatus, lang: ui.activeLanguage)
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                let dmgURL = try await FlowUpdateChecker.downloadAndVerifyDMG(info)
+                await MainActor.run { [weak self] in
+                    self?.ui.isDownloadingUpdate = false
+                    self?.ui.updateStatusMessage = nil
+                    NSWorkspace.shared.open(dmgURL)
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.ui.isDownloadingUpdate = false
+                    self?.ui.updateStatusMessage = error.localizedDescription
+                    self?.openUpdateRelease()
                 }
             }
         }

@@ -90,6 +90,29 @@ public final class HistoryDB: @unchecked Sendable {
             enabled INTEGER NOT NULL DEFAULT 1,
             use_count INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS learned_corrections (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            wrong TEXT NOT NULL,
+            right TEXT NOT NULL,
+            count INTEGER NOT NULL DEFAULT 1,
+            last_seen TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            UNIQUE(wrong, right)
+        );
+        CREATE INDEX IF NOT EXISTS idx_learned_status ON learned_corrections(status, count DESC);
+        CREATE TABLE IF NOT EXISTS meetings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            title TEXT NOT NULL,
+            duration_s REAL NOT NULL DEFAULT 0,
+            source_kind TEXT NOT NULL DEFAULT 'file',
+            audio_path TEXT,
+            transcript TEXT NOT NULL,
+            segments_json TEXT,
+            summary_md TEXT,
+            model TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_meetings_created ON meetings(created_at DESC);
         """
         sqlite3_exec(db, schema, nil, nil, nil)
 
@@ -339,6 +362,257 @@ public final class HistoryDB: @unchecked Sendable {
                 out.append((ts, tx))
             }
             return out
+        }
+    }
+
+    // MARK: - Self-Learned Corrections
+
+    @discardableResult
+    public func recordLearnedCorrection(
+        wrong: String,
+        right: String,
+        at timestamp: String
+    ) -> LearnedCorrectionRecord? {
+        let w = wrong.trimmingCharacters(in: .whitespacesAndNewlines)
+        let r = right.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !w.isEmpty, !r.isEmpty, w != r else { return nil }
+        return queue.sync {
+            let upsertSQL = """
+            INSERT INTO learned_corrections (wrong, right, count, last_seen, status)
+            VALUES (?, ?, 1, ?, 'pending')
+            ON CONFLICT(wrong, right) DO UPDATE SET
+                count = count + 1,
+                last_seen = excluded.last_seen
+            """
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, upsertSQL, -1, &stmt, nil) == SQLITE_OK else { return nil }
+            sqlite3_bind_text(stmt, 1, w, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(stmt, 2, r, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(stmt, 3, timestamp, -1, SQLITE_TRANSIENT)
+            sqlite3_step(stmt)
+            sqlite3_finalize(stmt)
+
+            var sel: OpaquePointer?
+            let fetchSQL = "SELECT id, wrong, right, count, last_seen, status FROM learned_corrections WHERE wrong = ? AND right = ?"
+            guard sqlite3_prepare_v2(db, fetchSQL, -1, &sel, nil) == SQLITE_OK else { return nil }
+            defer { sqlite3_finalize(sel) }
+            sqlite3_bind_text(sel, 1, w, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(sel, 2, r, -1, SQLITE_TRANSIENT)
+            guard sqlite3_step(sel) == SQLITE_ROW else { return nil }
+            return LearnedCorrectionRecord(
+                id: sqlite3_column_int64(sel, 0),
+                wrong: sqlite3_column_text(sel, 1).map { String(cString: $0) } ?? w,
+                right: sqlite3_column_text(sel, 2).map { String(cString: $0) } ?? r,
+                count: Int(sqlite3_column_int64(sel, 3)),
+                lastSeen: sqlite3_column_text(sel, 4).map { String(cString: $0) } ?? timestamp,
+                status: sqlite3_column_text(sel, 5).map { String(cString: $0) } ?? "pending"
+            )
+        }
+    }
+
+    public func listLearnedCorrections(status: String = "pending", limit: Int = 50) -> [LearnedCorrectionRecord] {
+        queue.sync {
+            var out: [LearnedCorrectionRecord] = []
+            var stmt: OpaquePointer?
+            let sql = """
+            SELECT id, wrong, right, count, last_seen, status
+            FROM learned_corrections
+            WHERE status = ?
+            ORDER BY count DESC, last_seen DESC
+            LIMIT ?
+            """
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return out }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, status, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_int64(stmt, 2, Int64(max(1, limit)))
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                out.append(LearnedCorrectionRecord(
+                    id: sqlite3_column_int64(stmt, 0),
+                    wrong: sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? "",
+                    right: sqlite3_column_text(stmt, 2).map { String(cString: $0) } ?? "",
+                    count: Int(sqlite3_column_int64(stmt, 3)),
+                    lastSeen: sqlite3_column_text(stmt, 4).map { String(cString: $0) } ?? "",
+                    status: sqlite3_column_text(stmt, 5).map { String(cString: $0) } ?? "pending"
+                ))
+            }
+            return out
+        }
+    }
+
+    public func setLearnedCorrectionStatus(id: Int64, status: String) {
+        queue.sync {
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "UPDATE learned_corrections SET status = ? WHERE id = ?", -1, &stmt, nil) == SQLITE_OK else { return }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_text(stmt, 1, status, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_int64(stmt, 2, id)
+            sqlite3_step(stmt)
+        }
+    }
+
+    public func deleteLearnedCorrection(id: Int64) {
+        queue.sync {
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "DELETE FROM learned_corrections WHERE id = ?", -1, &stmt, nil) == SQLITE_OK else { return }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_int64(stmt, 1, id)
+            sqlite3_step(stmt)
+        }
+    }
+
+    // MARK: - Meetings & Audio Files
+
+    public struct MeetingSegment: Codable, Equatable, Sendable {
+        public let speaker: String
+        public let startS: Double
+        public let endS: Double
+        public let text: String
+
+        public init(speaker: String, startS: Double, endS: Double, text: String) {
+            self.speaker = speaker
+            self.startS = startS
+            self.endS = endS
+            self.text = text
+        }
+    }
+
+    public struct MeetingRecord: Equatable, Sendable, Identifiable {
+        public let id: Int64
+        public var createdAt: String
+        public var title: String
+        public var durationS: Double
+        public var sourceKind: String
+        public var audioPath: String?
+        public var transcript: String
+        public var segments: [MeetingSegment]
+        public var summaryMarkdown: String?
+        public var model: String?
+
+        public init(
+            id: Int64 = 0,
+            createdAt: String,
+            title: String,
+            durationS: Double,
+            sourceKind: String = "file",
+            audioPath: String? = nil,
+            transcript: String,
+            segments: [MeetingSegment] = [],
+            summaryMarkdown: String? = nil,
+            model: String? = nil
+        ) {
+            self.id = id
+            self.createdAt = createdAt
+            self.title = title
+            self.durationS = durationS
+            self.sourceKind = sourceKind
+            self.audioPath = audioPath
+            self.transcript = transcript
+            self.segments = segments
+            self.summaryMarkdown = summaryMarkdown
+            self.model = model
+        }
+    }
+
+    @discardableResult
+    public func insertMeeting(_ record: MeetingRecord) -> Int64? {
+        queue.sync {
+            let sql = """
+            INSERT INTO meetings (created_at, title, duration_s, source_kind, audio_path, transcript, segments_json, summary_md, model)
+            VALUES (?,?,?,?,?,?,?,?,?)
+            """
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
+            defer { sqlite3_finalize(stmt) }
+
+            let segmentsJSON: String?
+            if !record.segments.isEmpty,
+               let encoded = try? JSONEncoder().encode(record.segments) {
+                segmentsJSON = String(data: encoded, encoding: .utf8)
+            } else {
+                segmentsJSON = nil
+            }
+
+            sqlite3_bind_text(stmt, 1, record.createdAt, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(stmt, 2, record.title, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_double(stmt, 3, record.durationS)
+            sqlite3_bind_text(stmt, 4, record.sourceKind, -1, SQLITE_TRANSIENT)
+            if let path = record.audioPath { sqlite3_bind_text(stmt, 5, path, -1, SQLITE_TRANSIENT) }
+            else { sqlite3_bind_null(stmt, 5) }
+            sqlite3_bind_text(stmt, 6, record.transcript, -1, SQLITE_TRANSIENT)
+            if let segs = segmentsJSON { sqlite3_bind_text(stmt, 7, segs, -1, SQLITE_TRANSIENT) }
+            else { sqlite3_bind_null(stmt, 7) }
+            if let summary = record.summaryMarkdown { sqlite3_bind_text(stmt, 8, summary, -1, SQLITE_TRANSIENT) }
+            else { sqlite3_bind_null(stmt, 8) }
+            if let model = record.model { sqlite3_bind_text(stmt, 9, model, -1, SQLITE_TRANSIENT) }
+            else { sqlite3_bind_null(stmt, 9) }
+
+            guard sqlite3_step(stmt) == SQLITE_DONE else { return nil }
+            return sqlite3_last_insert_rowid(db)
+        }
+    }
+
+    public func listMeetings(limit: Int = 100) -> [MeetingRecord] {
+        queue.sync {
+            var out: [MeetingRecord] = []
+            var stmt: OpaquePointer?
+            let sql = """
+            SELECT id, created_at, title, duration_s, source_kind, audio_path, transcript, segments_json, summary_md, model
+            FROM meetings
+            ORDER BY id DESC
+            LIMIT ?
+            """
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return out }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_int64(stmt, 1, Int64(max(1, limit)))
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                let segJSON = sqlite3_column_text(stmt, 7).map { String(cString: $0) }
+                let segs: [MeetingSegment] = segJSON
+                    .flatMap { $0.data(using: .utf8) }
+                    .flatMap { try? JSONDecoder().decode([MeetingSegment].self, from: $0) } ?? []
+                out.append(MeetingRecord(
+                    id: sqlite3_column_int64(stmt, 0),
+                    createdAt: sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? "",
+                    title: sqlite3_column_text(stmt, 2).map { String(cString: $0) } ?? "Meeting",
+                    durationS: sqlite3_column_double(stmt, 3),
+                    sourceKind: sqlite3_column_text(stmt, 4).map { String(cString: $0) } ?? "file",
+                    audioPath: sqlite3_column_text(stmt, 5).map { String(cString: $0) },
+                    transcript: sqlite3_column_text(stmt, 6).map { String(cString: $0) } ?? "",
+                    segments: segs,
+                    summaryMarkdown: sqlite3_column_text(stmt, 8).map { String(cString: $0) },
+                    model: sqlite3_column_text(stmt, 9).map { String(cString: $0) }
+                ))
+            }
+            return out
+        }
+    }
+
+    public func updateMeetingSummary(id: Int64, title: String?, summaryMarkdown: String) {
+        queue.sync {
+            let sql = title != nil
+                ? "UPDATE meetings SET title = ?, summary_md = ? WHERE id = ?"
+                : "UPDATE meetings SET summary_md = ? WHERE id = ?"
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+            defer { sqlite3_finalize(stmt) }
+            if let title {
+                sqlite3_bind_text(stmt, 1, title, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(stmt, 2, summaryMarkdown, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_int64(stmt, 3, id)
+            } else {
+                sqlite3_bind_text(stmt, 1, summaryMarkdown, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_int64(stmt, 2, id)
+            }
+            sqlite3_step(stmt)
+        }
+    }
+
+    public func deleteMeeting(id: Int64) {
+        queue.sync {
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "DELETE FROM meetings WHERE id = ?", -1, &stmt, nil) == SQLITE_OK else { return }
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_int64(stmt, 1, id)
+            sqlite3_step(stmt)
         }
     }
 }

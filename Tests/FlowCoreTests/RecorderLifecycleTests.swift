@@ -67,7 +67,7 @@ final class RecorderLifecycleTests: XCTestCase {
         XCTAssertFalse(recorder.isHandsFree)
     }
 
-    // NOTE: start() is deliberately not exercised here — it opens a real
+    // NOTE: start() is deliberately not exercised here because it opens a real
     // AVAudioEngine and would block the test runner on the microphone
     // permission prompt. The unwind-on-failure path is covered by inspection:
     // Recorder.start() sets `recording = false` in its catch before rethrowing.

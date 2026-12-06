@@ -18,6 +18,7 @@ final class IPCController: @unchecked Sendable {
         var pendingItems: @Sendable () -> Int
         var aiBackend: @Sendable () -> String
         var inputHookEnabled: @Sendable () -> Bool
+        var lastTranscript: @Sendable () -> (stamp: String, text: String)? = { nil }
     }
 
     private struct CorrelationState: Sendable {
@@ -169,6 +170,18 @@ final class IPCController: @unchecked Sendable {
             return .success(id: request.id, [
                 "correlationId": .string(targetID),
                 "state": .string("cancelled"),
+            ])
+
+        case .last:
+            if let latest = statusProvider.lastTranscript() {
+                return .success(id: request.id, [
+                    "createdAt": .string(latest.stamp),
+                    "text": .string(latest.text),
+                ])
+            }
+            return .success(id: request.id, [
+                "createdAt": .null,
+                "text": .null,
             ])
         }
     }

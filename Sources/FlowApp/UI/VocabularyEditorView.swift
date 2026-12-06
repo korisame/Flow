@@ -552,11 +552,70 @@ struct VocabularyEditorView: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if model.suggestionResults.isEmpty {
+            } else if model.suggestionResults.isEmpty && model.pendingLearnedCorrections.isEmpty {
                 emptyCard(L10n.s(.noSuggestedTermsBody, lang: lang), icon: "wand.and.stars")
             } else {
                 ScrollView {
-                    VStack(spacing: 5) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !model.pendingLearnedCorrections.isEmpty {
+                            Text(L10n.s(.vocabLearnedSectionTitle, lang: lang))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(FlowTheme.accent)
+                                .padding(.top, 2)
+
+                            ForEach(model.pendingLearnedCorrections) { learned in
+                                HStack(spacing: 8) {
+                                    Text(learned.wrong)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.secondary)
+                                    Image(systemName: "arrow.right")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(FlowTheme.accent)
+                                    Text(learned.right)
+                                        .font(.system(size: 12, weight: .semibold))
+                                    Text("\(learned.count)×")
+                                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                                        .padding(.horizontal, 5.5)
+                                        .padding(.vertical, 1.5)
+                                        .background(Capsule().fill(FlowTheme.controlFill(for: scheme)))
+                                        .foregroundStyle(.secondary)
+
+                                    Spacer()
+
+                                    Button {
+                                        model.promoteLearnedToAlias(learned)
+                                        flashSaved()
+                                    } label: {
+                                        Text(L10n.s(.vocabPromoteAlias, lang: lang))
+                                            .font(.system(size: 10, weight: .semibold))
+                                    }
+                                    .buttonStyle(SoftButtonStyle(tint: FlowTheme.accent))
+
+                                    Button {
+                                        model.addLearnedWordToDictionary(learned)
+                                        flashSaved()
+                                    } label: {
+                                        Text(L10n.s(.vocabAddWord, lang: lang))
+                                            .font(.system(size: 10, weight: .medium))
+                                    }
+                                    .buttonStyle(SoftButtonStyle(tint: .secondary))
+
+                                    Button {
+                                        model.dismissLearnedCorrection(learned)
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundStyle(.secondary)
+                                            .padding(4)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 8)
+                                .background(rowBackground)
+                            }
+                        }
+
                         ForEach(model.suggestionResults, id: \.term) { item in
                             HStack(spacing: 8) {
                                 Text(item.term)

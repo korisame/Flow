@@ -29,7 +29,7 @@ final class SoundPlayer: @unchecked Sendable {
 /// recording start/stop/cancel edges across keyboard and IPC on `hotkeyQueue`.
 final class HotkeyController: @unchecked Sendable {
     struct Callbacks: Sendable {
-        var onStartRecording: @Sendable (_ isIPC: Bool) throws -> Void
+        var onStartRecording: @Sendable (_ mode: FlowDictationMode, _ isIPC: Bool) throws -> Void
         var onPromoteHandsFree: @Sendable () -> Void
         var onPreloadRequested: @Sendable () -> Void
         var onStopRecording: @Sendable (_ requestedAt: Double, _ trigger: String, _ skipTail: Bool) -> Bool
@@ -60,7 +60,10 @@ final class HotkeyController: @unchecked Sendable {
     private let tapLock = NSLock()
     private var eventTap: CFMachPort?
     private var activeHotkey: FlowHotkey = .fn
-    private var tapFnDown = false
+    private var promptHotkey: FlowOptionalHotkey = .none
+    private var tapPrimaryDown = false
+    private var tapPromptDown = false
+    private var activeKeyIsPrompt = false
     private var tapPermissionNotified = false
     private let activeForEscapeLock = OSAllocatedUnfairLock(initialState: false)
     private var startedTapThread = false
@@ -78,15 +81,35 @@ final class HotkeyController: @unchecked Sendable {
 
     func setHotkey(_ hotkey: FlowHotkey) {
         let wasDown = tapLock.withLock { () -> Bool in
-            let prev = tapFnDown
+            let prev = tapPrimaryDown
             activeHotkey = hotkey
-            tapFnDown = false
+            tapPrimaryDown = false
+            if promptHotkey.hotkey == hotkey {
+                promptHotkey = .none
+                tapPromptDown = false
+            }
             return prev
         }
         if wasDown {
             let now = DictationTiming.now
             hotkeyQueue.async { [weak self] in
                 self?.handleFnUpLocked(at: now, trigger: "hotkey_changed")
+            }
+        }
+    }
+
+    func setPromptHotkey(_ opt: FlowOptionalHotkey) {
+        let wasDown = tapLock.withLock { () -> Bool in
+            let normalized = FlowOptionalHotkey.normalized(opt.rawValue, avoiding: activeHotkey)
+            let prev = tapPromptDown
+            promptHotkey = normalized
+            tapPromptDown = false
+            return prev
+        }
+        if wasDown {
+            let now = DictationTiming.now
+            hotkeyQueue.async { [weak self] in
+                self?.handleFnUpLocked(at: now, trigger: "prompt_hotkey_changed")
             }
         }
     }
@@ -182,8 +205,9 @@ final class HotkeyController: @unchecked Sendable {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             let wasDown = tapLock.withLock { () -> Bool in
                 if let tap = eventTap { CGEvent.tapEnable(tap: tap, enable: true) }
-                let old = tapFnDown
-                tapFnDown = false
+                let old = tapPrimaryDown || tapPromptDown
+                tapPrimaryDown = false
+                tapPromptDown = false
                 return old
             }
             flowLog("[tap] tap disabled (type=\(type.rawValue)); re-enabling, fnDown=\(wasDown)")
@@ -210,31 +234,67 @@ final class HotkeyController: @unchecked Sendable {
         guard type == .flagsChanged else { return Unmanaged.passUnretained(event) }
         let flagsRaw = event.flags.rawValue
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-        let changed: (Bool, Bool, Bool) = tapLock.withLock {
-            let prev = tapFnDown
-            let pressed = activeHotkey.isPressed(flagsRaw: flagsRaw, keyCode: keyCode, currentlyDown: prev)
-            if pressed != prev { tapFnDown = pressed }
-            return (pressed != prev, prev, pressed)
-        }
-        if callbacks.isDebugLoggingEnabled() {
-            let src = event.getIntegerValueField(.eventSourceUserData)
-            flowLog(String(format: "[tap] hotkey=%@ flags=0x%llX key=%lld pressed=%@ was=%@ src=%lld",
-                           activeHotkey.rawValue, flagsRaw, keyCode,
-                           changed.2 ? "1" : "0", changed.1 ? "1" : "0", src))
-        }
-        guard changed.0 else { return Unmanaged.passUnretained(event) }
 
-        let now = DictationTiming.now
-        if changed.2 {
-            hotkeyQueue.async { [weak self] in
-                self?.handleFnDownLocked(at: now)
-            }
-        } else {
-            hotkeyQueue.async { [weak self] in
-                self?.handleFnUpLocked(at: now, trigger: "fn_release")
-            }
+        enum TapEdge {
+            case none
+            case down(mode: FlowDictationMode)
+            case up(trigger: String)
         }
-        return nil
+
+        let edge: TapEdge = tapLock.withLock {
+            let prevPrimary = tapPrimaryDown
+            let pressedPrimary = activeHotkey.isPressed(
+                flagsRaw: flagsRaw,
+                keyCode: keyCode,
+                currentlyDown: prevPrimary
+            )
+            if pressedPrimary != prevPrimary { tapPrimaryDown = pressedPrimary }
+
+            var prevPrompt = tapPromptDown
+            var pressedPrompt = false
+            if let secondary = promptHotkey.hotkey, secondary != activeHotkey {
+                pressedPrompt = secondary.isPressed(
+                    flagsRaw: flagsRaw,
+                    keyCode: keyCode,
+                    currentlyDown: prevPrompt
+                )
+                if pressedPrompt != prevPrompt { tapPromptDown = pressedPrompt }
+            } else if prevPrompt {
+                tapPromptDown = false
+                prevPrompt = false
+            }
+
+            if pressedPrimary && !prevPrimary {
+                return .down(mode: .normal)
+            }
+            if pressedPrompt && !prevPrompt {
+                return .down(mode: .prompt)
+            }
+            if !pressedPrimary && prevPrimary && !activeKeyIsPrompt {
+                return .up(trigger: "fn_release")
+            }
+            if !pressedPrompt && prevPrompt && activeKeyIsPrompt {
+                return .up(trigger: "prompt_hotkey_release")
+            }
+            return .none
+        }
+
+        switch edge {
+        case .none:
+            return Unmanaged.passUnretained(event)
+        case .down(let triggerMode):
+            let now = DictationTiming.now
+            hotkeyQueue.async { [weak self] in
+                self?.handleFnDownLocked(at: now, mode: triggerMode)
+            }
+            return nil
+        case .up(let trigger):
+            let now = DictationTiming.now
+            hotkeyQueue.async { [weak self] in
+                self?.handleFnUpLocked(at: now, trigger: trigger)
+            }
+            return nil
+        }
     }
 
     // MARK: - Public entry points (serialized via hotkeyQueue)
@@ -242,7 +302,7 @@ final class HotkeyController: @unchecked Sendable {
     func triggerDebugStart() {
         let now = DictationTiming.now
         hotkeyQueue.async { [weak self] in
-            self?.handleFnDownLocked(at: now)
+            self?.handleFnDownLocked(at: now, mode: .normal)
         }
     }
 
@@ -251,7 +311,7 @@ final class HotkeyController: @unchecked Sendable {
         hotkeyQueue.async { [weak self] in
             guard let self else { return }
             if self.machine.isHandsFree {
-                self.handleFnDownLocked(at: now)
+                self.handleFnDownLocked(at: now, mode: .normal)
             } else {
                 self.handleFnUpLocked(at: now, trigger: "debug_release")
             }
@@ -275,7 +335,7 @@ final class HotkeyController: @unchecked Sendable {
             beforeStart()
             callbacks.onPreloadRequested()
             do {
-                try callbacks.onStartRecording(true)
+                try callbacks.onStartRecording(.normal, true)
                 updateEscapeEligibility(isActive: true)
                 SoundPlayer.shared.play("/System/Library/Sounds/Pop.aiff", enabled: callbacks.isSoundEnabled())
                 callbacks.onStateChange("rec")
@@ -302,7 +362,11 @@ final class HotkeyController: @unchecked Sendable {
         hotkeyQueue.sync {
             cancelPendingTimersLocked()
             _ = machine.externalCancel()
-            tapLock.withLock { tapFnDown = false }
+            tapLock.withLock {
+                tapPrimaryDown = false
+                tapPromptDown = false
+                activeKeyIsPrompt = false
+            }
             callbacks.onCancelActive("ipc_cancel")
             updateEscapeEligibility(isActive: false)
         }
@@ -313,7 +377,11 @@ final class HotkeyController: @unchecked Sendable {
             guard let self else { return }
             self.cancelPendingTimersLocked()
             self.machine.reset()
-            self.tapLock.withLock { self.tapFnDown = false }
+            self.tapLock.withLock {
+                self.tapPrimaryDown = false
+                self.tapPromptDown = false
+                self.activeKeyIsPrompt = false
+            }
             self.callbacks.onCancelActive("emergency_reset")
             self.updateEscapeEligibility(isActive: false)
             self.callbacks.onNotify(
@@ -339,10 +407,11 @@ final class HotkeyController: @unchecked Sendable {
             let action = self.machine.toggleHandsFree(at: now)
             switch action {
             case .startHandsFree:
+                self.tapLock.withLock { self.activeKeyIsPrompt = false }
                 self.cancelPendingTimersLocked()
                 self.callbacks.onPreloadRequested()
                 do {
-                    try self.callbacks.onStartRecording(false)
+                    try self.callbacks.onStartRecording(.normal, false)
                     self.callbacks.onPromoteHandsFree()
                     self.updateEscapeEligibility(isActive: true)
                     SoundPlayer.shared.play("/System/Library/Sounds/Pop.aiff", enabled: self.callbacks.isSoundEnabled())
@@ -358,7 +427,11 @@ final class HotkeyController: @unchecked Sendable {
                 }
             case .stopHandsFree(let requestedAt, let trigger):
                 self.cancelPendingTimersLocked()
-                self.tapLock.withLock { self.tapFnDown = false }
+                self.tapLock.withLock {
+                    self.tapPrimaryDown = false
+                    self.tapPromptDown = false
+                    self.activeKeyIsPrompt = false
+                }
                 SoundPlayer.shared.play("/System/Library/Sounds/Tink.aiff", enabled: self.callbacks.isSoundEnabled())
                 _ = self.callbacks.onStopRecording(requestedAt, trigger, false)
                 flowLog("[rec] hands-free stopped from UI")
@@ -370,7 +443,7 @@ final class HotkeyController: @unchecked Sendable {
 
     // MARK: - State machine handlers (must run on hotkeyQueue)
 
-    private func handleFnDownLocked(at now: Double) {
+    private func handleFnDownLocked(at now: Double, mode triggerMode: FlowDictationMode) {
         if machine.mode == .idle {
             guard callbacks.currentModelReady() else {
                 callbacks.onNotify(
@@ -379,6 +452,7 @@ final class HotkeyController: @unchecked Sendable {
                 )
                 return
             }
+            tapLock.withLock { activeKeyIsPrompt = (triggerMode == .prompt) }
         }
 
         let action = machine.fnDown(at: now)
@@ -388,13 +462,14 @@ final class HotkeyController: @unchecked Sendable {
         case .startRecording:
             schedulePreloadLocked()
             do {
-                try callbacks.onStartRecording(false)
+                try callbacks.onStartRecording(triggerMode, false)
                 updateEscapeEligibility(isActive: true)
                 SoundPlayer.shared.play("/System/Library/Sounds/Pop.aiff", enabled: callbacks.isSoundEnabled())
                 callbacks.onStateChange("rec")
-                flowLog("[rec] recording started")
+                flowLog("[rec] recording started (mode=\(triggerMode.rawValue))")
             } catch {
                 machine.reset()
+                tapLock.withLock { activeKeyIsPrompt = false }
                 cancelPendingTimersLocked()
                 updateEscapeEligibility(isActive: callbacks.isPipelineBusy())
                 flowLog("[rec] start failed: \(error)")
@@ -412,6 +487,7 @@ final class HotkeyController: @unchecked Sendable {
             flowLog("[rec] hands-free (double press, batch transcribe on stop)")
         case .stopHandsFree(let requestedAt, let trigger):
             cancelPendingTimersLocked()
+            tapLock.withLock { activeKeyIsPrompt = false }
             SoundPlayer.shared.play("/System/Library/Sounds/Tink.aiff", enabled: callbacks.isSoundEnabled())
             _ = callbacks.onStopRecording(requestedAt, trigger, false)
         case .scheduleDeferredStop, .stopRecording, .discardShortTap, .cancelActive, .startHandsFree:
@@ -435,6 +511,7 @@ final class HotkeyController: @unchecked Sendable {
                 guard let self else { return }
                 self.deferredStopTimer = nil
                 if self.machine.deferredStopFired() == .discardShortTap {
+                    self.tapLock.withLock { self.activeKeyIsPrompt = false }
                     self.delayedPreloadTimer?.cancel()
                     self.delayedPreloadTimer = nil
                     self.callbacks.onDiscardShortTap(false)
@@ -445,6 +522,7 @@ final class HotkeyController: @unchecked Sendable {
             hotkeyQueue.asyncAfter(deadline: .now() + delay, execute: item)
         case .stopRecording(let requestedAt, let stopTrigger):
             cancelPendingTimersLocked()
+            tapLock.withLock { activeKeyIsPrompt = false }
             SoundPlayer.shared.play("/System/Library/Sounds/Tink.aiff", enabled: callbacks.isSoundEnabled())
             _ = callbacks.onStopRecording(requestedAt, stopTrigger, false)
         case .startRecording, .startHandsFree, .promoteToHandsFree, .stopHandsFree, .discardShortTap, .cancelActive:
@@ -456,7 +534,11 @@ final class HotkeyController: @unchecked Sendable {
         cancelPendingTimersLocked()
         let action = machine.escapePressed()
         if case .cancelActive = action {
-            tapLock.withLock { tapFnDown = false }
+            tapLock.withLock {
+                tapPrimaryDown = false
+                tapPromptDown = false
+                activeKeyIsPrompt = false
+            }
             callbacks.onCancelActive("escape")
             updateEscapeEligibility(isActive: false)
             flowLog("[hotkey] cancelled recording via Escape")

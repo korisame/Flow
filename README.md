@@ -1,8 +1,8 @@
 <div align="center">
-  <img src="docs/assets/banner.png" alt="Flow — Offline Voice Dictation for macOS" width="800" />
+  <img src="docs/assets/banner.png" alt="Flow: Offline Voice Dictation for macOS" width="800" />
 
   <h1>Flow</h1>
-  <p><strong>Instant, 100% offline voice dictation for macOS — native SwiftUI, Apple Neural Engine, built-in CoreML model selector, and 6-language UI.</strong></p>
+  <p><strong>Instant, 100% offline voice dictation for macOS: native SwiftUI, Apple FoundationModels cleanup, CoreML on Apple Neural Engine, offline meeting notes, and 6-language UI.</strong></p>
 
   <p>
     <a href="https://github.com/korisame/Flow/releases/latest"><img src="https://img.shields.io/github/v/release/korisame/Flow?style=flat-square&color=D97857" alt="Latest Release" /></a>
@@ -14,12 +14,23 @@
   </p>
 
   <br />
-  <img src="docs/assets/demo.gif" alt="Flow — 100% Offline Voice Dictation Demo" width="760" />
+  <img src="docs/assets/demo.gif" alt="Flow 100% Offline Voice Dictation Demo" width="760" />
 </div>
 
 ---
 
-Hold **Fn** (or **Right ⌥ / Right ⌘ / Right ⌃**) in any app, speak naturally, and release — or double-tap for hands-free mode. Flow transcribes completely on-device with CoreML / Apple Neural Engine and pastes straight where your cursor is, with zero accounts, zero subscriptions, and zero cloud audio uploads.
+Hold **Fn** (or **Right Option / Right Command / Right Control**) in any app, speak naturally, and release, or double-tap for hands-free mode. Flow transcribes completely on-device on Apple Silicon, resolves mid-sentence self-corrections, rewrites selected text on spoken command, and transcribes meetings offline with zero accounts, zero subscriptions, and zero cloud uploads.
+
+## What's New in Flow 3.0.0
+
+- **Apple Intelligence Offline Cleanup (`FoundationModels`, macOS 26+)**: Fixes false starts and mid-sentence self-corrections, respects your punctuation and custom glossary, and adapts formatting automatically for coding/AI tools, mail, and chat without inventing facts or drifting from your wording.
+- **Voice Command Mode**: Select text in any app, hold your dictation key, and speak an instruction (such as *"Make this concise and formal"* or *"Translate to Italian"*) to rewrite the selection in place on Apple Silicon.
+- **Prompt Mode & Secondary Hotkey**: Bind a dedicated modifier key (e.g. **Right Option**) for structured AI prompts into ChatGPT, Codex, Antigravity, Cursor, or Xcode, with optional trailing *"send"* / *"invia"* voice submit.
+- **Screen Context Grounding & Self-Learning Dictionary**: Safely reads active window titles, filenames, code symbols, and visible names on screen (skipping API keys and secure fields) to reduce ASR typos, and learns from your manual post-paste edits in **Vocabulary -> Suggestions**.
+- **Offline Meeting Recorder & Audio File Drop**: Record microphone plus optional **ScreenCaptureKit** system audio (no virtual audio drivers required), or drop `.m4a`, `.wav`, `.mp3`, `.mp4` voice notes onto the menu bar icon or **Flow Hub -> Meetings & Files** for speaker diarization, AI summaries, and Markdown export.
+- **Interactive Post-Paste HUD Pill**: Hover or click **Undo**, **Raw**, **Polish**, or **Copy** directly from the floating confirmation pill without stealing app focus, with native macOS 26 Liquid Glass styling.
+- **Canary 1B v2, English NeMo ITN & Neural Audio Enhancements**: Optional CoreML **Canary 1B v2** encoder-decoder model (`canary-1b-v2`), English inverse text normalization (`smart_itn`), opt-in `LocalVQE` neural noise suppression, and acoustic CTC vocabulary boosting.
+- **Guided Interactive Onboarding & What's New**: Interactive 5-step first-run tour (including live keyboard keycap binding for primary and Prompt hotkeys), What's New changelog popup for upgrades, **Apple Shortcuts** (`AppIntents`), upgraded **`FlowCLI`** (`status`, `last`, `dictate`, `transcribe`, `version`), and 1-click SHA-256-verified DMG updates.
 
 ## Install in 10 seconds
 
@@ -39,13 +50,13 @@ Verifies the SHA-256 checksum, installs `/Applications/FlowSwift.app`, clears ma
 
 ### Option 3: Direct DMG Download
 
-Download **`Flow-2.11.2-arm64.dmg`** from [GitHub Releases](https://github.com/korisame/Flow/releases/latest), drag `FlowSwift.app` into `Applications`, and clear macOS quarantine once (this open-source release is ad-hoc signed without a paid Apple Developer ID certificate):
+Download **`Flow-3.0.0-arm64.dmg`** from [GitHub Releases](https://github.com/korisame/Flow/releases/latest), drag `FlowSwift.app` into `Applications`, and clear macOS quarantine once (this open-source release is ad-hoc signed without a paid Apple Developer ID certificate):
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/FlowSwift.app
 ```
 
-On first launch, Flow automatically matches your macOS language (**English, 简体中文, Español, Français, Deutsch, Italiano**) and walks you through a **3-step onboarding guide**: choosing and downloading your preferred speech model (with instant switching across all 6 UI languages anytime), granting permissions, and trying your first dictation.
+On first launch, Flow matches your macOS language (**English, 简体中文, Español, Français, Deutsch, Italiano**) and opens an interactive **5-step setup guide** with live modifier-key detection, mic and HUD placement pickers, local intelligence toggles, 1-click model download, and an embedded playground. Upgrading from an earlier release opens the **What's New** tour once automatically.
 
 ---
 
@@ -55,26 +66,42 @@ On first launch, Flow automatically matches your macOS language (**English, 简�
   <table>
     <tr>
       <td align="center" width="50%">
-        <img src="docs/assets/panel.png" alt="Flow 3-tab menu bar panel" width="380" />
+        <img src="docs/assets/whats-new.png" alt="Flow 3.0 What's New and Interactive Guide" width="380" />
         <br />
-        <sub><strong>3-Tab Control Center</strong>: clickable mic trigger with keycap shortcuts, organic waveform, hairline stats, and searchable history with inline copy confirmation</sub>
+        <sub><strong>Interactive Guide & What's New</strong>: live before/after examples across Cleanup, Voice Command, Prompt Mode, and Meetings in all 6 languages</sub>
       </td>
       <td align="center" width="50%">
-        <img src="docs/assets/models.png" alt="Built-in CoreML model selector" width="380" />
+        <img src="docs/assets/setup-shortcuts.png" alt="First-Run Keycap Setup and Hardware Picker" width="380" />
         <br />
-        <sub><strong>1-Click Model Selector</strong>: clear capability badges, instant download progress, live switching, and cache cleanup</sub>
+        <sub><strong>Guided Shortcut & Hardware Setup</strong>: press any modifier key live on your keyboard to bind dictation or dedicated Prompt Mode triggers</sub>
       </td>
     </tr>
     <tr>
       <td align="center" width="50%">
-        <img src="docs/assets/hub.png" alt="Native Flow Hub window" width="380" />
+        <img src="docs/assets/panel.png" alt="Flow 3-tab menu bar panel" width="380" />
         <br />
-        <sub><strong>Native Flow Hub & Vocabulary Editor</strong>: searchable dictation history, top apps, local audio playback + retranscription, and interactive Dictionary/Aliases/Snippets CRUD</sub>
+        <sub><strong>3-Tab Control Center</strong>: clickable mic stage with Prompt keycap cue, quick Meetings launch, compact stats, and searchable history</sub>
       </td>
       <td align="center" width="50%">
-        <img src="docs/assets/hud.png" alt="Flow Dynamic Island HUD pill" width="380" />
+        <img src="docs/assets/models.png" alt="Built-in CoreML model selector" width="380" />
         <br />
-        <sub><strong>Dynamic Island HUD</strong>: anchors at bottom-center or near the cursor with organic live waveform, live preview, and 0.8s Pasted/Copied confirmation</sub>
+        <sub><strong>1-Click CoreML Model Selector</strong>: Parakeet family, Canary 1B v2, SenseVoice Small, plus optional local MLX profile management</sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <img src="docs/assets/meetings.png" alt="Offline Meetings & Audio File Drop in Flow Hub" width="380" />
+        <br />
+        <sub><strong>Offline Meetings & File Drop</strong>: capture mic + system audio, drop voice notes, separate speakers, and export Apple Intelligence summaries</sub>
+      </td>
+      <td align="center" width="50%">
+        <img src="docs/assets/hub.png" alt="Native Flow Hub window" width="380" />
+        <br />
+        <sub><strong>Flow Hub, Interactive HUD & Vocabulary</strong>: top-app stats, audio recovery playback, Learned-from-your-edits suggestions, and post-paste HUD actions</sub>
+        <br /><br />
+        <img src="docs/assets/hud.png" alt="Flow Dynamic Island HUD pill" width="320" />
+        <br />
+        <img src="docs/assets/hud-actions.png" alt="Interactive Post-Paste HUD Action Pill" width="320" />
       </td>
     </tr>
   </table>
@@ -86,10 +113,11 @@ No Python or terminal setup needed. Flow downloads CoreML models natively from H
 
 | Model | Size | RAM | Languages | Strengths |
 |---|---:|---:|---|---|
-| **Parakeet Ultra** *(recommended on 16 GB+)* | ~595 MB | 16 GB+ | 25 European langs | Highest accuracy + live preview on Apple Neural Engine |
+| **Parakeet Ultra** *(recommended on 16 GB+)* | ~595 MB | 16 GB+ | 25 European langs | Highest Parakeet accuracy + live preview on Apple Neural Engine |
 | **Parakeet v3** | ~425 MB | 8 GB+ | 25 European langs | Fast everyday balance of speed & quality + live preview |
 | **Parakeet Redux** *(recommended on 8 GB)* | ~180 MB | 8 GB+ | 25 European langs | Ultra-light 2-bit weights, near-instant load + live preview |
 | **Parakeet v2 (English)** | ~425 MB | 8 GB+ | English only | Fastest CoreML accuracy for English-only workflows |
+| **Canary 1B v2** *(beta)* | ~1.1 GB | 16 GB+ | 25 European langs | Optional 1B encoder-decoder model for deeper EU fidelity |
 | **SenseVoice Small** | ~250 MB | 8 GB+ | 50+ (EU & Asia) | Compact multilingual model covering Chinese + European/Asian languages |
 | **Custom Local MLX Profile** *(power users)* | custom | 16 GB+ | 99 languages | Run local MLX Whisper (e.g. Large v3 6-bit) via `asr-profile.json` |
 
@@ -99,29 +127,24 @@ No Python or terminal setup needed. Flow downloads CoreML models natively from H
 
 | Feature | Flow | Paid cloud dictation apps |
 |---|---|---|
-| **Price & license** | Free & open source (MIT) | \$10–\$20 / month subscriptions |
-| **Privacy** | 100% on-device audio & text | Audio sent to remote servers |
-| **Native stack** | Pure SwiftUI + CoreML / ANE | Electron wrappers / heavy webviews |
-| **Multi-model switching** | 5 built-in CoreML models + local MLX hook | Locked to cloud endpoint |
-| **Local safety net** | Keeps last 5 recordings on-device for 1-click retry | Lost if network drops |
+| **Price & license** | Free & open source (MIT) | \$10 to \$20 / month subscriptions |
+| **Privacy** | 100% on-device audio, AI cleanup & summaries | Audio and screen text sent to remote servers |
+| **Native stack** | Pure SwiftUI + CoreML / ANE + Apple `FoundationModels` | Electron wrappers / heavy webviews |
+| **Voice Commands & Meetings** | Built-in inline rewrite, Prompt Mode, call recording & drop | Separate add-ons or paywalled tiers |
+| **Automation** | `FlowCLI` + Apple Shortcuts App Intents + Unix IPC | Limited or proprietary APIs |
 
-### Everyday dictation polish
+### Everyday dictation & automation polish
 
-- **Native SwiftUI desktop UI**: Predictable 3-tab popover (**Home | Models | Settings**) with adaptive Light/Dark contrast, unified Flow coral accent, clickable mic stage with physical keycap hints, compact stats strip, grouped Settings cards, interactive Vocabulary Editor window (Dictionary, Aliases, Snippets, Auto-Suggestions), and native Flow Hub with built-in playback for your 5 retained recordings.
-- **Dynamic Island HUD & micro-feedback**: Choose between bottom-center or near-cursor placement, watch the organic acoustic waveform, and get a clean `0.8s` **Pasted** / **Copied** pill confirmation (plus inline green copy checkmarks without noisy notification banners).
-- **6-language native experience**: Auto-detects **English, 简体中文, Español, Français, Deutsch, and Italiano** from macOS (with live in-app switching, localized `.lproj` permission prompts, and Chinese-aware `SenseVoice Small` default recommendation).
-- **Customizable hotkeys & hardware controls**: Trigger dictation with **Fn**, **Right ⌥**, **Right ⌘**, or **Right ⌃** (ideal for external/mechanical keyboards), pick a dedicated CoreAudio **Microphone** (preventing Bluetooth AirPods HFP degradation), and automatically duck music/video audio while recording.
-- **Fast capture & speech polish**: Adaptive `40–250ms` tail capture so final syllables never clip, double-tap for hands-free mode, **Esc** anytime to cancel, plus false-start/function-word stutter cleanup and smarter dictionary matching for Parakeet Ultra.
-- **Custom dictionary, aliases & Snippets editor**: Teach Flow your project names, colleagues, rewrite aliases (e.g. `claudio -> Claude`), and voice-expanded **Snippets** across all 6 languages directly inside Settings, plus auto-discover recurring terms from local history.
-- **Resilient pasting everywhere**: Single fast Accessibility snapshot with fallback `ax-char-count-delta` confirmation for Electron/Monaco editors, non-blocking clipboard restoration, and automatic clipboard retention if paste isn't confirmed.
-- **Incremental long dictation & recovery**: Powered by FluidAudio `0.18.5` CoreML + ANE; optional silence-aligned `[22s, 28s]` chunked decoding cuts wait time on long monologues; the last 5 audio clips are stored privately (`0600`) in `~/.flow/audio-recovery` for one-click retranscription.
-- **Optional offline punctuation & update alerts**: Runs FullStop locally without rewriting your wording, and quietly checks GitHub Releases once a day for new versions.
+- **Native SwiftUI desktop UI**: 3-tab popover (**Home | Models | Settings**) with adaptive Light/Dark contrast, unified Flow coral accent, grouped Settings cards, interactive Vocabulary Editor window (Dictionary, Aliases, Snippets, Learned Corrections & Suggestions), and 3-tab Flow Hub (**History | Meetings & Files | Recent Audio**).
+- **Resilient pasting everywhere**: Single fast Accessibility snapshot with fallback `ax-char-count-delta` confirmation for Electron/Monaco editors, non-blocking clipboard restoration, automatic clipboard retention if paste isn't confirmed, and 4.5s post-paste edit observation for local dictionary learning.
+- **Incremental long dictation & recovery**: Powered by `FluidAudio 0.18.5` CoreML + ANE; silence-aligned `[22s, 28s]` chunked decoding cuts wait time on long monologues; the last 5 dictation audio clips stay privately (`0600`) in `~/.flow/audio-recovery` for one-click retranscription.
+- **CLI & Shortcuts automation**: Run `FlowCLI status`, `FlowCLI last`, `FlowCLI dictate start|stop|cancel`, or `FlowCLI transcribe audio.m4a --diarize --summarize --json`, or trigger Flow intents directly inside Apple Shortcuts.
 
 ---
 
 ## Build from Source
 
-Requires **macOS 14+**, **Xcode / Swift 6 toolchain**, and Apple Silicon (for Neural Engine execution):
+Requires **macOS 14+**, **Xcode / Swift 6 toolchain**, and Apple Silicon (for Neural Engine execution). On macOS 26+ with Xcode 26+, Flow compiles Apple `FoundationModels` and `.glassEffect` enhancements automatically while remaining source-compatible with macOS 14/15 toolchains.
 
 ```sh
 git clone https://github.com/korisame/Flow.git
@@ -139,17 +162,20 @@ To build a public ad-hoc signed `.dmg` with `SHA256SUMS.txt`:
 
 Advanced users running external MLX Whisper workers can see [local speech profiles](docs/local-speech-profiles.md) and [RECOVERY.md](RECOVERY.md).
 
-## Validation Summary (`2.11.2`)
+## Validation Summary (`3.0.0`)
 
 - Compiles all four targets (`FlowCore`, `FlowCLI`, `FlowApp`, `FlowCoreTests`) cleanly under `.swiftLanguageMode(.v6)` with `FluidAudio 0.18.5` in both debug and release builds, with `plutil -lint` verified on `Info.plist` and all 6 `.lproj/InfoPlist.strings` bundles.
-- `swift test -j 2`: **107 Swift unit tests passed**, 0 failures (`1` env-gated integration test `TranscriberLifecycleIntegrationTests` skipped unless `FLOW_ASR_QA_AUDIO` is provided; `108` total executed).
-- Python unit tests: **28 tests passed** in the local MLX speech runtime (stock Python without optional MLX/soundfile deps skips the optional integration modules cleanly).
+- `swift test -j 2`: **117 Swift unit tests passed**, 0 failures (`1` env-gated integration test `TranscriberLifecycleIntegrationTests` skipped unless `FLOW_ASR_QA_AUDIO` is provided; `118` total executed).
+- Python unit tests: **28 tests passed** in the local MLX speech runtime (`test_whisper_runtime.py`, `test_whisper_transcription.py`, `test_punctuation_worker.py`; stock Python without optional MLX/`mlx_audio`/soundfile deps skips optional integration cases cleanly).
 - Note: UI screenshots above and animated `demo.gif` were rendered directly from Flow's SwiftUI views with sample data; physical microphone capture and foreground Accessibility paste are exercised in interactive desktop sessions.
 
 ---
 
 <details>
-<summary><strong>Release History (v2.10.0 to v2.5.2)</strong></summary>
+<summary><strong>Release History (v2.11.2 to v2.5.2)</strong></summary>
+
+### 2.11.2 / 2.11.1
+- Added trash button to remove custom local MLX worker profiles directly from the Models tab (with optional trashing of safe external model folders), adaptive noise-floor VAD, cross-script retry, and input volume ducking refinements.
 
 ### 2.10.0
 - Added customizable dictation hotkeys (`Fn`, `Right ⌥`, `Right ⌘`, `Right ⌃`), CoreAudio microphone selector, automatic media ducking, 6-language voice snippet triggers, 24-hour GitHub update checker, Parakeet Ultra dictionary/stutter polish, `FluidAudio 0.18.5`, animated `demo.gif`, and automated tag-based DMG releases.
@@ -166,12 +192,12 @@ Advanced users running external MLX Whisper workers can see [local speech profil
 - Split monolithic `AppDelegate` into focused controllers (`HotkeyController`, `DictationPipeline`, `IPCController`, `MemoryLifecycleManager`, `MenuBarController`, `DictionaryPanels`, `LaunchAgentManager`, `FlowNotifier`) + rotating `0600` file logger (`~/.flow/app.log`).
 - Added history search, custom `user_aliases`, non-blocking popover paste/copy, IT/EN filler cleanup with natural-Italian verbal command guards, silence-aligned incremental long dictation (`ChunkSplitter`), AX timeout clamping, and graceful `SIGTERM` socket cleanup.
 
-### 2.6.4 – 2.6.0
+### 2.6.4 to 2.6.0
 - Spoken-language verification and timestamped/chunked Whisper recovery for long recordings.
 - Private local 5-recording audio recovery store with one-click retranscription.
 - Optional serialized on-demand MLX Whisper worker profile with bounded timeouts and memory guards.
 
-### 2.5.4 – 2.5.2
+### 2.5.4 to 2.5.2
 - Adaptive AX paste verification (removing unconditional sleeps), serialized `ModelSession` gate, conservative dictionary matching, UTF-16 caret checks, and multi-item clipboard preservation.
 
 </details>

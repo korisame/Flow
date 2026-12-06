@@ -2,9 +2,18 @@ import Foundation
 import os
 import FlowCore
 
-/// Serial async dictation processing pipeline with cooperative cancellation
-/// and optional incremental chunk decoding for long (>25s) recordings.
+/// Serial async dictation processing pipeline with cooperative cancellation,
+/// optional incremental chunk decoding for long (>25s) recordings, Voice Command
+/// editing, screen-context grounding, and self-learning dictionary observation.
 final class DictationPipeline: @unchecked Sendable {
+    struct DictationJobContext: Sendable {
+        let mode: FlowDictationMode
+        let selectedText: SelectedTextSnapshot?
+        let ephemeralTerms: [String]
+
+        static let standard = DictationJobContext(mode: .normal, selectedText: nil, ephemeralTerms: [])
+    }
+
     struct IncrementalSummary: Sendable {
         let committedOffset: Int
         let committedTexts: [String]
@@ -24,13 +33,17 @@ final class DictationPipeline: @unchecked Sendable {
         var ai: @Sendable () -> AICleanup
         var memory: @Sendable () -> MemoryLifecycleManager?
         var recorder: @Sendable () -> Recorder
+        var audioEnhancer: @Sendable () -> FlowAudioEnhancer? = { nil }
+        var vocabBooster: @Sendable () -> FlowAcousticVocabBooster? = { nil }
         var onStateChange: @Sendable (_ legacyState: String) -> Void
         var onPreviewChange: @Sendable (_ preview: String, _ state: String?) -> Void
         var onHistoryChanged: @Sendable () -> Void
         var onBusyChanged: @Sendable (_ isBusy: Bool) -> Void
         var onNotify: @Sendable (_ title: String, _ message: String) -> Void
         var onPlaySound: @Sendable (_ path: String) -> Void
+        var onDeliveryReady: @Sendable (_ info: LastDeliveryInfo) -> Void = { _ in }
         var onDeliveryFeedback: @Sendable (_ feedback: String) -> Void = { _ in }
+        var onLearnedCorrectionsChanged: @Sendable () -> Void = {}
         var onIPCEvent: @Sendable (_ event: FlowIPCEvent) -> Void
         var isIPCCancelled: @Sendable (_ correlationID: String) -> Bool
         var finishIPCCorrelation: @Sendable (_ correlationID: String) -> Void
@@ -154,6 +167,7 @@ final class DictationPipeline: @unchecked Sendable {
     private let stateLock = OSAllocatedUnfairLock(initialState: QueueState())
     private let burstLock = OSAllocatedUnfairLock<BurstState?>(initialState: nil)
     private let incrementalLock = OSAllocatedUnfairLock<IncrementalSession?>(initialState: nil)
+    private let learningTaskLock = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
     private let burstWindowSeconds: Double =
         Double(ProcessInfo.processInfo.environment["FLOW_BURST_WINDOW"] ?? "") ?? 25
 
@@ -213,7 +227,8 @@ final class DictationPipeline: @unchecked Sendable {
         pasteOutput: Bool = true,
         latency: DictationTiming = DictationTiming(),
         recoveryURL: URL? = nil,
-        copyOutput: Bool = false
+        copyOutput: Bool = false,
+        context: DictationJobContext = .standard
     ) {
         let incrementalSession = incrementalLock.withLock { current -> IncrementalSession? in
             let old = current
@@ -293,7 +308,8 @@ final class DictationPipeline: @unchecked Sendable {
                 pasteOutput: pasteOutput,
                 initialTiming: queuedTiming,
                 recoveryURL: recoveryURL,
-                copyOutput: copyOutput
+                copyOutput: copyOutput,
+                context: context
             )
         }
 
@@ -313,6 +329,10 @@ final class DictationPipeline: @unchecked Sendable {
             return tasks
         }
         burstLock.withLock { $0 = nil }
+        learningTaskLock.withLock {
+            $0?.cancel()
+            $0 = nil
+        }
         cancelIncrementalOnly()
         for task in toCancel {
             task.cancel()
@@ -340,7 +360,8 @@ final class DictationPipeline: @unchecked Sendable {
         pasteOutput: Bool,
         initialTiming: DictationTiming,
         recoveryURL: URL?,
-        copyOutput: Bool
+        copyOutput: Bool,
+        context: DictationJobContext
     ) async {
         let tStart = DictationTiming.now
         var latency = initialTiming
@@ -371,10 +392,16 @@ final class DictationPipeline: @unchecked Sendable {
             )
         }
 
+        let cfg = hooks.currentConfig()
         let transcriber = hooks.currentTranscriber()
         let showsProgress = !hooks.recorder().isRecording
         if showsProgress && !transcriber.isLoaded {
             hooks.onStateChange("load")
+        }
+
+        var audioForASR = audio
+        if cfg.noiseSuppression, let enhancer = hooks.audioEnhancer(), incremental == nil {
+            audioForASR = await enhancer.enhance(audio, enabled: true)
         }
 
         var raw = ""
@@ -424,7 +451,33 @@ final class DictationPipeline: @unchecked Sendable {
                                Double(incremental.committedOffset) / Double(FlowAudio.sampleRate),
                                audioS))
             } else {
-                result = try await transcriber.transcribe(audio, language: nil)
+                var fullRes = try await transcriber.transcribe(audioForASR, language: nil)
+                if cfg.acousticVocabBoost,
+                   let booster = hooks.vocabBooster(),
+                   let timings = fullRes.tokenTimings {
+                    let terms = cfg.userDictionary + (cfg.screenContextGrounding ? context.ephemeralTerms : [])
+                    let rescored = await booster.rescoreIfBeneficial(
+                        text: fullRes.text,
+                        tokenTimings: timings,
+                        audioSamples: audioForASR,
+                        terms: terms,
+                        enabled: true
+                    )
+                    if rescored != fullRes.text {
+                        fullRes = Transcriber.Result(
+                            text: rescored,
+                            detectedLanguage: fullRes.detectedLanguage,
+                            transcribeS: fullRes.transcribeS,
+                            loadS: fullRes.loadS,
+                            tokenTimings: fullRes.tokenTimings,
+                            workerStartup: fullRes.workerStartup,
+                            workerRecognition: fullRes.workerRecognition,
+                            recognitionStartedAt: fullRes.recognitionStartedAt,
+                            recognitionCompleteAt: fullRes.recognitionCompleteAt
+                        )
+                    }
+                }
+                result = fullRes
             }
 
             latency.recognitionStarted = result.recognitionStartedAt
@@ -495,11 +548,10 @@ final class DictationPipeline: @unchecked Sendable {
             return
         }
 
-        let cfg = hooks.currentConfig()
         let paster = hooks.paster()
         text = processText(
             text,
-            verbalCommands: cfg.bool("verbal_commands", default: true),
+            verbalCommands: context.mode != .command && cfg.bool("verbal_commands", default: true),
             removeFillers: cfg.removeFillers
         )
         if text == DELETE_SENTINEL {
@@ -510,7 +562,118 @@ final class DictationPipeline: @unchecked Sendable {
             }
             return
         }
-        text = correctDictionaryTerms(text, terms: cfg.userDictionary, aliases: cfg.userAliases)
+
+        let ephemeral = cfg.screenContextGrounding ? context.ephemeralTerms : []
+        text = applyContextualDictionary(
+            text,
+            userTerms: cfg.userDictionary,
+            ephemeralTerms: ephemeral,
+            aliases: cfg.userAliases
+        )
+        if context.mode != .command {
+            text = applySmartITN(text, language: language, enabled: cfg.smartITN)
+        }
+
+        let ai = hooks.ai()
+
+        // Voice Command Mode: rewrite selected text using spoken instruction.
+        if context.mode == .command,
+           let selection = context.selectedText,
+           let appleAI = ai.appleLLM,
+           FlowAppleIntelligence.isAvailable {
+            if showsProgress { hooks.onStateChange("ai") }
+            let t0 = DictationTiming.now
+            let instructionText = text
+            let rewritten = await appleAI.executeCommand(
+                selectedText: selection.text,
+                instruction: instructionText,
+                contextTerms: ephemeral
+            )
+            timing["cleanup_s"] = DictationTiming.now - t0
+            guard !isCancelled(generation: generation, correlationID: correlationID) else { return }
+
+            guard let rewritten, !rewritten.isEmpty else {
+                if let savedAudio {
+                    do { try hooks.audioRecovery().saveTranscript(instructionText, for: savedAudio) }
+                    catch {}
+                }
+                let ctx = paster.captureContext(includeText: false, includeURL: false)
+                var rec = HistoryRecord(createdAt: Self.timestamp(), text: instructionText)
+                rec.rawText = "[Command: \(instructionText)] \(selection.text.prefix(400))"
+                rec.language = language
+                rec.appBundle = ctx.bundleId
+                rec.appName = ctx.appName
+                rec.audioS = audioS
+                rec.transcribeS = timing["transcribe_s"]
+                rec.cleanupS = timing["cleanup_s"]
+                rec.totalS = DictationTiming.now - tStart
+                rec.charsIn = selection.text.count
+                rec.charsOut = 0
+                rec.backend = transcriber.backendLabel
+                rec.model = transcriber.modelLabel
+                rec.aiBackend = "apple-command"
+                rec.aiUsed = 1
+                rec.aiKept = 0
+                rec.pasteOk = 0
+                rec.pasteMethod = "skipped-command"
+                hooks.store()?.insert(rec)
+                hooks.onHistoryChanged()
+                hooks.onNotify(L10n.s(.voiceCommandFailedTitle), L10n.s(.voiceCommandFailedMessage))
+                flowLog("[command] skipped/no-rewrite instruction='\(instructionText)' chars=\(selection.text.count)")
+                return
+            }
+
+            let pasteTargetSameWindow = (selection.pid == 0 || paster.focusedTargetPid() == selection.pid)
+            var pasteResult: PasteResult? = nil
+
+            if pasteOutput && pasteTargetSameWindow {
+                pasteResult = paster.paste(rewritten)
+            } else {
+                paster.stageOnClipboard(rewritten)
+            }
+
+            if let savedAudio {
+                do { try hooks.audioRecovery().saveTranscript(rewritten, for: savedAudio) }
+                catch {}
+            }
+
+            let ctx = paster.captureContext(includeText: false, includeURL: false)
+            var rec = HistoryRecord(createdAt: Self.timestamp(), text: rewritten)
+            rec.rawText = "[Command: \(instructionText)] \(selection.text.prefix(400))"
+            rec.language = language
+            rec.appBundle = ctx.bundleId
+            rec.appName = ctx.appName
+            rec.audioS = audioS
+            rec.transcribeS = timing["transcribe_s"]
+            rec.cleanupS = timing["cleanup_s"]
+            rec.pasteS = pasteResult?.pasteS
+            rec.totalS = DictationTiming.now - tStart
+            rec.charsIn = selection.text.count
+            rec.charsOut = rewritten.count
+            rec.backend = transcriber.backendLabel
+            rec.model = transcriber.modelLabel
+            rec.aiBackend = "apple-command"
+            rec.aiUsed = 1
+            rec.aiKept = 1
+            rec.pasteOk = pasteResult?.ok.map { $0 ? 1 : 0 }
+            rec.pasteMethod = pasteResult?.method ?? "clipboard-command"
+            hooks.store()?.insert(rec)
+            hooks.onHistoryChanged()
+
+            let landedPaste = pasteResult?.ok != false && pasteTargetSameWindow
+            hooks.onDeliveryReady(
+                LastDeliveryInfo(
+                    finalText: rewritten,
+                    rawText: selection.text,
+                    aiModified: true,
+                    pasted: landedPaste,
+                    targetPid: pasteResult?.targetPid ?? selection.pid
+                )
+            )
+            hooks.onDeliveryFeedback(landedPaste ? "pasted" : "copied")
+            flowLog("[command] instruction='\(instructionText)' rewritten=true chars=\(selection.text.count)->\(rewritten.count)")
+            return
+        }
 
         var snippetCount = 0
         if let store = hooks.store() {
@@ -529,7 +692,6 @@ final class DictationPipeline: @unchecked Sendable {
         }
         if isCancelled(generation: generation, correlationID: correlationID) { return }
 
-        // Context without blocking osascript before Cmd+V.
         var ctx = paster.captureContext(includeText: cfg.bool("verify_paste", default: true), includeURL: false)
 
         let continuing = pasteOutput && burstContinues(pid: paster.focusedTargetPid())
@@ -538,7 +700,11 @@ final class DictationPipeline: @unchecked Sendable {
         let priorInField = continuing ? (burstLock.withLock { $0?.textInField } ?? "") : ""
         let cleanupInput = priorInField.isEmpty ? text : priorInField + " " + text
 
-        let ai = hooks.ai()
+        let appMode = cfg.smartAppModes
+            ? FlowAppModeClassifier.classify(bundleId: ctx.bundleId, appName: ctx.appName)
+            : .general
+        let isPromptContext = context.mode == .prompt || (cfg.smartAppModes && appMode == .codingAI)
+
         let instantPaste = pasteOutput
             && cfg.bool("instant_paste", default: true)
             && ai.prefersTwoPhasePaste
@@ -557,7 +723,15 @@ final class DictationPipeline: @unchecked Sendable {
         if ai.wouldRunModel(cleanupInput, language: language) {
             if showsProgress && draftPasted != nil { hooks.onStateChange("ai") }
             let t0 = DictationTiming.now
-            cleaned = ai.clean(cleanupInput, appBundle: ctx.bundleId, language: language)
+            cleaned = await ai.clean(
+                cleanupInput,
+                mode: context.mode,
+                appBundle: ctx.bundleId,
+                appName: ctx.appName,
+                language: language,
+                contextTerms: ephemeral,
+                smartAppModes: cfg.smartAppModes
+            )
             timing["cleanup_s"] = DictationTiming.now - t0
             aiUsed = 1
             aiKept = (cleaned != cleanupInput) ? 1 : 0
@@ -565,9 +739,18 @@ final class DictationPipeline: @unchecked Sendable {
         if isCancelled(generation: generation, correlationID: correlationID) { return }
 
         let burstText = cleaned
-        let finalText = priorInField.isEmpty
+        var finalText = priorInField.isEmpty
             ? cleaned
             : Self.tailContribution(of: cleaned, after: priorInField.count, fallback: text)
+
+        var shouldSendReturn = false
+        if isPromptContext && cfg.promptVoiceSend && pasteOutput && !copyOutput {
+            let stripped = AppleIntelligenceGuards.stripTrailingVoiceSend(finalText)
+            if stripped.shouldSend {
+                finalText = stripped.cleaned
+                shouldSendReturn = true
+            }
+        }
         if isCancelled(generation: generation, correlationID: correlationID) { return }
 
         if let savedAudio {
@@ -582,14 +765,16 @@ final class DictationPipeline: @unchecked Sendable {
         var textNowInField = priorInField.isEmpty ? text : priorInField + " " + text
         if let draft = draftPasted {
             let oldTail = priorInField.isEmpty ? draft : priorInField + draft
-            let newTail = priorInField.isEmpty ? prefix + burstText : burstText
-            let outcome = paster.replaceDraft(oldTail, with: newTail, expectedPid: draftResult?.targetPid ?? 0)
+            let rewrittenTail = priorInField.isEmpty ? prefix + finalText : (priorInField + " " + finalText)
+            let targetTail = priorInField.isEmpty ? prefix + finalText : burstText
+            let replacement = shouldSendReturn ? rewrittenTail : targetTail
+            let outcome = paster.replaceDraft(oldTail, with: replacement, expectedPid: draftResult?.targetPid ?? 0)
             if outcome != .identical {
                 flowLog("[paste] polish: \(outcome.rawValue)\(continuing ? " (burst)" : "")")
             }
             if outcome == .replaced || outcome == .identical {
                 pasteResult = PasteResult(ok: true, method: "instant+polish", error: nil)
-                textNowInField = burstText
+                textNowInField = finalText
             }
             pasteResult?.pasteS = draftResult?.pasteS ?? 0
             pasteResult?.targetPid = draftResult?.targetPid ?? 0
@@ -599,7 +784,13 @@ final class DictationPipeline: @unchecked Sendable {
             textNowInField = priorInField.isEmpty ? finalText : priorInField + " " + finalText
         }
 
-        if pasteOutput, pasteResult?.ok != false {
+        if shouldSendReturn && pasteResult?.ok != false {
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            paster.sendReturn()
+            flowLog("[prompt] executed trailing voice send -> Return")
+        }
+
+        if pasteOutput, pasteResult?.ok != false && !shouldSendReturn {
             noteBurstPaste(text: textNowInField, pid: pasteResult?.targetPid ?? 0)
         } else {
             burstLock.withLock { $0 = nil }
@@ -614,7 +805,6 @@ final class DictationPipeline: @unchecked Sendable {
             )
         }
 
-        // Post-paste metadata (browser URL runs only AFTER paste has landed).
         let pasteCompletedAt = DictationTiming.now
         if let bundle = ctx.bundleId {
             ctx.url = paster.captureBrowserURL(bundleId: bundle)
@@ -651,6 +841,17 @@ final class DictationPipeline: @unchecked Sendable {
         hooks.onHistoryChanged()
 
         emitTiming(rec, loadS: timing["load_s"] ?? 0)
+
+        let deliveredPid = pasteResult?.targetPid ?? 0
+        let deliveryInfo = LastDeliveryInfo(
+            finalText: finalText,
+            rawText: priorInField.isEmpty ? text : text,
+            aiModified: aiKept == 1,
+            pasted: !copyOutput && pasteOutput && pasteResult?.ok != false,
+            targetPid: deliveredPid
+        )
+        hooks.onDeliveryReady(deliveryInfo)
+
         if copyOutput {
             paster.stageOnClipboard(finalText)
             hooks.onDeliveryFeedback("copied")
@@ -660,6 +861,47 @@ final class DictationPipeline: @unchecked Sendable {
             )
         } else if pasteOutput, pasteResult?.ok != false {
             hooks.onDeliveryFeedback("pasted")
+            if cfg.autoLearnDictionary && !shouldSendReturn && deliveredPid != 0 {
+                scheduleSelfLearningCheck(pastedText: finalText, targetPid: deliveredPid)
+            }
+        }
+    }
+
+    private func scheduleSelfLearningCheck(pastedText: String, targetPid: pid_t) {
+        guard pastedText.count >= 3, pastedText.count <= 1200 else { return }
+        let paster = hooks.paster()
+        let task = Task.detached(priority: .utility) { [weak self] in
+            do { try await Task.sleep(nanoseconds: 4_500_000_000) }
+            catch { return }
+            guard let self, !Task.isCancelled else { return }
+            guard let observed = paster.readFocusedFieldText(expectedPid: targetPid) else { return }
+            let edits = SelfLearningDiff.extractEdits(pasted: pastedText, observed: observed)
+            guard !edits.isEmpty, let store = self.hooks.store() else { return }
+            let cfg = self.hooks.currentConfig()
+            let nowStamp = Self.timestamp()
+            var anyUpdated = false
+            for edit in edits {
+                if let saved = store.recordLearnedCorrection(wrong: edit.wrong, right: edit.right, at: nowStamp) {
+                    anyUpdated = true
+                    if cfg.autoLearnAutopromote, saved.status == "pending", saved.count >= 3 {
+                        var aliases = cfg.userAliases
+                        let aliasKey = saved.wrong.lowercased()
+                        if aliases[aliasKey] == nil {
+                            aliases[aliasKey] = saved.right
+                            cfg.set("user_aliases", aliases)
+                        }
+                        store.setLearnedCorrectionStatus(id: saved.id, status: "promoted")
+                        flowLog("[self-learn] auto-promoted '\(saved.wrong)' -> '\(saved.right)'")
+                    }
+                }
+            }
+            if anyUpdated {
+                self.hooks.onLearnedCorrectionsChanged()
+            }
+        }
+        learningTaskLock.withLock { current in
+            current?.cancel()
+            current = task
         }
     }
 

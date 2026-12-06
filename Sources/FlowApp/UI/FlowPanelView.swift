@@ -9,7 +9,7 @@ struct FlowPanelView: View {
 
     private var lang: FlowAppLanguage { model.activeLanguage }
     private var look: (color: Color, symbol: String, label: String) {
-        FlowTheme.look(for: model.state, language: lang)
+        FlowTheme.look(for: model.state, mode: model.activeDictationMode, language: lang)
     }
 
     var body: some View {
@@ -63,11 +63,15 @@ struct FlowPanelView: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text("Flow").font(.system(size: 14, weight: .semibold))
-                    Text(APP_VERSION)
-                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                        .padding(.horizontal, 6).padding(.vertical, 1.5)
-                        .background(Capsule().fill(FlowTheme.accent.opacity(scheme == .dark ? 0.18 : 0.14)))
-                        .foregroundStyle(FlowTheme.accent)
+                    Button { model.openWhatsNew() } label: {
+                        Text(APP_VERSION)
+                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                            .padding(.horizontal, 6).padding(.vertical, 1.5)
+                            .background(Capsule().fill(FlowTheme.accent.opacity(scheme == .dark ? 0.18 : 0.14)))
+                            .foregroundStyle(FlowTheme.accent)
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.f(.whatsNewWindowTitle, APP_VERSION, lang: lang))
                 }
                 HStack(spacing: 5) {
                     Circle().fill(dotColor).frame(width: 5.5, height: 5.5)
@@ -81,22 +85,41 @@ struct FlowPanelView: View {
 
             Spacer(minLength: 4)
 
-            Button { model.openHub() } label: {
-                Image(systemName: "chart.bar.doc.horizontal")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(FlowTheme.controlFill(for: scheme))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(FlowTheme.controlStroke(for: scheme), lineWidth: 0.75)
-                            )
-                    )
+            HStack(spacing: 6) {
+                Button { model.openHub(tab: .meetings) } label: {
+                    Image(systemName: "person.2.wave.2")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(FlowTheme.controlFill(for: scheme))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(FlowTheme.controlStroke(for: scheme), lineWidth: 0.75)
+                                )
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(L10n.s(.guideOpenMeetingsHub, lang: lang))
+
+                Button { model.openHub() } label: {
+                    Image(systemName: "chart.bar.doc.horizontal")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(FlowTheme.controlFill(for: scheme))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(FlowTheme.controlStroke(for: scheme), lineWidth: 0.75)
+                                )
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(L10n.s(.openFlowHub, lang: lang))
             }
-            .buttonStyle(.plain)
-            .help(L10n.s(.openFlowHub, lang: lang))
         }
     }
 
@@ -105,16 +128,30 @@ struct FlowPanelView: View {
             Button { model.openUpdateRelease() } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "arrow.down.app.fill")
-                    Text(L10n.f(.updateAvailableBanner, update.version, lang: lang))
+                    Text(model.isDownloadingUpdate
+                         ? (model.updateStatusMessage ?? L10n.s(.downloadingUpdateStatus, lang: lang))
+                         : L10n.f(.updateAvailableBanner, update.version, lang: lang))
                         .font(.system(size: 11, weight: .medium))
                         .lineLimit(1)
                     Spacer(minLength: 0)
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 9.5, weight: .semibold))
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+
+            if update.dmgDownloadURL != nil && !model.isDownloadingUpdate {
+                Button { model.installAvailableUpdate() } label: {
+                    Text(L10n.s(.installUpdateButton, lang: lang))
+                        .font(.system(size: 10, weight: .semibold))
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(FlowTheme.ready.opacity(0.20)))
+                        .foregroundStyle(FlowTheme.ready)
+                }
+                .buttonStyle(.plain)
+            } else if model.isDownloadingUpdate {
+                ProgressView().controlSize(.mini)
+            }
 
             Button { model.dismissUpdateBanner() } label: {
                 Image(systemName: "xmark")
@@ -252,6 +289,14 @@ struct FlowPanelView: View {
                                 Text(L10n.s(.keycapHandsFree, lang: lang))
                                     .font(.system(size: 9.5))
                                     .foregroundStyle(.secondary)
+                            }
+                        }
+                        if let promptHotkey = model.selectedPromptHotkey.hotkey {
+                            HStack(spacing: 4) {
+                                KeycapBadge(text: promptHotkey.localizedLabel(in: lang))
+                                Text(L10n.s(.guideShowMeModePrompt, lang: lang))
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(FlowTheme.promptAccent)
                             }
                         }
                     }
@@ -483,6 +528,20 @@ struct FlowPanelView: View {
                             }
                         }
 
+                        labeled(L10n.s(.promptHotkeySection, lang: lang)) {
+                            ForEach(FlowOptionalHotkey.allCases) { opt in
+                                let conflicts = opt.hotkey == model.selectedHotkey
+                                Chip(
+                                    label: opt.localizedLabel(in: lang),
+                                    selected: model.selectedPromptHotkey == opt,
+                                    tint: FlowTheme.promptAccent,
+                                    disabled: conflicts
+                                ) {
+                                    model.setPromptHotkey(opt)
+                                }
+                            }
+                        }
+
                         if model.selectedHotkey == .fn {
                             Button { model.openKeyboardSettings() } label: {
                                 HStack(spacing: 5) {
@@ -528,12 +587,31 @@ struct FlowPanelView: View {
                                 label: L10n.s(.punctuationLocalChip, lang: lang),
                                 selected: model.aiBackend == "local"
                             ) { model.setBackend("local") }
+                            Chip(
+                                label: model.appleIntelligenceAvailable
+                                    ? L10n.s(.aiBackendAppleChip, lang: lang)
+                                    : L10n.s(.aiBackendAppleUnavailableChip, lang: lang),
+                                selected: model.aiBackend == "apple",
+                                tint: FlowTheme.ready,
+                                disabled: !model.appleIntelligenceAvailable
+                            ) {
+                                model.setBackend("apple")
+                            }
                         }
-                        Text(L10n.s(.punctuationDescription, lang: lang))
+                        Text(L10n.s(model.aiBackend == "apple" ? .aiBackendAppleDescription : .punctuationDescription, lang: lang))
                             .font(.system(size: 9.5))
                             .foregroundStyle(.secondary)
 
                         switchList(for: [
+                            "voice_command_mode",
+                            "smart_app_modes",
+                            "prompt_voice_send",
+                            "screen_context_grounding",
+                            "auto_learn_dictionary",
+                            "auto_learn_autopromote",
+                            "smart_itn",
+                            "noise_suppression",
+                            "acoustic_vocab_boost",
                             "instant_paste",
                             "verify_paste",
                             "merge_bursts",
@@ -607,6 +685,13 @@ struct FlowPanelView: View {
 
                             Spacer(minLength: 0)
 
+                            Button { model.openWhatsNew() } label: {
+                                Text(L10n.s(.whatsNewLink, lang: lang))
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(FlowTheme.accent)
+                            }
+                            .buttonStyle(.plain)
+
                             Button { model.openOnboarding() } label: {
                                 Text(L10n.s(.setupGuideLink, lang: lang))
                                     .font(.system(size: 10, weight: .medium))
@@ -629,7 +714,7 @@ struct FlowPanelView: View {
                 SwitchRow(
                     title: L10n.s(row.titleKey, lang: lang),
                     subtitle: row.subtitleKey.map { L10n.s($0, lang: lang) },
-                    isOn: row.key == "live_preview" && !model.supportsLivePreview ? false : model.flag(row.key)
+                    isOn: row.key == "live_preview" && !model.supportsLivePreview ? false : model.flag(row.key, default: row.defaultValue)
                 ) { model.toggle(row.key) }
                     .disabled(row.key == "live_preview" && !model.supportsLivePreview)
             }
@@ -708,21 +793,30 @@ struct FlowPanelView: View {
         }
     }
 
-    static let switchDefinitions: [(key: String, titleKey: FlowL10nKey, subtitleKey: FlowL10nKey?)] = [
-        ("incremental_long_dictation", .switchIncrementalTitle, .switchIncrementalSubtitle),
-        ("instant_paste", .switchInstantPasteTitle, .switchInstantPasteSubtitle),
-        ("merge_bursts", .switchMergeBurstsTitle, .switchMergeBurstsSubtitle),
-        ("live_preview", .switchLivePreviewTitle, nil),
-        ("duck_audio_while_recording", .switchDuckAudioTitle, .switchDuckAudioSubtitle),
-        ("remove_fillers", .switchRemoveFillersTitle, nil),
-        ("verbal_commands", .switchVerbalCommandsTitle, nil),
-        ("snippet_expansion", .switchSnippetsTitle, nil),
-        ("sound_feedback", .switchSoundsTitle, nil),
-        ("show_hud", .switchShowHUDTitle, nil),
-        ("verify_paste", .switchVerifyPasteTitle, nil),
-        ("keep_cleanup_warm", .switchKeepCleanupWarmTitle, .switchKeepCleanupWarmSubtitle),
-        ("free_model_idle", .switchFreeModelIdleTitle, .switchFreeModelIdleSubtitle),
-        ("launch_at_login", .switchLaunchAtLoginTitle, nil),
+    static let switchDefinitions: [(key: String, titleKey: FlowL10nKey, subtitleKey: FlowL10nKey?, defaultValue: Bool)] = [
+        ("incremental_long_dictation", .switchIncrementalTitle, .switchIncrementalSubtitle, true),
+        ("instant_paste", .switchInstantPasteTitle, .switchInstantPasteSubtitle, true),
+        ("merge_bursts", .switchMergeBurstsTitle, .switchMergeBurstsSubtitle, true),
+        ("live_preview", .switchLivePreviewTitle, nil, true),
+        ("duck_audio_while_recording", .switchDuckAudioTitle, .switchDuckAudioSubtitle, true),
+        ("voice_command_mode", .switchVoiceCommandTitle, .switchVoiceCommandSubtitle, true),
+        ("smart_app_modes", .switchSmartAppModesTitle, .switchSmartAppModesSubtitle, true),
+        ("prompt_voice_send", .switchPromptVoiceSendTitle, .switchPromptVoiceSendSubtitle, false),
+        ("screen_context_grounding", .switchScreenContextTitle, .switchScreenContextSubtitle, true),
+        ("auto_learn_dictionary", .switchAutoLearnTitle, .switchAutoLearnSubtitle, true),
+        ("auto_learn_autopromote", .switchAutoPromoteTitle, .switchAutoPromoteSubtitle, false),
+        ("smart_itn", .switchSmartITNTitle, .switchSmartITNSubtitle, true),
+        ("noise_suppression", .switchNoiseSuppressionTitle, .switchNoiseSuppressionSubtitle, false),
+        ("acoustic_vocab_boost", .switchAcousticBoostTitle, .switchAcousticBoostSubtitle, false),
+        ("remove_fillers", .switchRemoveFillersTitle, nil, true),
+        ("verbal_commands", .switchVerbalCommandsTitle, nil, true),
+        ("snippet_expansion", .switchSnippetsTitle, nil, true),
+        ("sound_feedback", .switchSoundsTitle, nil, true),
+        ("show_hud", .switchShowHUDTitle, nil, true),
+        ("verify_paste", .switchVerifyPasteTitle, nil, true),
+        ("keep_cleanup_warm", .switchKeepCleanupWarmTitle, .switchKeepCleanupWarmSubtitle, true),
+        ("free_model_idle", .switchFreeModelIdleTitle, .switchFreeModelIdleSubtitle, true),
+        ("launch_at_login", .switchLaunchAtLoginTitle, nil, false),
     ]
 
     private func labeled<C: View>(_ title: String, @ViewBuilder content: () -> C) -> some View {

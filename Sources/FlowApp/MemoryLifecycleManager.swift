@@ -11,17 +11,20 @@ final class MemoryLifecycleManager: @unchecked Sendable {
     private let cleanupModel: LocalCleanupModel
     private let currentTranscriber: @Sendable () -> Transcriber
     private let isBusy: @Sendable () -> Bool
+    private let onUnloadExtras: @Sendable () -> Void
 
     init(
         cfg: FlowConfig,
         cleanupModel: LocalCleanupModel,
         currentTranscriber: @escaping @Sendable () -> Transcriber,
-        isBusy: @escaping @Sendable () -> Bool
+        isBusy: @escaping @Sendable () -> Bool,
+        onUnloadExtras: @escaping @Sendable () -> Void = {}
     ) {
         self.cfg = cfg
         self.cleanupModel = cleanupModel
         self.currentTranscriber = currentTranscriber
         self.isBusy = isBusy
+        self.onUnloadExtras = onUnloadExtras
     }
 
     var asrIdleUnloadSeconds: Double {
@@ -98,6 +101,7 @@ final class MemoryLifecycleManager: @unchecked Sendable {
             cleanupIdleWork = nil
         }
         cleanupModel.unload()
+        onUnloadExtras()
         Task.detached {
             await transcriber.unload()
         }

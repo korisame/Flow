@@ -32,15 +32,25 @@ enum VocabularyTab: String, CaseIterable, Identifiable {
 
 /// Tabs for the native Flow Hub window.
 enum FlowHubTab: String, CaseIterable, Identifiable {
-    case history, audio
+    case history, meetings, audio
     var id: String { rawValue }
 
     func title(in lang: FlowAppLanguage) -> String {
         switch self {
         case .history: return L10n.s(.hubTabHistory, lang: lang)
+        case .meetings: return L10n.s(.hubTabMeetings, lang: lang)
         case .audio: return L10n.s(.hubTabAudio, lang: lang)
         }
     }
+}
+
+/// Interactive confirmation payload attached to the HUD confirmation pill.
+struct LastDeliveryInfo: Equatable, Sendable {
+    let finalText: String
+    let rawText: String
+    let aiModified: Bool
+    let pasted: Bool
+    let targetPid: pid_t
 }
 
 /// Micro-confirmation badge shown briefly in the HUD on completed delivery.
@@ -54,6 +64,8 @@ enum FlowTheme {
     static let accent  = Color(red: 0.87, green: 0.44, blue: 0.32)   // Flow coral
     static let live    = Color(red: 0.94, green: 0.29, blue: 0.32)   // recording red
     static let ready   = Color(red: 0.18, green: 0.74, blue: 0.48)   // Apple green
+    static let promptAccent = Color(red: 0.48, green: 0.52, blue: 0.96)   // slate-indigo
+    static let commandAccent = Color(red: 0.94, green: 0.62, blue: 0.24)  // warm amber
     static let think   = accent                                      // keep processing in brand coral
     static let warn    = Color(red: 0.95, green: 0.67, blue: 0.22)   // warning amber
 
@@ -84,13 +96,24 @@ enum FlowTheme {
     /// Semantic state color, SF Symbol, and localized label for pipeline stages.
     static func look(
         for state: FlowState,
+        mode: FlowDictationMode = .normal,
         language: FlowAppLanguage = FlowLocalization.current
     ) -> (color: Color, symbol: String, label: String) {
         switch state {
         case .loading:      (warn, "circle.dotted", L10n.s(.stateLoadingModel, lang: language))
         case .idle:         (ready, "mic.fill", L10n.s(.stateReady, lang: language))
-        case .recording:    (live, "mic.fill", L10n.s(.stateListening, lang: language))
-        case .handsFree:    (live, "infinity", L10n.s(.stateHandsFree, lang: language))
+        case .recording:
+            switch mode {
+            case .normal:  (live, "mic.fill", L10n.s(.stateListening, lang: language))
+            case .prompt:  (promptAccent, "terminal.fill", L10n.s(.hudPromptMode, lang: language))
+            case .command: (commandAccent, "wand.and.stars", L10n.s(.hudCommandMode, lang: language))
+            }
+        case .handsFree:
+            switch mode {
+            case .prompt:  (promptAccent, "terminal.fill", L10n.s(.hudPromptMode, lang: language))
+            case .command: (commandAccent, "wand.and.stars", L10n.s(.hudCommandMode, lang: language))
+            case .normal:  (live, "infinity", L10n.s(.stateHandsFree, lang: language))
+            }
         case .transcribing: (accent, "waveform", L10n.s(.stateTranscribing, lang: language))
         case .cleaning:     (accent, "sparkles", L10n.s(.statePolishing, lang: language))
         }
@@ -158,10 +181,13 @@ struct Chip: View {
     let label: String
     let selected: Bool
     var tint: Color = FlowTheme.accent
+    var disabled: Bool = false
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            if !disabled { action() }
+        } label: {
             Text(label)
                 .font(.system(size: 10.5, weight: selected ? .semibold : .regular))
                 .padding(.horizontal, 8.5)
@@ -172,9 +198,11 @@ struct Chip: View {
                 .overlay(
                     Capsule().strokeBorder(selected ? tint.opacity(0.55) : FlowTheme.controlStroke(for: scheme), lineWidth: 0.75)
                 )
-                .foregroundStyle(selected ? tint : .primary.opacity(0.78))
+                .foregroundStyle(selected ? tint : (disabled ? Color.secondary : .primary.opacity(0.78)))
         }
         .buttonStyle(.plain)
+        .opacity(disabled ? 0.58 : 1)
+        .allowsHitTesting(!disabled)
         .animation(.snappy(duration: 0.2), value: selected)
     }
 }
@@ -487,5 +515,78 @@ struct FlowWrap: Layout {
             x += size.width + spacing
             rowHeight = max(rowHeight, size.height)
         }
+    }
+}
+
+/// Interactive sculpted macOS keycap selector used in the Setup & Shortcuts tour.
+struct LargeKeycapSelectorButton: View {
+    @Environment(\.colorScheme) private var scheme
+    let symbolText: String
+    let labelText: String
+    var selected: Bool
+    var disabled: Bool = false
+    var accent: Color = FlowTheme.accent
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Text(symbolText)
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(selected ? accent : (disabled ? Color.secondary : Color.primary))
+                Text(labelText)
+                    .font(.system(size: 10, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? accent : Color.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .padding(.horizontal, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(
+                        selected
+                            ? accent.opacity(scheme == .dark ? 0.18 : 0.12)
+                            : FlowTheme.keycapFill(for: scheme)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(
+                        selected ? accent.opacity(0.65) : FlowTheme.keycapStroke(for: scheme),
+                        lineWidth: selected ? 1.25 : 0.9
+                    )
+            )
+            .opacity(disabled ? 0.62 : 1)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .animation(.snappy(duration: 0.18), value: selected)
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func flowGlassPlate(cornerRadius: CGFloat, tint: Color? = nil) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            if let tint {
+                self.glassEffect(
+                    .regular.tint(tint.opacity(0.14)),
+                    in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                )
+            } else {
+                self.glassEffect(
+                    .regular,
+                    in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                )
+            }
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
     }
 }

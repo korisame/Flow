@@ -7,6 +7,7 @@ public enum FlowModelID: String, CaseIterable, Codable, Sendable, Identifiable {
     case parakeetV3 = "parakeet-v3"
     case parakeetUltra = "parakeet-ultra"
     case parakeetV2 = "parakeet-v2"
+    case canary1bV2 = "canary-1b-v2"
     case senseVoice = "sensevoice-small"
     case customProfile = "profile"
 
@@ -18,7 +19,7 @@ public enum FlowModelID: String, CaseIterable, Codable, Sendable, Identifiable {
         case .parakeetV3: return .v3
         case .parakeetUltra: return .ultra
         case .parakeetV2: return .v2
-        case .senseVoice, .customProfile: return nil
+        case .canary1bV2, .senseVoice, .customProfile: return nil
         }
     }
 }
@@ -95,6 +96,15 @@ public enum FlowModelCatalog {
             supportsLivePreview: true
         ),
         FlowModelDescriptor(
+            id: .canary1bV2,
+            name: "Canary 1B v2",
+            tagline: "1B encoder-decoder (beta) · Deep EU fidelity",
+            languages: "25 European languages",
+            approxDownloadMB: 1100,
+            recommendedMinRAMGB: 16,
+            supportsLivePreview: false
+        ),
+        FlowModelDescriptor(
             id: .senseVoice,
             name: "SenseVoice Small",
             tagline: "Compact global multilingual",
@@ -160,6 +170,8 @@ public enum FlowModelCatalog {
             return AsrModels.defaultCacheDirectory(for: version)
         }
         switch id {
+        case .canary1bV2:
+            return MLModelConfigurationUtils.defaultModelsDirectory(for: .canary1bV2)
         case .senseVoice:
             return MLModelConfigurationUtils.defaultModelsDirectory(for: .senseVoiceSmall)
         case .customProfile:
@@ -176,6 +188,9 @@ public enum FlowModelCatalog {
         guard let dir = cacheDirectory(for: id) else { return false }
         if let version = id.asrModelVersion {
             return AsrModels.modelsExist(at: dir, version: version)
+        }
+        if id == .canary1bV2 {
+            return CanaryModels.modelsExist(at: dir, precision: .int4)
         }
         if id == .senseVoice {
             return SenseVoiceModels.modelsExist(at: dir, precision: .int8)
@@ -277,6 +292,8 @@ public enum FlowModelCatalog {
             return
         }
         switch id {
+        case .canary1bV2:
+            _ = try await CanaryModels.download(precision: .int4, progressHandler: handler)
         case .senseVoice:
             _ = try await SenseVoiceModels.download(precision: .int8, progressHandler: handler)
         case .customProfile:

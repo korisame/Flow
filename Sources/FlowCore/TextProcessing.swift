@@ -1,4 +1,5 @@
 import Foundation
+@preconcurrency import FluidAudio
 
 // Known ASR misspellings -> canonical spelling. Exact-match only (keys are
 // non-words), so safe. Extend per-user via `user_aliases` in config.json.
@@ -511,4 +512,19 @@ public func stripRepeatLoop(_ text: String) -> String {
         s = newS
     }
     return s
+}
+
+/// Applies Inverse Text Normalization for spoken numbers, ordinals, and currencies.
+/// Bundled NeMo ITN does not support Italian, so ITN is strictly gated to English ("en").
+public func applySmartITN(_ text: String, language: String?, enabled: Bool) -> String {
+    guard enabled, !text.isEmpty, TextNormalizer.shared.isNativeAvailable else { return text }
+    let resolved = (language ?? FlowLanguage.detect(text))?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
+    guard resolved == "en" else { return text }
+    return TextNormalizer.shared.normalizeSentence(
+        text,
+        maxSpanTokens: 16,
+        smallNumbersAsWords: true
+    )
 }

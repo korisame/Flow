@@ -19,6 +19,7 @@ public final class Transcriber: @unchecked Sendable {
 
     private enum LoadedModel: @unchecked Sendable {
         case parakeet(AsrManager, Int)
+        case canary(CanaryModels)
         case senseVoice(SenseVoiceManager)
         case worker(ASRWorkerProcess)
     }
@@ -95,6 +96,16 @@ public final class Transcriber: @unchecked Sendable {
             supportsLivePreview = true
             idleUnloadSeconds = 900
 
+        case .canary1bV2:
+            modelLabel = "FluidInference/canary-1b-v2-coreml"
+            displayName = "Canary 1B v2"
+            selectionID = FlowModelID.canary1bV2.rawValue
+            modelID = .canary1bV2
+            isOnDemand = false
+            backendLabel = "fluidaudio-canary"
+            supportsLivePreview = false
+            idleUnloadSeconds = 900
+
         case .senseVoice:
             modelLabel = "FluidInference/sensevoice-small-coreml"
             displayName = "SenseVoice Small"
@@ -137,6 +148,9 @@ public final class Transcriber: @unchecked Sendable {
                 let manager = AsrManager(config: .default)
                 try await manager.loadModels(models)
                 return .parakeet(manager, await manager.decoderLayerCount)
+            case .canary1bV2:
+                let models = try await CanaryModels.downloadAndLoad(precision: .int4, progressHandler: handler)
+                return .canary(models)
             case .senseVoice:
                 let manager = try await SenseVoiceManager.load(precision: .int8, progressHandler: handler)
                 return .senseVoice(manager)
@@ -152,7 +166,7 @@ public final class Transcriber: @unchecked Sendable {
         }, dispose: { resource in
             switch resource {
             case .parakeet(let manager, _): await manager.cleanup()
-            case .senseVoice: break
+            case .canary, .senseVoice: break
             case .worker(let worker): await worker.shutdown(); state.set(nil)
             }
         })
@@ -166,7 +180,7 @@ public final class Transcriber: @unchecked Sendable {
         switch configuration {
         case .worker(let profile): try profile.validateInstallation()
         case .invalid(let error): throw ASRWorkerError.reported(error)
-        case .parakeet, .senseVoice: break
+        case .parakeet, .canary1bV2, .senseVoice: break
         }
     }
 
@@ -186,6 +200,7 @@ public final class Transcriber: @unchecked Sendable {
         public let transcribeS: Double
         /// Queue/residency wait, separate from actual decode time.
         public let loadS: Double
+        public var tokenTimings: [TokenTiming]? = nil
         public var workerStartup: [String: Double]? = nil
         public var workerRecognition: [String: Double]? = nil
         public var recognitionStartedAt: Double? = nil
@@ -196,6 +211,7 @@ public final class Transcriber: @unchecked Sendable {
             detectedLanguage: String? = nil,
             transcribeS: Double,
             loadS: Double,
+            tokenTimings: [TokenTiming]? = nil,
             workerStartup: [String: Double]? = nil,
             workerRecognition: [String: Double]? = nil,
             recognitionStartedAt: Double? = nil,
@@ -205,6 +221,7 @@ public final class Transcriber: @unchecked Sendable {
             self.detectedLanguage = detectedLanguage
             self.transcribeS = transcribeS
             self.loadS = loadS
+            self.tokenTimings = tokenTimings
             self.workerStartup = workerStartup
             self.workerRecognition = workerRecognition
             self.recognitionStartedAt = recognitionStartedAt
@@ -229,6 +246,15 @@ public final class Transcriber: @unchecked Sendable {
                     let result = try await manager.transcribe(samples, decoderState: &state, language: lang)
                     let finished = DictationTiming.now
                     return Result(text: result.text, detectedLanguage: nil,
+                                  transcribeS: finished - t0, loadS: loadS,
+                                  tokenTimings: result.tokenTimings,
+                                  recognitionStartedAt: t0, recognitionCompleteAt: finished)
+                case .canary(let models):
+                    let resolvedLang = Self.resolveCanaryLanguage(explicit: language)
+                    let manager = try CanaryManager(models: models, source: resolvedLang, target: resolvedLang, pnc: true)
+                    let text = try await manager.transcribe(audio: samples)
+                    let finished = DictationTiming.now
+                    return Result(text: text, detectedLanguage: resolvedLang.rawValue,
                                   transcribeS: finished - t0, loadS: loadS,
                                   recognitionStartedAt: t0, recognitionCompleteAt: finished)
                 case .senseVoice(let manager):
@@ -281,6 +307,20 @@ public final class Transcriber: @unchecked Sendable {
             if case .worker(let worker) = resource { return !worker.isRunning }
             return false
         }
+    }
+
+    private static func resolveCanaryLanguage(explicit: String?) -> CanaryLanguage {
+        if let explicit = explicit?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           let matched = CanaryLanguage(rawValue: explicit) {
+            return matched
+        }
+        for pref in Locale.preferredLanguages {
+            let prefix = pref.split(whereSeparator: { $0 == "-" || $0 == "_" }).first?.lowercased() ?? ""
+            if let matched = CanaryLanguage(rawValue: prefix) {
+                return matched
+            }
+        }
+        return .english
     }
 
     @discardableResult

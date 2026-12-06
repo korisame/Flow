@@ -80,7 +80,7 @@ final class ModelCatalogTests: XCTestCase {
         let builtin = FlowModelCatalog.allModels(includeCustomProfile: false)
         XCTAssertEqual(
             Set(builtin.map(\.id)),
-            [.parakeetUltra, .parakeetV3, .parakeetRedux, .parakeetV2, .senseVoice]
+            [.parakeetUltra, .parakeetV3, .parakeetRedux, .parakeetV2, .canary1bV2, .senseVoice]
         )
 
         let withProfile = FlowModelCatalog.allModels(includeCustomProfile: true)
@@ -108,6 +108,7 @@ final class ModelCatalogTests: XCTestCase {
             ("parakeet-ultra", .parakeetUltra),
             ("ultra", .parakeetUltra),
             ("parakeet-v2", .parakeetV2),
+            ("canary-1b-v2", .canary1bV2),
             ("sensevoice-small", .senseVoice),
         ]
         for (raw, modelID) in expected {
@@ -115,7 +116,7 @@ final class ModelCatalogTests: XCTestCase {
             let t = Transcriber(configuration: cfg)
             XCTAssertEqual(t.modelID, modelID)
             XCTAssertEqual(t.selectionID, modelID.rawValue)
-            XCTAssertEqual(t.supportsLivePreview, modelID != .senseVoice)
+            XCTAssertEqual(t.supportsLivePreview, modelID != .senseVoice && modelID != .canary1bV2)
         }
 
         // Without an asr-profile.json in FLOW_DATA_DIR, "profile" falls back to RAM & locale recommendation.

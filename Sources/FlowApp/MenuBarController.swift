@@ -2,8 +2,69 @@ import AppKit
 import SwiftUI
 import FlowCore
 
-/// Owns the menu bar status item, the primary SwiftUI popover, and a minimal
-/// right-click fallback menu (single source of truth stays in the popover).
+/// Drop overlay inside `NSStatusBarButton` that handles left/right clicks normally while
+/// letting users drag `.m4a`/`.wav`/`.mp3` audio files directly onto the Flow menu bar icon.
+@MainActor
+private final class StatusItemDropOverlay: NSView {
+    var onLeftClick: (() -> Void)?
+    var onRightClick: (() -> Void)?
+    var onDropAudioFiles: (([URL]) -> Void)?
+    var onDragHoverChanged: ((Bool) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func mouseDown(with event: NSEvent) {}
+
+    override func mouseUp(with event: NSEvent) {
+        onLeftClick?()
+    }
+
+    override func rightMouseDown(with event: NSEvent) {}
+
+    override func rightMouseUp(with event: NSEvent) {
+        onRightClick?()
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let urls = extractAudioURLs(from: sender.draggingPasteboard)
+        guard !urls.isEmpty else { return [] }
+        onDragHoverChanged?(true)
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        onDragHoverChanged?(false)
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        onDragHoverChanged?(false)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDragHoverChanged?(false)
+        let urls = extractAudioURLs(from: sender.draggingPasteboard)
+        guard !urls.isEmpty else { return false }
+        onDropAudioFiles?(urls)
+        return true
+    }
+
+    private func extractAudioURLs(from pb: NSPasteboard) -> [URL] {
+        let opts: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        guard let urls = pb.readObjects(forClasses: [NSURL.self], options: opts) as? [URL] else {
+            return []
+        }
+        return urls.filter { AudioFileTranscriber.isSupportedAudioFile($0) }
+    }
+}
+
+/// Owns the menu bar status item, audio file drop target, primary SwiftUI popover,
+/// and minimal right-click menu.
 @MainActor
 final class MenuBarController: NSObject {
     struct Actions {
@@ -11,6 +72,9 @@ final class MenuBarController: NSObject {
         var onFreeMemory: () -> Void
         var onReset: () -> Void
         var onOpenHub: () -> Void
+        var onOpenWhatsNew: () -> Void = {}
+        var onOpenSetupGuide: () -> Void = {}
+        var onDropAudioFiles: ([URL]) -> Void = { _ in }
         var onRestart: () -> Void
         var onQuit: () -> Void
     }
@@ -19,6 +83,7 @@ final class MenuBarController: NSObject {
     private let actions: Actions
     private var statusItem: NSStatusItem!
     private var statusHost: FlowPassthroughHost<FlowStatusLabel>?
+    private var dropOverlay: StatusItemDropOverlay?
     private let popover = NSPopover()
     private var contextMenu: NSMenu?
     private var dismissMonitor: Any?
@@ -48,6 +113,21 @@ final class MenuBarController: NSObject {
             host.bottomAnchor.constraint(equalTo: button.bottomAnchor),
         ])
         statusHost = host
+
+        let overlay = StatusItemDropOverlay(frame: button.bounds)
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        overlay.onLeftClick = { [weak self] in self?.handleLeftClick() }
+        overlay.onRightClick = { [weak self] in self?.handleRightClick() }
+        overlay.onDropAudioFiles = { [weak self] urls in self?.actions.onDropAudioFiles(urls) }
+        button.addSubview(overlay)
+        NSLayoutConstraint.activate([
+            overlay.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+            overlay.topAnchor.constraint(equalTo: button.topAnchor),
+            overlay.bottomAnchor.constraint(equalTo: button.bottomAnchor),
+        ])
+        dropOverlay = overlay
+
         button.target = self
         button.action = #selector(statusItemClicked)
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -67,13 +147,15 @@ final class MenuBarController: NSObject {
     }
 
     @objc func statusItemClicked() {
-        guard let button = statusItem.button else { return }
         if NSApp.currentEvent?.type == .rightMouseUp {
-            statusItem.menu = contextMenu
-            button.performClick(nil)
-            statusItem.menu = nil
-            return
+            handleRightClick()
+        } else {
+            handleLeftClick()
         }
+    }
+
+    private func handleLeftClick() {
+        guard let button = statusItem.button else { return }
         if popover.isShown {
             closePanel()
         } else {
@@ -85,9 +167,16 @@ final class MenuBarController: NSObject {
         }
     }
 
+    private func handleRightClick() {
+        guard let button = statusItem.button else { return }
+        statusItem.menu = contextMenu
+        button.performClick(nil)
+        statusItem.menu = nil
+    }
+
     func togglePopover() {
         if popover.isShown { closePanel() }
-        else { statusItemClicked() }
+        else { handleLeftClick() }
     }
 
     func closePanel() {
@@ -150,6 +239,16 @@ final class MenuBarController: NSObject {
         hub.target = self
         menu.addItem(hub)
 
+        let whatsNew = NSMenuItem(title: L10n.f(.menuWhatsNew, APP_VERSION), action: #selector(cbOpenWhatsNew), keyEquivalent: "")
+        whatsNew.target = self
+        menu.addItem(whatsNew)
+
+        let guide = NSMenuItem(title: L10n.s(.menuSetupGuide), action: #selector(cbOpenSetupGuide), keyEquivalent: "")
+        guide.target = self
+        menu.addItem(guide)
+
+        menu.addItem(.separator())
+
         let restart = NSMenuItem(title: L10n.s(.restartFlow), action: #selector(cbRestart), keyEquivalent: "")
         restart.target = self
         menu.addItem(restart)
@@ -169,6 +268,8 @@ final class MenuBarController: NSObject {
     @objc private func cbFreeMemory() { actions.onFreeMemory() }
     @objc private func cbReset() { actions.onReset() }
     @objc private func cbOpenHub() { actions.onOpenHub() }
+    @objc private func cbOpenWhatsNew() { actions.onOpenWhatsNew() }
+    @objc private func cbOpenSetupGuide() { actions.onOpenSetupGuide() }
     @objc private func cbRestart() { actions.onRestart() }
     @objc private func cbQuit() { actions.onQuit() }
 }

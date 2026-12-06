@@ -3,6 +3,7 @@ import AppKit
 import FlowCore
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Lightweight audio player for reviewing the 5 retained local recovery WAV files.
 @MainActor
@@ -82,7 +83,7 @@ final class RecoveryAudioPlayer: NSObject, AVAudioPlayerDelegate {
     }
 }
 
-/// Hosts the native Flow Hub window (analytics, searchable history, top apps, and recent audio player).
+/// Hosts the native Flow Hub window (history, offline meetings/audio files, and recent audio player).
 @MainActor
 final class FlowHubWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
@@ -106,8 +107,8 @@ final class FlowHubWindowController: NSObject, NSWindowDelegate {
         win.titlebarAppearsTransparent = true
         win.styleMask = [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView]
         win.isMovableByWindowBackground = true
-        win.setContentSize(NSSize(width: 680, height: 540))
-        win.minSize = NSSize(width: 560, height: 440)
+        win.setContentSize(NSSize(width: 720, height: 560))
+        win.minSize = NSSize(width: 600, height: 460)
         win.center()
         win.isReleasedWhenClosed = false
         win.delegate = self
@@ -133,6 +134,7 @@ struct FlowHubView: View {
     @Bindable var player: RecoveryAudioPlayer
 
     @State private var confirmClearHistory = false
+    @State private var isDropTargeted = false
 
     private var lang: FlowAppLanguage { model.activeLanguage }
 
@@ -149,6 +151,7 @@ struct FlowHubView: View {
             Group {
                 switch model.selectedHubTab {
                 case .history: historyTab
+                case .meetings: meetingsTab
                 case .audio: audioTab
                 }
             }
@@ -157,7 +160,7 @@ struct FlowHubView: View {
         .padding(.top, 34)
         .padding(.horizontal, 20)
         .padding(.bottom, 18)
-        .frame(minWidth: 560, minHeight: 440)
+        .frame(minWidth: 600, minHeight: 460)
         .background(FlowBackdrop().ignoresSafeArea())
         .onAppear {
             model.reloadHistory()
@@ -169,7 +172,7 @@ struct FlowHubView: View {
 
     private var headerBar: some View {
         HStack(spacing: 10) {
-            FlowMark(tint: FlowTheme.accent, active: model.state.isLive)
+            FlowMark(tint: FlowTheme.accent, active: model.state.isLive || model.isRecordingMeeting)
                 .frame(width: 30, height: 30)
 
             VStack(alignment: .leading, spacing: 1) {
@@ -218,21 +221,14 @@ struct FlowHubView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 7.5)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(FlowTheme.cardFill(for: scheme))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .strokeBorder(FlowTheme.cardStroke(for: scheme), lineWidth: 0.75)
-                    )
-            )
+            .background(cardBackground)
         }
     }
 
     private var topAppsBar: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(L10n.s(.hubTopApps, lang: lang).uppercased())
-                .font(.system(size: 9, weight: .semibold))
+            Text(L10n.s(.hubTopApps, lang: lang))
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.secondary)
 
             FlowWrap(spacing: 6) {
@@ -247,12 +243,8 @@ struct FlowHubView: View {
                     }
                     .padding(.horizontal, 8.5)
                     .padding(.vertical, 4)
-                    .background(
-                        Capsule().fill(FlowTheme.cardFill(for: scheme))
-                    )
-                    .overlay(
-                        Capsule().strokeBorder(FlowTheme.cardStroke(for: scheme), lineWidth: 0.75)
-                    )
+                    .background(Capsule().fill(FlowTheme.cardFill(for: scheme)))
+                    .overlay(Capsule().strokeBorder(FlowTheme.cardStroke(for: scheme), lineWidth: 0.75))
                 }
             }
         }
@@ -359,6 +351,274 @@ struct FlowHubView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Meetings & Audio Drop Tab
+
+    private var meetingsTab: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Button {
+                    model.toggleMeetingRecording()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: model.isRecordingMeeting ? "stop.fill" : "record.circle")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(L10n.s(model.isRecordingMeeting ? .meetingsStopButton : .meetingsRecordButton, lang: lang))
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                }
+                .buttonStyle(SoftButtonStyle(tint: model.isRecordingMeeting ? FlowTheme.live : FlowTheme.accent, prominent: true))
+                .disabled(model.isImportingAudioFile)
+
+                if model.isRecordingMeeting {
+                    Waveform(level: model.meetingMicLevel, active: true, bars: 12, tint: FlowTheme.live, height: 18)
+                        .frame(width: 56)
+                    if let since = model.meetingRecordingSince {
+                        TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
+                            Text(FlowTheme.clockDuration(ctx.date.timeIntervalSince(since)))
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(FlowTheme.live)
+                        }
+                    }
+                }
+
+                Chip(
+                    label: L10n.s(.meetingsSystemAudioChip, lang: lang),
+                    selected: model.meetingIncludeSystemAudio
+                ) { model.meetingIncludeSystemAudio.toggle() }
+
+                Chip(
+                    label: L10n.s(.meetingsDiarizeChip, lang: lang),
+                    selected: model.meetingDiarize
+                ) { model.meetingDiarize.toggle() }
+
+                Chip(
+                    label: L10n.s(.meetingsSummarizeChip, lang: lang),
+                    selected: model.meetingSummarize && model.appleIntelligenceAvailable,
+                    tint: FlowTheme.ready
+                ) { model.meetingSummarize.toggle() }
+
+                Spacer()
+
+                Button {
+                    model.importAudioFilesFromPicker()
+                } label: {
+                    Label(L10n.s(.meetingsImportButton, lang: lang), systemImage: "square.and.arrow.down")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(SoftButtonStyle(tint: .secondary))
+                .disabled(model.isImportingAudioFile || model.isRecordingMeeting)
+            }
+
+            dropZoneBanner
+
+            if let err = model.audioImportError, !err.isEmpty {
+                Text(err)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(FlowTheme.warn)
+            }
+
+            if model.meetingsList.isEmpty {
+                emptyBox(L10n.s(.meetingsEmptyHint, lang: lang), icon: "person.2.wave.2")
+            } else {
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(model.meetingsList) { meeting in
+                            meetingRow(meeting)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var dropZoneBanner: some View {
+        VStack(spacing: 6) {
+            if model.isImportingAudioFile {
+                HStack {
+                    Text(L10n.f(.meetingsTranscribingProgress, model.audioImportPhase, lang: lang))
+                        .font(.system(size: 11, weight: .medium))
+                    Spacer()
+                    Text("\(Int((model.audioImportProgress * 100).rounded()))%")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                }
+                ProgressView(value: min(max(model.audioImportProgress, 0.04), 1.0))
+                    .progressViewStyle(.linear)
+                    .tint(FlowTheme.accent)
+            } else {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.down.doc")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(isDropTargeted ? FlowTheme.accent : .secondary)
+                    Text(L10n.s(.meetingsDropBanner, lang: lang))
+                        .font(.system(size: 11))
+                        .foregroundStyle(isDropTargeted ? .primary : .secondary)
+                    Spacer()
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isDropTargeted ? FlowTheme.accent.opacity(0.12) : FlowTheme.controlFill(for: scheme))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(
+                            isDropTargeted ? FlowTheme.accent : FlowTheme.controlStroke(for: scheme),
+                            style: StrokeStyle(lineWidth: isDropTargeted ? 1.25 : 0.85, dash: [5, 4])
+                        )
+                )
+        )
+        .onDrop(of: [UTType.fileURL], isTargeted: $isDropTargeted) { providers in
+            handleDroppedProviders(providers)
+        }
+    }
+
+    private func meetingRow(_ meeting: HistoryDB.MeetingRecord) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(meeting.title)
+                    .font(.system(size: 12.5, weight: .semibold))
+
+                Text(L10n.s(meeting.sourceKind == "meeting" ? .meetingsSourceMeeting : .meetingsSourceFile, lang: lang))
+                    .font(.system(size: 9, weight: .semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(FlowTheme.accent.opacity(0.14)))
+                    .foregroundStyle(FlowTheme.accent)
+
+                Spacer()
+
+                Text("\(Self.formatStamp(meeting.createdAt)) · \(FlowTheme.clockDuration(meeting.durationS))")
+                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+
+            if let summary = meeting.summaryMarkdown, !summary.isEmpty {
+                Text(summary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.primary.opacity(0.88))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(FlowTheme.ready.opacity(scheme == .dark ? 0.10 : 0.08))
+                    )
+            }
+
+            if !meeting.segments.isEmpty && meeting.segments.contains(where: { !$0.speaker.isEmpty }) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(meeting.segments.enumerated()), id: \.offset) { _, seg in
+                        HStack(alignment: .top, spacing: 8) {
+                            Text(seg.speaker)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(speakerColor(seg.speaker))
+                                .frame(width: 68, alignment: .leading)
+                            Text(FlowTheme.clockDuration(seg.startS))
+                                .font(.system(size: 9.5, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(.tertiary)
+                            Text(seg.text)
+                                .font(.system(size: 11))
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            } else {
+                Text(meeting.transcript)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 6) {
+                if let summary = meeting.summaryMarkdown, !summary.isEmpty {
+                    Button(L10n.s(.meetingsCopySummary, lang: lang)) {
+                        model.copy(summary)
+                    }
+                    .buttonStyle(SoftButtonStyle(tint: FlowTheme.ready))
+                } else if model.appleIntelligenceAvailable {
+                    Button(L10n.s(.meetingsSummarizeChip, lang: lang)) {
+                        model.summarizeMeeting(meeting.id)
+                    }
+                    .buttonStyle(SoftButtonStyle(tint: FlowTheme.ready))
+                }
+
+                Button(L10n.s(.meetingsCopyTranscript, lang: lang)) {
+                    model.copy(meeting.transcript)
+                }
+                .buttonStyle(SoftButtonStyle(tint: FlowTheme.accent))
+
+                Button(L10n.s(.meetingsExportMarkdown, lang: lang)) {
+                    model.exportMeetingMarkdown(meeting)
+                }
+                .buttonStyle(SoftButtonStyle(tint: .secondary))
+
+                Spacer()
+
+                if let audioPath = meeting.audioPath, FileManager.default.fileExists(atPath: audioPath) {
+                    Button {
+                        model.revealAudioFile(URL(fileURLWithPath: audioPath))
+                    } label: {
+                        Image(systemName: "folder").font(.system(size: 10.5))
+                    }
+                    .buttonStyle(SoftButtonStyle(tint: .secondary))
+                    .help(L10n.s(.hubRevealInFinder, lang: lang))
+                }
+
+                Button {
+                    model.deleteMeeting(meeting.id)
+                } label: {
+                    Image(systemName: "trash").font(.system(size: 10.5))
+                }
+                .buttonStyle(SoftButtonStyle(tint: .secondary))
+                .help(L10n.s(.deleteButton, lang: lang))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(cardBackground)
+    }
+
+    private func speakerColor(_ speaker: String) -> Color {
+        if speaker.hasSuffix("1") { return FlowTheme.accent }
+        if speaker.hasSuffix("2") { return FlowTheme.promptAccent }
+        if speaker.hasSuffix("3") { return FlowTheme.ready }
+        return FlowTheme.commandAccent
+    }
+
+    private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
+        var matched = false
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                matched = true
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                    let resolvedURL: URL?
+                    if let data = item as? Data {
+                        resolvedURL = URL(dataRepresentation: data, relativeTo: nil)
+                    } else if let url = item as? URL {
+                        resolvedURL = url
+                    } else {
+                        resolvedURL = nil
+                    }
+                    if let resolvedURL, AudioFileTranscriber.isSupportedAudioFile(resolvedURL) {
+                        Task { @MainActor in
+                            model.importAudioFiles([resolvedURL])
+                        }
+                    }
+                }
+            }
+        }
+        return matched
     }
 
     // MARK: - Recent Audio Tab
@@ -483,7 +743,6 @@ struct FlowHubView: View {
     }
 
     private static func formatStamp(_ raw: String) -> String {
-        // Expects "yyyy-MM-dd'T'HH:mm:ss" stored by DictationPipeline.
         let parts = raw.split(separator: "T")
         guard parts.count == 2 else { return raw }
         let datePart = parts[0].split(separator: "-")

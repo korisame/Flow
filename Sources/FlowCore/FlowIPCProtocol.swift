@@ -30,6 +30,7 @@ public enum FlowIPCMethod: String, Codable, CaseIterable, Sendable {
     case cancel
     case status
     case health
+    case last
 }
 
 /// JSON-compatible value used for request parameters and response payloads.
