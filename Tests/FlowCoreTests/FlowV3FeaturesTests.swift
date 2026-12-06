@@ -362,4 +362,97 @@ final class FlowV3FeaturesTests: XCTestCase {
             )
         }
     }
+
+    func testScreenContextRelevantTermsFiltersWindowPoisoningAndBigrams() {
+        let terms = ScreenContextExtractor.extractTerms(
+            from: "Modifica `DictationPipeline.swift` per Elena Ghezzi.",
+            windowTitle: "Air All You Can Fly - Watch Flipping - Trova Snow",
+            appName: "ChatGPT"
+        )
+        XCTAssertFalse(terms.contains("All You"))
+        XCTAssertFalse(terms.contains("You Can"))
+        XCTAssertFalse(terms.contains("Can Fly"))
+        XCTAssertTrue(terms.contains("DictationPipeline.swift"))
+        XCTAssertTrue(terms.contains("Elena Ghezzi"))
+
+        let unrelated = ScreenContextExtractor.relevantTerms(
+            terms,
+            for: "Hey I am trying to use it again and see how it works"
+        )
+        XCTAssertTrue(unrelated.isEmpty)
+
+        let relevant = ScreenContextExtractor.relevantTerms(
+            terms,
+            for: "Aggiorna dictation pipeline per elena gezzi e basta"
+        )
+        XCTAssertTrue(relevant.contains("DictationPipeline.swift"))
+        XCTAssertTrue(relevant.contains("Elena Ghezzi"))
+        XCTAssertFalse(relevant.contains("Watch Flipping"))
+        XCTAssertFalse(relevant.contains("ChatGPT"))
+    }
+
+    func testAppleIntelligenceGuardsRejectsAnsweredListsAndNormalizesDashes() {
+        let answered = """
+        1. A mini automation tool for automating repetitive tasks on Mac
+        2. An interactive photo guide creator for travelers
+        3. A local invoice organizer built for freelancers
+        4. A lightweight macro pad companion app
+        5. A private bookmark tagger for researchers
+        """
+        XCTAssertNil(
+            AppleIntelligenceGuards.sanitizeOutput(
+                answered,
+                original: "Give me five cool idea for a project to make on my Mac that I can sell to consumers and other companies",
+                mode: .prompt
+            )
+        )
+
+        let genuinePrompt = "Refactor DictationPipeline:\n1. Filter ScreenContext terms\n2. Tighten Prompt Mode instructions\n3. Run swift test"
+        XCTAssertEqual(
+            AppleIntelligenceGuards.sanitizeOutput(
+                genuinePrompt,
+                original: "Refactor DictationPipeline: 1 filter ScreenContext terms, 2 tighten Prompt Mode instructions, 3 run swift test",
+                mode: .prompt
+            ),
+            genuinePrompt
+        )
+
+        let withDashes = "Controlla subito \u{2014} il build 3.0.1\u{2013}3.0.2 funziona bene."
+        let normalized = AppleIntelligenceGuards.sanitizeOutput(
+            withDashes,
+            original: "Controlla subito il build 3.0.1 3.0.2 funziona bene.",
+            mode: .normal
+        )
+        XCTAssertNotNil(normalized)
+        XCTAssertFalse(normalized?.contains("\u{2014}") ?? true)
+        XCTAssertFalse(normalized?.contains("\u{2013}") ?? true)
+
+        let promptSpec = AppleIntelligenceGuards.buildPromptModePrompt(
+            transcript: "Give me five ideas",
+            contextTerms: [],
+            languageHint: "en"
+        )
+        XCTAssertTrue(promptSpec.instructions.contains("prompt rewriter, NOT an AI assistant"))
+    }
+
+    func testAutoPromptThresholdRequiresSubstantialPromptOrExplicitHotkey() {
+        XCTAssertEqual(AICleanup.autoPromptMinChars, 140)
+        let cfg = FlowConfig(configURL: tempDir.appendingPathComponent("cfg-autoprompt.json"))
+        cfg.set("ai_backend", "apple")
+        cfg.set("smart_app_modes", true)
+        let cleanup = AICleanup(cfg: cfg, llm: nil, appleLLM: FlowAppleIntelligence())
+
+        let shortText = "Come funziona questo comando?"
+        let longText = "Vorrei rifare tutto il flusso di dettatura su macOS mantenendo i termini tecnici originali, evitando allucinazioni dal titolo della finestra e formattando solo quando il testo è lungo."
+
+        XCTAssertFalse(cleanup.willUsePromptMode(shortText, mode: .normal, appBundle: "com.openai.chat", appName: "ChatGPT"))
+        XCTAssertEqual(
+            cleanup.willUsePromptMode(longText, mode: .normal, appBundle: "com.openai.chat", appName: "ChatGPT"),
+            FlowAppleIntelligence.isAvailable
+        )
+        XCTAssertEqual(
+            cleanup.willUsePromptMode(shortText, mode: .prompt, appBundle: "com.apple.Notes", appName: "Notes"),
+            FlowAppleIntelligence.isAvailable
+        )
+    }
 }

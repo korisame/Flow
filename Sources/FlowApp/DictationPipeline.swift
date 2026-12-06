@@ -563,7 +563,8 @@ final class DictationPipeline: @unchecked Sendable {
             return
         }
 
-        let ephemeral = cfg.screenContextGrounding ? context.ephemeralTerms : []
+        let ephemeralAll = cfg.screenContextGrounding ? context.ephemeralTerms : []
+        let ephemeral = ScreenContextExtractor.relevantTerms(ephemeralAll, for: text)
         text = applyContextualDictionary(
             text,
             userTerms: cfg.userDictionary,
@@ -587,7 +588,10 @@ final class DictationPipeline: @unchecked Sendable {
             let rewritten = await appleAI.executeCommand(
                 selectedText: selection.text,
                 instruction: instructionText,
-                contextTerms: ephemeral
+                contextTerms: ScreenContextExtractor.relevantTerms(
+                    ephemeralAll,
+                    for: instructionText + " " + selection.text
+                )
             )
             timing["cleanup_s"] = DictationTiming.now - t0
             guard !isCancelled(generation: generation, correlationID: correlationID) else { return }
@@ -704,9 +708,16 @@ final class DictationPipeline: @unchecked Sendable {
             ? FlowAppModeClassifier.classify(bundleId: ctx.bundleId, appName: ctx.appName)
             : .general
         let isPromptContext = context.mode == .prompt || (cfg.smartAppModes && appMode == .codingAI)
+        let willPrompt = ai.willUsePromptMode(
+            cleanupInput,
+            mode: context.mode,
+            appBundle: ctx.bundleId,
+            appName: ctx.appName,
+            smartAppModes: cfg.smartAppModes
+        )
 
         let instantPaste = pasteOutput
-            && context.mode != .prompt
+            && !willPrompt
             && cfg.bool("instant_paste", default: true)
             && ai.prefersTwoPhasePaste
             && ai.wouldRunModel(cleanupInput, mode: context.mode, language: language)
@@ -722,7 +733,7 @@ final class DictationPipeline: @unchecked Sendable {
         var aiKept = 0
         var cleaned = cleanupInput
         if ai.wouldRunModel(cleanupInput, mode: context.mode, language: language) {
-            if showsProgress && (draftPasted != nil || context.mode == .prompt || ai.backend == "apple") {
+            if showsProgress && (draftPasted != nil || willPrompt || ai.backend == "apple") {
                 hooks.onStateChange("ai")
             }
             let t0 = DictationTiming.now
@@ -766,6 +777,7 @@ final class DictationPipeline: @unchecked Sendable {
 
         var pasteResult: PasteResult? = draftResult
         var textNowInField = priorInField.isEmpty ? text : priorInField + " " + text
+        var deliveredText = finalText
         if let draft = draftPasted, draftResult?.ok != false {
             let oldTail = priorInField.isEmpty ? draft : priorInField + draft
             let rewrittenTail = priorInField.isEmpty ? prefix + finalText : (priorInField + " " + finalText)
@@ -778,6 +790,12 @@ final class DictationPipeline: @unchecked Sendable {
             if outcome == .replaced || outcome == .identical {
                 pasteResult = PasteResult(ok: true, method: "instant+polish", error: nil)
                 textNowInField = finalText
+            } else {
+                // Phase 2 could not replace the draft (e.g. user moved focus or kept typing),
+                // so record the Phase 1 raw draft that actually stayed in the field.
+                pasteResult?.method = "instant(\(outcome.rawValue))"
+                deliveredText = text
+                shouldSendReturn = false
             }
             pasteResult?.pasteS = draftResult?.pasteS ?? 0
             pasteResult?.targetPid = draftResult?.targetPid ?? 0
@@ -813,7 +831,7 @@ final class DictationPipeline: @unchecked Sendable {
             ctx.url = paster.captureBrowserURL(bundleId: bundle)
         }
 
-        var rec = HistoryRecord(createdAt: Self.timestamp(), text: finalText)
+        var rec = HistoryRecord(createdAt: Self.timestamp(), text: deliveredText)
         rec.rawText = raw
         rec.language = language
         rec.appBundle = ctx.bundleId
@@ -830,14 +848,15 @@ final class DictationPipeline: @unchecked Sendable {
         latency.pasteConfirmed = draftResult?.confirmedAt ?? pasteResult?.confirmedAt
         rec.latency = latency
         rec.charsIn = raw.count
-        rec.charsOut = finalText.count
+        rec.charsOut = deliveredText.count
         rec.backend = transcriber.backendLabel
         rec.model = transcriber.modelLabel
-        rec.aiBackend = (context.mode == .prompt && ai.appleLLM != nil && FlowAppleIntelligence.isAvailable)
+        rec.aiBackend = willPrompt
             ? "apple-prompt"
             : ai.backend
+        let actuallyKeptAI = (aiKept == 1 && deliveredText == finalText) ? 1 : 0
         rec.aiUsed = aiUsed
-        rec.aiKept = aiKept
+        rec.aiKept = actuallyKeptAI
         rec.snippetCount = snippetCount
         rec.pasteOk = pasteResult?.ok.map { $0 ? 1 : 0 }
         rec.pasteMethod = pasteResult?.method ?? (pasteOutput ? nil : "ipc")
@@ -849,9 +868,9 @@ final class DictationPipeline: @unchecked Sendable {
 
         let deliveredPid = pasteResult?.targetPid ?? 0
         let deliveryInfo = LastDeliveryInfo(
-            finalText: finalText,
+            finalText: deliveredText,
             rawText: priorInField.isEmpty ? text : text,
-            aiModified: aiKept == 1,
+            aiModified: actuallyKeptAI == 1,
             pasted: !copyOutput && pasteOutput && pasteResult?.ok != false,
             targetPid: deliveredPid
         )

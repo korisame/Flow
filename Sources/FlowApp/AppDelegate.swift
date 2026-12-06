@@ -6,11 +6,16 @@ import UniformTypeIdentifiers
 import FlowCore
 
 let APP_NAME = "Flow"
-let APP_VERSION = "3.0.1"
+let APP_VERSION = "3.0.2"
 let KOFI_URL = "https://ko-fi.com/shaungori"
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private static func majorMinorVersion(_ version: String) -> String {
+        let parts = version.split(separator: ".")
+        guard parts.count >= 2 else { return version }
+        return "\(parts[0]).\(parts[1])"
+    }
     enum StatusKind: Sendable {
         case loading
         case permissionRequired
@@ -328,7 +333,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             cfg.set("onboarding_completed", true)
         }
         let needsOnboarding = !smokeTest && !cfg.onboardingCompleted
-        let needsWhatsNew = !smokeTest && cfg.onboardingCompleted && cfg.lastSeenWelcomeVersion != APP_VERSION
+        let currentSeries = Self.majorMinorVersion(APP_VERSION)
+        let lastSeenSeries = cfg.lastSeenWelcomeVersion.isEmpty
+            ? nil
+            : Self.majorMinorVersion(cfg.lastSeenWelcomeVersion)
+        let needsWhatsNew = !smokeTest && cfg.onboardingCompleted && lastSeenSeries != currentSeries
         let startupTranscriber = currentTranscriber
         let startupCached = startupTranscriber.isOnDemand
             || startupTranscriber.modelID.map { FlowModelCatalog.isDownloaded($0) } == true

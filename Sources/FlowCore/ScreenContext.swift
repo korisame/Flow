@@ -13,8 +13,18 @@ public enum ScreenContextExtractor: Sendable {
         "Allora", "Quindi", "Però", "Perché", "Ciao", "Grazie", "Buongiorno", "Buonasera",
         "Questo", "Questa", "Quello", "Quella", "Quando", "Dove", "Come", "Cosa",
         "Oggi", "Domani", "Ieri", "Sempre", "Ancora", "Invece", "Comunque", "Insomma",
+        "Trova", "Nuovo", "Nuova", "Tutte", "Tutti", "Tutto", "Solo", "Anche",
+        "Dopo", "Prima", "Senza", "Molto", "Bene",
         "The", "This", "That", "Then", "There", "Here", "What", "When", "Where",
-        "With", "From", "Have", "Hello", "Please", "Thanks", "Thank", "Sunday", "Monday",
+        "With", "From", "Have", "Has", "Had", "Are", "Was", "Were", "Been", "Will",
+        "Could", "Would", "Should", "All", "You", "Can", "Fly", "For", "Not", "But",
+        "And", "Out", "New", "Old", "How", "Why", "Who", "Get", "Find", "Show",
+        "Open", "Save", "Edit", "View", "Home", "Page", "File", "Tab", "Mode",
+        "Done", "Next", "Back", "Help", "More", "Most", "Many", "Much", "Some",
+        "Any", "Every", "Each", "Very", "Just", "Only", "Also", "Even", "Your",
+        "Our", "They", "Them", "Into", "Over", "About", "After", "Before",
+        "Welcome", "Getting", "Started", "Search", "Settings", "Inbox", "Messages", "Draft",
+        "Hello", "Please", "Thanks", "Thank", "Sunday", "Monday",
         "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Untitled", "Document",
         "Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica",
         "HTTP", "HTTPS", "UTF", "EOF", "TRUE", "FALSE", "NULL", "NONE", "TODO",
@@ -143,23 +153,147 @@ public enum ScreenContextExtractor: Sendable {
 
             for run in runs {
                 let effective: [CapToken] = (run.count >= 3 && run[0].sentenceStart) ? Array(run.dropFirst()) : run
-                if effective.count >= 2 {
-                    for i in 0..<(effective.count - 1) {
-                        let first = effective[i].word
-                        let second = effective[i + 1].word
-                        if !stopwords.contains(first) && !stopwords.contains(second) {
-                            appendCandidate("\(first) \(second)")
-                            if results.count >= limit { return results }
-                        }
+                if effective.count == 2 {
+                    let first = effective[0].word
+                    let second = effective[1].word
+                    if !stopwords.contains(first) && !stopwords.contains(second) {
+                        appendCandidate("\(first) \(second)")
+                        if results.count >= limit { return results }
                     }
-                } else if let only = effective.first, !only.sentenceStart {
+                } else if effective.count == 3 {
+                    if effective.allSatisfy({ !stopwords.contains($0.word) }) {
+                        appendCandidate(effective.map(\.word).joined(separator: " "))
+                        if results.count >= limit { return results }
+                    }
+                } else if effective.count == 1, let only = effective.first, !only.sentenceStart, !stopwords.contains(only.word) {
                     appendCandidate(only.word)
                     if results.count >= limit { return results }
                 }
+                // Runs of 4+ capitalized words are usually UI headlines/titles, not entity names.
             }
         }
 
         return results
+    }
+
+    /// Filter captured screen terms down to those that actually appear in or phonetically/orthographically
+    /// resemble words or phrases in the dictated transcript, preventing unrelated window titles from
+    /// leaking into Apple Intelligence rewrites.
+    public static func relevantTerms(_ candidates: [String], for transcript: String, limit: Int = 8) -> [String] {
+        guard limit > 0, !candidates.isEmpty else { return [] }
+        let transcriptTokens = normalizedTokens(in: transcript)
+        guard !transcriptTokens.isEmpty else { return [] }
+
+        var windows = Set<String>()
+        windows.reserveCapacity(transcriptTokens.count * 3)
+        for i in 0..<transcriptTokens.count {
+            let w1 = transcriptTokens[i]
+            windows.insert(w1)
+            if i + 1 < transcriptTokens.count {
+                let w2 = w1 + transcriptTokens[i + 1]
+                windows.insert(w2)
+                if i + 2 < transcriptTokens.count {
+                    windows.insert(w2 + transcriptTokens[i + 2])
+                }
+            }
+        }
+        let windowList = Array(windows)
+
+        var kept: [String] = []
+        var seen = Set<String>()
+        for candidate in candidates {
+            let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed.lowercased()).inserted else { continue }
+            guard candidateMatchesTranscript(trimmed, tokens: transcriptTokens, windows: windowList) else { continue }
+            kept.append(trimmed)
+            if kept.count >= limit { break }
+        }
+        return kept
+    }
+
+    private static let knownExtensions: Set<String> = [
+        "swift", "py", "rs", "ts", "tsx", "js", "jsx", "md", "json", "toml",
+        "yaml", "yml", "sqlite", "html", "css", "sh", "plist", "app", "dmg",
+    ]
+
+    private static func normalizedTokens(in text: String) -> [String] {
+        let folded = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+        var tokens: [String] = []
+        var current = ""
+        for scalar in folded.unicodeScalars {
+            if CharacterSet.alphanumerics.contains(scalar) {
+                current.unicodeScalars.append(scalar)
+            } else if !current.isEmpty {
+                tokens.append(current)
+                current = ""
+            }
+        }
+        if !current.isEmpty { tokens.append(current) }
+        return tokens
+    }
+
+    private static func candidateMatchesTranscript(_ candidate: String, tokens: [String], windows: [String]) -> Bool {
+        var parts = normalizedTokens(in: candidate)
+        if parts.isEmpty { return false }
+        if parts.count >= 2, let last = parts.last, knownExtensions.contains(last) {
+            parts.removeLast()
+        }
+        let squashed = parts.joined()
+        guard squashed.count >= 2 else { return false }
+
+        if squashed.count <= 3 {
+            return windows.contains(squashed)
+        }
+
+        if windows.contains(squashed) {
+            return true
+        }
+
+        // Prefix/stem match for longer terms (e.g. "ModelCatalog" vs "ModelCatalogs").
+        if squashed.count >= 5 {
+            for win in windows where win.count >= 5 {
+                if win.hasPrefix(squashed) || squashed.hasPrefix(win) {
+                    return true
+                }
+            }
+        }
+
+        // Bounded edit-distance match for minor ASR spelling drift (e.g. "Elena Gezzi" -> "Elena Ghezzi").
+        let maxDist = squashed.count <= 5 ? 1 : (squashed.count <= 9 ? 2 : 3)
+        for win in windows {
+            if abs(win.count - squashed.count) > maxDist { continue }
+            if squashed.count <= 5 && win.first != squashed.first { continue }
+            if boundedLevenshtein(squashed, win, maxDistance: maxDist) <= maxDist {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func boundedLevenshtein(_ a: String, _ b: String, maxDistance: Int) -> Int {
+        let lhs = Array(a.unicodeScalars)
+        let rhs = Array(b.unicodeScalars)
+        let n = lhs.count
+        let m = rhs.count
+        if abs(n - m) > maxDistance { return maxDistance + 1 }
+        if n == 0 { return m }
+        if m == 0 { return n }
+
+        var prev = Array(0...m)
+        var curr = Array(repeating: 0, count: m + 1)
+        for i in 1...n {
+            curr[0] = i
+            var rowMin = curr[0]
+            for j in 1...m {
+                let cost = lhs[i - 1] == rhs[j - 1] ? 0 : 1
+                let val = min(prev[j] + 1, min(curr[j - 1] + 1, prev[j - 1] + cost))
+                curr[j] = val
+                if val < rowMin { rowMin = val }
+            }
+            if rowMin > maxDistance { return maxDistance + 1 }
+            swap(&prev, &curr)
+        }
+        return prev[m]
     }
 
     private static func looksLikeSecretToken(_ value: String) -> Bool {
