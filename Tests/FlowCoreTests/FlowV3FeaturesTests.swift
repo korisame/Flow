@@ -317,4 +317,49 @@ final class FlowV3FeaturesTests: XCTestCase {
         let decoded = try FlowIPCCodec.decodeRequest(encoded)
         XCTAssertEqual(decoded.method, .last)
     }
+
+    func testSanitizerStripsInlinePromptTagsAndPreservesLiteralTags() {
+        let leaked = "Spiegare il funzionamento di <context_terms>prompt mode</context_terms>\n- Analizzare <transcript>le email</transcript>"
+        XCTAssertEqual(
+            AppleIntelligenceGuards.sanitizeOutput(leaked, original: "Spiegare prompt mode", mode: .prompt),
+            "Spiegare il funzionamento di prompt mode\n- Analizzare le email"
+        )
+
+        let leakedCommand = "<selected_text>Ciao</selected_text> -> <instruction>Hello</instruction>"
+        XCTAssertEqual(
+            AppleIntelligenceGuards.sanitizeOutput(leakedCommand, original: "Ciao", mode: .command),
+            "Ciao -> Hello"
+        )
+
+        // When the speaker explicitly dictated an XML tag, preserve it.
+        let literalOriginal = "Use <transcript> tags carefully"
+        XCTAssertEqual(
+            AppleIntelligenceGuards.sanitizeOutput(literalOriginal, original: literalOriginal, mode: .normal),
+            literalOriginal
+        )
+
+        let cleanupPrompt = AppleIntelligenceGuards.buildCleanupPrompt(
+            transcript: "Vediamo come funziona il Prompt Mode.",
+            contextTerms: ["Flow"],
+            appMode: .general,
+            languageHint: "it"
+        )
+        XCTAssertTrue(cleanupPrompt.instructions.contains("NEVER replace a different valid word"))
+        XCTAssertTrue(cleanupPrompt.instructions.contains("NEVER include XML tags"))
+    }
+
+    func testPromptModeRunsEvenWhenNormalAIBackendIsNoneOrLocal() {
+        for backend in ["none", "local"] {
+            let cfg = FlowConfig(configURL: tempDir.appendingPathComponent("cfg-\(backend).json"))
+            cfg.set("ai_backend", backend)
+            let apple = FlowAppleIntelligence()
+            let cleanup = AICleanup(cfg: cfg, llm: nil, appleLLM: apple)
+
+            XCTAssertFalse(cleanup.wouldRunModel("hello world", mode: .normal, language: "en"))
+            XCTAssertEqual(
+                cleanup.wouldRunModel("check ModelCatalog.swift", mode: .prompt, language: "en"),
+                FlowAppleIntelligence.isAvailable
+            )
+        }
+    }
 }

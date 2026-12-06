@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 import FlowCore
 
 let APP_NAME = "Flow"
-let APP_VERSION = "3.0.0"
+let APP_VERSION = "3.0.1"
 let KOFI_URL = "https://ko-fi.com/shaungori"
 
 @MainActor
@@ -120,6 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         paster.verifyPaste = cfg.bool("verify_paste", default: true)
         recorder.preferredInputDeviceUID = cfg.inputDeviceUID
+        setupMainMenu()
 
         let memoryManager = MemoryLifecycleManager(
             cfg: cfg,
@@ -423,10 +424,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var ephemeralTerms: [String] = []
         if contextEnabled {
             let appCtx = paster.captureContext(includeText: true, includeURL: false)
+            let isSelf = (appCtx.bundleId == Bundle.main.bundleIdentifier)
             ephemeralTerms = ScreenContextExtractor.extractTerms(
                 from: appCtx.focusedText,
-                windowTitle: appCtx.windowTitle,
-                appName: appCtx.appName
+                windowTitle: isSelf ? nil : appCtx.windowTitle,
+                appName: isSelf ? nil : appCtx.appName
             )
         }
 
@@ -1307,6 +1309,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             default: break
             }
         }
+    }
+
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: L10n.s(.quit), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        mainMenu.addItem(appItem)
+
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redoItem = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redoItem)
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+        mainMenu.addItem(editItem)
+
+        let windowItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowItem.submenu = windowMenu
+        mainMenu.addItem(windowItem)
+
+        NSApp.mainMenu = mainMenu
     }
 
     func applicationWillTerminate(_ notification: Notification) {

@@ -96,6 +96,7 @@ struct OnboardingView: View {
     @State private var scratchpadText = ""
     @State private var keyMonitor: Any? = nil
     @State private var internalMode: FlowGuideMode
+    @FocusState private var isScratchpadFocused: Bool
 
     init(
         model: FlowUIModel,
@@ -171,6 +172,12 @@ struct OnboardingView: View {
                 startModifierMonitor()
             } else {
                 stopModifierMonitor()
+            }
+            if step == maxStep {
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                if !Task.isCancelled {
+                    isScratchpadFocused = true
+                }
             }
             if internalMode == .firstRun && step == 3 {
                 while !Task.isCancelled {
@@ -1036,6 +1043,7 @@ struct OnboardingView: View {
                 Spacer()
                 Button {
                     scratchpadText = L10n.s(.guideCommandSampleText, lang: lang)
+                    isScratchpadFocused = true
                 } label: {
                     Label(L10n.s(.guidePreFillCommandSample, lang: lang), systemImage: "wand.and.stars")
                         .font(.system(size: 10.5, weight: .semibold))
@@ -1065,6 +1073,7 @@ struct OnboardingView: View {
 
             TextEditor(text: $scratchpadText)
                 .font(.system(size: 13))
+                .focused($isScratchpadFocused)
                 .scrollContentBackground(.hidden)
                 .padding(11)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -48,15 +48,23 @@ public final class AICleanup: @unchecked Sendable {
 
     /// Mirrors `clean(_:language:force:)` preconditions so callers never trigger
     /// speculative draft replacement when cleanup will not actually run.
-    public func wouldRunModel(_ input: String, language: String? = nil, force: Bool = false) -> Bool {
+    public func wouldRunModel(
+        _ input: String,
+        mode: FlowDictationMode = .normal,
+        language: String? = nil,
+        force: Bool = false
+    ) -> Bool {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty || !isEnabled() { return false }
+        guard !text.isEmpty, text.utf8.count <= 16_000 else { return false }
+        if mode == .prompt && appleLLM != nil && FlowAppleIntelligence.isAvailable {
+            return true
+        }
+        if !isEnabled() { return false }
         if backend == "apple" {
-            return appleLLM != nil && FlowAppleIntelligence.isAvailable && text.utf8.count <= 16_000
+            return appleLLM != nil && FlowAppleIntelligence.isAvailable
         }
         guard let llm else { return false }
         if llm is LocalCleanupModel {
-            if text.utf8.count > 16_000 { return false }
             if !force, let language = language?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
                !language.isEmpty,
                !Self.supportedPunctuationLanguages.contains(language) {
@@ -94,8 +102,18 @@ public final class AICleanup: @unchecked Sendable {
         force: Bool = false
     ) async -> String {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard wouldRunModel(text, language: language, force: force) else {
+        guard wouldRunModel(text, mode: mode, language: language, force: force) else {
             return text
+        }
+        if mode == .prompt, let appleLLM, FlowAppleIntelligence.isAvailable {
+            if let formatted = await appleLLM.formatPrompt(
+                text,
+                contextTerms: contextTerms,
+                languageHint: language
+            ) {
+                return formatted
+            }
+            if !isEnabled() { return text }
         }
         if backend == "apple", let appleLLM {
             let appMode = smartAppModes

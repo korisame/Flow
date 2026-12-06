@@ -706,9 +706,10 @@ final class DictationPipeline: @unchecked Sendable {
         let isPromptContext = context.mode == .prompt || (cfg.smartAppModes && appMode == .codingAI)
 
         let instantPaste = pasteOutput
+            && context.mode != .prompt
             && cfg.bool("instant_paste", default: true)
             && ai.prefersTwoPhasePaste
-            && ai.wouldRunModel(cleanupInput, language: language)
+            && ai.wouldRunModel(cleanupInput, mode: context.mode, language: language)
         var draftPasted: String? = nil
         var draftResult: PasteResult? = nil
         if instantPaste {
@@ -720,8 +721,10 @@ final class DictationPipeline: @unchecked Sendable {
         var aiUsed = 0
         var aiKept = 0
         var cleaned = cleanupInput
-        if ai.wouldRunModel(cleanupInput, language: language) {
-            if showsProgress && draftPasted != nil { hooks.onStateChange("ai") }
+        if ai.wouldRunModel(cleanupInput, mode: context.mode, language: language) {
+            if showsProgress && (draftPasted != nil || context.mode == .prompt || ai.backend == "apple") {
+                hooks.onStateChange("ai")
+            }
             let t0 = DictationTiming.now
             cleaned = await ai.clean(
                 cleanupInput,
@@ -763,7 +766,7 @@ final class DictationPipeline: @unchecked Sendable {
 
         var pasteResult: PasteResult? = draftResult
         var textNowInField = priorInField.isEmpty ? text : priorInField + " " + text
-        if let draft = draftPasted {
+        if let draft = draftPasted, draftResult?.ok != false {
             let oldTail = priorInField.isEmpty ? draft : priorInField + draft
             let rewrittenTail = priorInField.isEmpty ? prefix + finalText : (priorInField + " " + finalText)
             let targetTail = priorInField.isEmpty ? prefix + finalText : burstText
@@ -830,7 +833,9 @@ final class DictationPipeline: @unchecked Sendable {
         rec.charsOut = finalText.count
         rec.backend = transcriber.backendLabel
         rec.model = transcriber.modelLabel
-        rec.aiBackend = ai.backend
+        rec.aiBackend = (context.mode == .prompt && ai.appleLLM != nil && FlowAppleIntelligence.isAvailable)
+            ? "apple-prompt"
+            : ai.backend
         rec.aiUsed = aiUsed
         rec.aiKept = aiKept
         rec.snippetCount = snippetCount

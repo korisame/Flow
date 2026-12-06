@@ -50,7 +50,7 @@ Verifies the SHA-256 checksum, installs `/Applications/FlowSwift.app`, clears ma
 
 ### Option 3: Direct DMG Download
 
-Download **`Flow-3.0.0-arm64.dmg`** from [GitHub Releases](https://github.com/korisame/Flow/releases/latest), drag `FlowSwift.app` into `Applications`, and clear macOS quarantine once (this open-source release is ad-hoc signed without a paid Apple Developer ID certificate):
+Download **`Flow-3.0.1-arm64.dmg`** from [GitHub Releases](https://github.com/korisame/Flow/releases/latest), drag `FlowSwift.app` into `Applications`, and clear macOS quarantine once (this open-source release is ad-hoc signed without a paid Apple Developer ID certificate):
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/FlowSwift.app
@@ -162,17 +162,24 @@ To build a public ad-hoc signed `.dmg` with `SHA256SUMS.txt`:
 
 Advanced users running external MLX Whisper workers can see [local speech profiles](docs/local-speech-profiles.md) and [RECOVERY.md](RECOVERY.md).
 
-## Validation Summary (`3.0.0`)
+## Validation Summary (`3.0.1`)
 
 - Compiles all four targets (`FlowCore`, `FlowCLI`, `FlowApp`, `FlowCoreTests`) cleanly under `.swiftLanguageMode(.v6)` with `FluidAudio 0.18.5` in both debug and release builds, with `plutil -lint` verified on `Info.plist` and all 6 `.lproj/InfoPlist.strings` bundles.
-- `swift test -j 2`: **117 Swift unit tests passed**, 0 failures (`1` env-gated integration test `TranscriberLifecycleIntegrationTests` skipped unless `FLOW_ASR_QA_AUDIO` is provided; `118` total executed).
+- `swift test -j 2`: **119 Swift unit tests passed**, 0 failures (`1` env-gated integration test `TranscriberLifecycleIntegrationTests` skipped unless `FLOW_ASR_QA_AUDIO` is provided; `120` total executed).
 - Python unit tests: **28 tests passed** in the local MLX speech runtime (`test_whisper_runtime.py`, `test_whisper_transcription.py`, `test_punctuation_worker.py`; stock Python without optional MLX/`mlx_audio`/soundfile deps skips optional integration cases cleanly).
 - Note: UI screenshots above and animated `demo.gif` were rendered directly from Flow's SwiftUI views with sample data; physical microphone capture and foreground Accessibility paste are exercised in interactive desktop sessions.
 
 ---
 
 <details>
-<summary><strong>Release History (v2.11.2 to v2.5.2)</strong></summary>
+<summary><strong>Release History (v3.0.1 to v2.5.2)</strong></summary>
+
+### 3.0.1
+- Fixed pasting into Flow's own SwiftUI setup tutorial / Try It playground and native windows by registering the standard AppKit Edit menu (`Cmd+V`, `Copy`, `Cut`, `Undo`, `Select All`) and dispatching in-process `NSText.paste(_:)` reliably.
+- Automatically focuses the Try It editor on opening, skips Flow's own window title from screen context grounding, strips inline leaked XML delimiter tags from Apple Intelligence responses, runs dedicated Prompt Mode regardless of normal dictation cleanup backend, and skips two-phase draft churn in Prompt Mode.
+
+### 3.0.0
+- Added Apple `FoundationModels` offline intelligence (smart cleanup, Voice Command Mode, Prompt Mode with optional dedicated shortcut, meeting summaries), Screen Context Grounding, Self-Learning Dictionary, Offline Meeting Recorder + audio file drop, `Canary 1B v2`, English NeMo ITN, opt-in `LocalVQE` & CTC vocab boost, interactive post-paste HUD pill + macOS 26 Liquid Glass, 5-step interactive welcome tour & What's New guide, Apple Shortcuts, `FlowCLI` expansions, and 1-click SHA-256 DMG updates.
 
 ### 2.11.2 / 2.11.1
 - Added trash button to remove custom local MLX worker profiles directly from the Models tab (with optional trashing of safe external model folders), adaptive noise-floor VAD, cross-script retry, and input volume ducking refinements.

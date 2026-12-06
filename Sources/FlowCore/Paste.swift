@@ -138,9 +138,26 @@ public final class Paster: @unchecked Sendable {
         if let access { access.sleep(seconds) }
         else { Thread.sleep(forTimeInterval: seconds) }
     }
-    private func sendPaste() {
-        if let access { access.sendPaste() }
-        else { postKey(9, flags: .maskCommand) }
+    private func isInProcessTarget(_ targetPid: pid_t) -> Bool {
+        let selfPid = ProcessInfo.processInfo.processIdentifier
+        if targetPid != 0 { return targetPid == selfPid }
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == selfPid { return true }
+        return NSRunningApplication.current.isActive
+    }
+
+    private func sendPaste(targetPid: pid_t = 0) {
+        if let access { access.sendPaste(); return }
+        if isInProcessTarget(targetPid) {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if !NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil) {
+                        self.postKey(9, flags: .maskCommand)
+                    }
+                }
+            }
+            return
+        }
+        postKey(9, flags: .maskCommand)
     }
 
     // MARK: - Context capture
@@ -420,6 +437,16 @@ public final class Paster: @unchecked Sendable {
     }
 
     public func undo() {
+        if access == nil && isInProcessTarget(focusedTargetPid()) {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if !NSApp.sendAction(Selector(("undo:")), to: nil, from: nil) {
+                        self.postKey(6, flags: .maskCommand)
+                    }
+                }
+            }
+            return
+        }
         postKey(6, flags: .maskCommand)  // Cmd+Z
     }
 
@@ -465,7 +492,7 @@ public final class Paster: @unchecked Sendable {
 
         let pid = snapNow.pid
         let dispatchedAt = now
-        sendPaste()
+        sendPaste(targetPid: pid)
 
         var result = verifyResult(text: text, before: before, beforeSnapshot: snapNow)
         result.dispatchedAt = dispatchedAt
@@ -531,7 +558,7 @@ public final class Paster: @unchecked Sendable {
         Thread.sleep(forTimeInterval: 0.05)
         writeClipboard(final)
         Thread.sleep(forTimeInterval: 0.06)
-        postKey(9, flags: .maskCommand)  // Cmd+V
+        sendPaste(targetPid: expectedPid)
         Thread.sleep(forTimeInterval: 0.12)
         scheduleRestore()
         return .replaced
