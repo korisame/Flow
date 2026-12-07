@@ -335,7 +335,7 @@ struct OnboardingView: View {
                         icon: "terminal.fill",
                         tint: FlowTheme.promptAccent,
                         title: L10n.s(.guideShowMeModePrompt, lang: lang),
-                        detail: L10n.s(.switchSmartAppModesSubtitle, lang: lang)
+                        detail: L10n.s(.promptModeCapabilitySubtitle, lang: lang)
                     )
                     Divider().opacity(0.24)
                     capabilityLine(

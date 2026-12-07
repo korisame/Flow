@@ -17,7 +17,6 @@ public struct ChatMessage: Sendable, Equatable {
 /// Optional offline cleanup wrapper supporting FullStop punctuation and Apple FoundationModels.
 public final class AICleanup: @unchecked Sendable {
     public static let supportedPunctuationLanguages: Set<String> = ["it", "en", "fr", "de", "nl"]
-    public static let autoPromptMinChars = 140
 
     let cfg: FlowConfig
     public var llm: CleanupLLM?
@@ -77,6 +76,10 @@ public final class AICleanup: @unchecked Sendable {
 
     /// Returns whether `clean(_:mode:appBundle:appName:...)` will route the utterance
     /// through Apple Intelligence Prompt Mode formatting.
+    ///
+    /// Prompt Mode is strictly explicit (dedicated Prompt Mode hotkey or `mode == .prompt`)
+    /// so normal dictation in coding/AI apps never silently paraphrases context or flips
+    /// verb polarity. `smartAppModes` still adapts copy-edit style per app category.
     public func willUsePromptMode(
         _ input: String,
         mode: FlowDictationMode,
@@ -86,11 +89,7 @@ public final class AICleanup: @unchecked Sendable {
     ) -> Bool {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.utf8.count <= 16_000 else { return false }
-        guard appleLLM != nil && FlowAppleIntelligence.isAvailable else { return false }
-        if mode == .prompt { return true }
-        guard backend == "apple", smartAppModes else { return false }
-        let appMode = FlowAppModeClassifier.classify(bundleId: appBundle, appName: appName)
-        return appMode == .codingAI && text.count >= Self.autoPromptMinChars
+        return mode == .prompt && appleLLM != nil && FlowAppleIntelligence.isAvailable
     }
 
     public func clean(

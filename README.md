@@ -50,7 +50,7 @@ Verifies the SHA-256 checksum, installs `/Applications/FlowSwift.app`, clears ma
 
 ### Option 3: Direct DMG Download
 
-Download **`Flow-3.0.2-arm64.dmg`** from [GitHub Releases](https://github.com/korisame/Flow/releases/latest), drag `FlowSwift.app` into `Applications`, and clear macOS quarantine once (this open-source release is ad-hoc signed without a paid Apple Developer ID certificate):
+Download **`Flow-3.0.3-arm64.dmg`** from [GitHub Releases](https://github.com/korisame/Flow/releases/latest), drag `FlowSwift.app` into `Applications`, and clear macOS quarantine once (this open-source release is ad-hoc signed without a paid Apple Developer ID certificate):
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/FlowSwift.app
@@ -162,17 +162,22 @@ To build a public ad-hoc signed `.dmg` with `SHA256SUMS.txt`:
 
 Advanced users running external MLX Whisper workers can see [local speech profiles](docs/local-speech-profiles.md) and [RECOVERY.md](RECOVERY.md).
 
-## Validation Summary (`3.0.2`)
+## Validation Summary (`3.0.3`)
 
 - Compiles all four targets (`FlowCore`, `FlowCLI`, `FlowApp`, `FlowCoreTests`) cleanly under `.swiftLanguageMode(.v6)` with `FluidAudio 0.18.5` in both debug and release builds, with `plutil -lint` verified on `Info.plist` and all 6 `.lproj/InfoPlist.strings` bundles.
-- `swift test -j 2`: **122 Swift unit tests passed**, 0 failures (`1` env-gated integration test `TranscriberLifecycleIntegrationTests` skipped unless `FLOW_ASR_QA_AUDIO` is provided; `123` total executed).
+- `swift test -j 2`: **123 Swift unit tests passed**, 0 failures (`1` env-gated integration test `TranscriberLifecycleIntegrationTests` skipped unless `FLOW_ASR_QA_AUDIO` is provided; `124` total executed).
 - Python unit tests: **28 tests passed** in the local MLX speech runtime (`test_whisper_runtime.py`, `test_whisper_transcription.py`, `test_punctuation_worker.py`; stock Python without optional MLX/`mlx_audio`/soundfile deps skips optional integration cases cleanly).
 - Note: UI screenshots above and animated `demo.gif` were rendered directly from Flow's SwiftUI views with sample data; physical microphone capture and foreground Accessibility paste are exercised in interactive desktop sessions.
 
 ---
 
 <details>
-<summary><strong>Release History (v3.0.2 to v2.5.2)</strong></summary>
+<summary><strong>Release History (v3.0.3 to v2.5.2)</strong></summary>
+
+### 3.0.3
+- Restricted Apple Intelligence Prompt Mode strictly to explicit triggers (`mode == .prompt` / dedicated Prompt key) so standard `Fn` dictation in coding and AI apps stays faithful instead of auto-paraphrasing context or inverting verbs.
+- Strengthened both cleanup and Prompt Mode instructions to preserve verb polarity (`lasciare` vs `convertire`), first/second-person perspective, proper nouns, and embedded English expressions inside non-English dictation, while normalizing stray whitespace around multi-line bullet lists and guarding user-spoken openers in `sanitizeOutput`.
+- Aligned Smart App Adaptation and Prompt Mode UI descriptions across all 6 localized strings bundles.
 
 ### 3.0.2
 - Switched Apple Intelligence cleanup and Prompt Mode to `SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)` with low-temperature generation (`temperature: 0.1`), eliminating false-positive safety refusals on everyday dictations.

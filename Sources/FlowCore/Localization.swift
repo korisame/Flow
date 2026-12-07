@@ -342,6 +342,7 @@ public enum FlowL10nKey: String, CaseIterable, Sendable {
     case switchVoiceCommandSubtitle
     case switchSmartAppModesTitle
     case switchSmartAppModesSubtitle
+    case promptModeCapabilitySubtitle
     case switchPromptVoiceSendTitle
     case switchPromptVoiceSendSubtitle
     case switchScreenContextTitle
@@ -1546,7 +1547,9 @@ public enum FlowLocalization: Sendable {
         case .switchSmartAppModesTitle:
             return LocalizedEntry("Smart app adaptation", zh: "按应用智能调整风格", es: "Adaptación por app", fr: "Adaptation par app", de: "App-spezifischer Stil", it: "Adattamento intelligente per app")
         case .switchSmartAppModesSubtitle:
-            return LocalizedEntry("formats structured prompts in coding & AI apps", zh: "在编程与 AI 应用中自动整理为结构化提示词", es: "estructura prompts en apps de código e IA", fr: "structure les prompts dans les apps de code et IA", de: "formatiert Prompts in Code- & KI-Apps", it: "formatta prompt strutturati in IDE e app AI")
+            return LocalizedEntry("adapts cleanup tone for coding, AI, mail & chat apps", zh: "按编程、AI、邮件与聊天应用自动调整润色风格", es: "adapta el estilo de limpieza en apps de código, IA, correo y chat", fr: "adapte le style de nettoyage selon l'app (code, IA, mail, chat)", de: "passt den Stil für Code-, KI-, Mail- & Chat-Apps an", it: "adatta tono e stile per IDE, app AI, email e chat")
+        case .promptModeCapabilitySubtitle:
+            return LocalizedEntry("hold your Prompt key to polish speech into clear AI prompts", zh: "按住提示词按键，将口述整理为清晰的 AI 提示词", es: "mantén tu tecla Prompt para pulir el dictado en prompts claros", fr: "maintenez votre touche Prompt pour structurer vos requêtes IA", de: "halte deine Prompt-Taste gedrückt für klare KI-Prompts", it: "tieni premuto il tasto Prompt per trasformare il parlato in prompt chiari")
         case .switchPromptVoiceSendTitle:
             return LocalizedEntry("Send on \"send\" in Prompt Mode", zh: "提示词末尾说“发送”自动提交", es: "Enviar al decir \"envía\" en Prompt", fr: "Envoyer en disant « envoie »", de: "Mit „senden“ im Prompt-Modus abschicken", it: "Invia dicendo \"invia\" in Prompt Mode")
         case .switchPromptVoiceSendSubtitle:

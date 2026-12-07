@@ -435,24 +435,56 @@ final class FlowV3FeaturesTests: XCTestCase {
         XCTAssertTrue(promptSpec.instructions.contains("prompt rewriter, NOT an AI assistant"))
     }
 
-    func testAutoPromptThresholdRequiresSubstantialPromptOrExplicitHotkey() {
-        XCTAssertEqual(AICleanup.autoPromptMinChars, 140)
-        let cfg = FlowConfig(configURL: tempDir.appendingPathComponent("cfg-autoprompt.json"))
+    func testPromptModeRequiresExplicitHotkeyEvenInCodingAIApps() {
+        let cfg = FlowConfig(configURL: tempDir.appendingPathComponent("cfg-explicit-prompt.json"))
         cfg.set("ai_backend", "apple")
         cfg.set("smart_app_modes", true)
         let cleanup = AICleanup(cfg: cfg, llm: nil, appleLLM: FlowAppleIntelligence())
 
         let shortText = "Come funziona questo comando?"
-        let longText = "Vorrei rifare tutto il flusso di dettatura su macOS mantenendo i termini tecnici originali, evitando allucinazioni dal titolo della finestra e formattando solo quando il testo è lungo."
+        let longText = "Ciò che è in euro lo devi lasciare in euro, ciò che è in dollari lo lasci in dollari. Ti spiego perché: i tassi di cambio di EToro da USD a euro e viceversa sono molto poco convenienti rispetto a quelli che ho su Revolut."
 
         XCTAssertFalse(cleanup.willUsePromptMode(shortText, mode: .normal, appBundle: "com.openai.chat", appName: "ChatGPT"))
-        XCTAssertEqual(
-            cleanup.willUsePromptMode(longText, mode: .normal, appBundle: "com.openai.chat", appName: "ChatGPT"),
-            FlowAppleIntelligence.isAvailable
-        )
+        XCTAssertFalse(cleanup.willUsePromptMode(longText, mode: .normal, appBundle: "com.openai.chat", appName: "ChatGPT"))
         XCTAssertEqual(
             cleanup.willUsePromptMode(shortText, mode: .prompt, appBundle: "com.apple.Notes", appName: "Notes"),
             FlowAppleIntelligence.isAvailable
         )
+    }
+
+    func testPromptModePreservesUserOpenersAndNormalizesLineWhitespace() {
+        XCTAssertNotNil(
+            AppleIntelligenceGuards.sanitizeOutput(
+                "Ecco i requisiti:\n- Aggiorna la UI\n- Esegui i test",
+                original: "Ecco i requisiti: aggiorna la UI e esegui i test",
+                mode: .prompt
+            )
+        )
+
+        XCTAssertNil(
+            AppleIntelligenceGuards.sanitizeOutput(
+                "Here are the ideas:\n1. Tool A\n2. Tool B\n3. Tool C",
+                original: "Give me three ideas",
+                mode: .prompt
+            )
+        )
+
+        XCTAssertEqual(
+            AppleIntelligenceGuards.sanitizeOutput(
+                "Fai tre cose: \n  \n 1. Primo passo \n 2. Secondo passo",
+                original: "Fai tre cose: primo passo, secondo passo",
+                mode: .prompt
+            ),
+            "Fai tre cose:\n\n1. Primo passo\n2. Secondo passo"
+        )
+
+        let promptSpec = AppleIntelligenceGuards.buildPromptModePrompt(
+            transcript: "Lascia gli importi in euro.",
+            contextTerms: [],
+            languageHint: "it"
+        )
+        XCTAssertTrue(promptSpec.instructions.contains("Preserve exact verb meaning and polarity"))
+        XCTAssertTrue(promptSpec.instructions.contains("Preserve perspective"))
+        XCTAssertTrue(promptSpec.instructions.contains("NEVER drop proper nouns"))
     }
 }
