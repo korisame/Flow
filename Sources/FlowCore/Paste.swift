@@ -530,34 +530,47 @@ public final class Paster: @unchecked Sendable {
         guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef) == .success,
               let current = valueRef as? String else { return .unavailable }
 
-        guard current.hasSuffix(draft) else { return .textChanged }
-        guard let caretBefore = selectedRange(of: element) else { return .unavailable }
-        guard FlowTextSelection.isCaretAtEnd(caretBefore, of: current) else { return .caretMoved }
-
-        var settable = DarwinBoolean(false)
-        if AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success,
-           settable.boolValue {
-            let rewritten = String(current.dropLast(draft.count)) + final
-            if AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString,
-                                            rewritten as CFTypeRef) == .success {
-                restoreCaret(in: element, wasAtEnd: true,
-                             newLength: rewritten.utf16.count)
-                return .replaced
+        switch FlowTextSelection.matchTrailingDraft(draft, in: current, caret: selectedRange(of: element)) {
+        case .unavailable:
+            return .unavailable
+        case .textChanged:
+            let tailScalarHex = current.unicodeScalars.last
+                .map { String(format: "U+%04X", $0.value) } ?? "none"
+            flowLog("[paste] polish mismatch: curLen=\(current.count) draftLen=\(draft.count) tail=\(tailScalarHex)")
+            return .textChanged
+        case .caretMoved:
+            return .caretMoved
+        case .matched(let prefix, let logicalEndUTF16, let trailingSuffix, let caretBeforeTrailingSuffix):
+            var settable = DarwinBoolean(false)
+            if AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success,
+               settable.boolValue {
+                let rewritten = prefix + final + trailingSuffix
+                if AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString,
+                                                rewritten as CFTypeRef) == .success {
+                    restoreCaret(in: element, wasAtEnd: true,
+                                 newLength: (prefix + final).utf16.count)
+                    return .replaced
+                }
             }
+
+            guard caretBeforeTrailingSuffix else { return .caretMoved }
+            guard draft.count <= 300 else { return .tooLongToRetype }
+            guard let caretNow = selectedRange(of: element),
+                  caretNow.length == 0,
+                  caretNow.location == logicalEndUTF16 else {
+                return .caretMoved
+            }
+
+            saveClipboard()
+            sendBackspaces(draft.count)
+            Thread.sleep(forTimeInterval: 0.05)
+            writeClipboard(final)
+            Thread.sleep(forTimeInterval: 0.06)
+            sendPaste(targetPid: expectedPid)
+            Thread.sleep(forTimeInterval: 0.12)
+            scheduleRestore()
+            return .replaced
         }
-
-        guard draft.count <= 300 else { return .tooLongToRetype }
-        guard FlowTextSelection.isCaretAtEnd(selectedRange(of: element), of: current) else { return .caretMoved }
-
-        saveClipboard()
-        sendBackspaces(draft.count)
-        Thread.sleep(forTimeInterval: 0.05)
-        writeClipboard(final)
-        Thread.sleep(forTimeInterval: 0.06)
-        sendPaste(targetPid: expectedPid)
-        Thread.sleep(forTimeInterval: 0.12)
-        scheduleRestore()
-        return .replaced
     }
 
     private func verifyResult(text: String, before: AppContext, beforeSnapshot: FocusedSnapshot) -> PasteResult {

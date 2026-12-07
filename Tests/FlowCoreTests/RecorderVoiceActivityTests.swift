@@ -61,6 +61,18 @@ final class RecorderVoiceActivityTests: XCTestCase {
         XCTAssertEqual(activity.voicedWindows, 0)
     }
 
+    func testTrimTrailingSilenceRemovesSustainedAmbientTailAfterSpeech() {
+        let audio = samples(amplitude: 0.045, milliseconds: 600)
+            + samples(amplitude: 0.009, milliseconds: 2_880)
+            + samples(amplitude: 0.050, milliseconds: 30)
+            + samples(amplitude: 0.009, milliseconds: 1_090)
+        let trimmed = trimTrailingSilence(audio)
+
+        XCTAssertLessThan(trimmed.count, FlowAudio.sampleRate * 16 / 10)
+        XCTAssertGreaterThanOrEqual(trimmed.count, FlowAudio.sampleRate * 6 / 10)
+        XCTAssertTrue(voiceActivity(in: trimmed).hasVoice)
+    }
+
     private func samples(amplitude: Float, milliseconds: Int) -> [Float] {
         Array(repeating: amplitude,
               count: FlowAudio.sampleRate * milliseconds / 1_000)

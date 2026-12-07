@@ -555,23 +555,58 @@ func audioTail(from chunks: [[Float]], maxSamples: Int) -> [Float] {
     return tail.reversed().flatMap { $0 }
 }
 
-/// RMS-based trailing-silence trim (rms_threshold=0.005, win_ms=30, keep_pad_ms=200).
+/// Adaptive trailing-silence trim that strips low-level room noise tails after sustained speech.
 /// An entirely silent capture is represented as an empty buffer.
 public func trimTrailingSilence(_ audio: [Float]) -> [Float] {
     if audio.isEmpty { return audio }
-    let win = Int(Double(FlowAudio.sampleRate) * Double(FlowAudio.vadWindowMs) / 1000.0)
-    let pad = Int(Double(FlowAudio.sampleRate) * 200.0 / 1000.0)
-    var lastSpeechEnd = 0
+    let win = max(1, Int(Double(FlowAudio.sampleRate) * Double(FlowAudio.vadWindowMs) / 1000.0))
+    let pad200 = Int(Double(FlowAudio.sampleRate) * 200.0 / 1000.0)
+    let pad300 = Int(Double(FlowAudio.sampleRate) * 300.0 / 1000.0)
+    let softTailSamples = Int(Double(FlowAudio.sampleRate) * 0.40)
+
+    var windows: [(end: Int, rms: Float)] = []
+    windows.reserveCapacity((audio.count + win - 1) / win)
+    var rawLastEnd = 0
     var i = 0
     while i < audio.count {
         let end = min(i + win, audio.count)
         var sum: Float = 0
         for k in i..<end { sum += audio[k] * audio[k] }
         let rms = sqrt(sum / Float(end - i))
-        if rms > FlowAudio.trimRMS { lastSpeechEnd = end }
+        windows.append((end: end, rms: rms))
+        if rms > FlowAudio.trimRMS { rawLastEnd = end }
         i = end
     }
-    if lastSpeechEnd == 0 { return [] }
-    let cut = min(audio.count, lastSpeechEnd + pad)
+    if rawLastEnd == 0 { return [] }
+
+    let windowRMS = windows.map(\.rms)
+    let adaptiveThreshold = FlowAudio.adaptiveSpeechThreshold(windowRMS: windowRMS)
+    var consecutive = 0
+    var lastVoicedEnd = 0
+    for w in windows {
+        if w.rms >= adaptiveThreshold {
+            consecutive += 1
+            if consecutive >= FlowAudio.minConsecutiveVoicedWindows {
+                lastVoicedEnd = w.end
+            }
+        } else {
+            consecutive = 0
+        }
+    }
+
+    guard lastVoicedEnd > 0 else {
+        let cut = min(audio.count, rawLastEnd + pad200)
+        return Array(audio[0..<cut])
+    }
+
+    let softLimit = min(audio.count, lastVoicedEnd + softTailSamples)
+    let softThreshold = max(FlowAudio.trimRMS, adaptiveThreshold * 0.55)
+    var tailEnd = lastVoicedEnd
+    for w in windows where w.end > lastVoicedEnd && w.end <= softLimit {
+        if w.rms > softThreshold {
+            tailEnd = w.end
+        }
+    }
+    let cut = min(audio.count, tailEnd + pad300)
     return Array(audio[0..<cut])
 }

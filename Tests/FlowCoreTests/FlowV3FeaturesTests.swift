@@ -384,6 +384,8 @@ final class FlowV3FeaturesTests: XCTestCase {
             appMode: .codingAI,
             languageHint: "it"
         )
+        XCTAssertTrue(cleanupSpec.instructions.contains("Actively fix clear ASR mistakes"))
+        XCTAssertTrue(cleanupSpec.instructions.contains("highly confident"))
         XCTAssertTrue(cleanupSpec.instructions.contains("Preserve exact meaning, wording, verb polarity"))
         XCTAssertTrue(cleanupSpec.instructions.contains("first/second-person perspective"))
     }
