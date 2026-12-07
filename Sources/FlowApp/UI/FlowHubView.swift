@@ -591,7 +591,7 @@ struct FlowHubView: View {
 
     private func speakerColor(_ speaker: String) -> Color {
         if speaker.hasSuffix("1") { return FlowTheme.accent }
-        if speaker.hasSuffix("2") { return FlowTheme.promptAccent }
+        if speaker.hasSuffix("2") { return FlowTheme.indigoAccent }
         if speaker.hasSuffix("3") { return FlowTheme.ready }
         return FlowTheme.commandAccent
     }

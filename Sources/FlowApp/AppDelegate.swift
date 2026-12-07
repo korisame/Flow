@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 import FlowCore
 
 let APP_NAME = "Flow"
-let APP_VERSION = "3.0.3"
+let APP_VERSION = "3.0.4"
 let KOFI_URL = "https://ko-fi.com/shaungori"
 
 @MainActor
@@ -278,7 +278,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ))
         runtime.hotkeyController = hotkeyController
         hotkeyController.setHotkey(cfg.hotkey)
-        hotkeyController.setPromptHotkey(cfg.promptHotkey)
 
         let ipcController = IPCController(
             statusProvider: IPCController.StatusProvider(
@@ -1170,16 +1169,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         cfg.set("hotkey", hotkey.rawValue)
         runtime.hotkeyController?.setHotkey(hotkey)
         ui.selectedHotkey = hotkey
-        if cfg.promptHotkey.hotkey == hotkey {
-            setPromptHotkey(.none)
-        }
-    }
-
-    func setPromptHotkey(_ opt: FlowOptionalHotkey) {
-        let normalized = FlowOptionalHotkey.normalized(opt.rawValue, avoiding: cfg.hotkey)
-        cfg.set("prompt_hotkey", normalized.rawValue)
-        runtime.hotkeyController?.setPromptHotkey(normalized)
-        ui.selectedPromptHotkey = normalized
     }
 
     func setHUDPosition(_ position: FlowHUDPosition) {

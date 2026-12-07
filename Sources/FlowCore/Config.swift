@@ -53,10 +53,8 @@ public final class FlowConfig: @unchecked Sendable {
             "preferred_asr_engine": FlowModelID.customProfile.rawValue,
             "ui_language": FlowLocalization.systemPreference,
             "hotkey": FlowHotkey.fn.rawValue,
-            "prompt_hotkey": FlowOptionalHotkey.none.rawValue,
             "voice_command_mode": true,
             "smart_app_modes": true,
-            "prompt_voice_send": false,
             "screen_context_grounding": true,
             "auto_learn_dictionary": true,
             "auto_learn_autopromote": false,
@@ -194,12 +192,8 @@ public final class FlowConfig: @unchecked Sendable {
     public var onboardingCompleted: Bool { bool("onboarding_completed", default: false) }
     public var uiLanguage: String { FlowLocalization.normalizePreference(string("ui_language")) }
     public var hotkey: FlowHotkey { FlowHotkey.normalized(string("hotkey")) }
-    public var promptHotkey: FlowOptionalHotkey {
-        FlowOptionalHotkey.normalized(string("prompt_hotkey"), avoiding: hotkey)
-    }
     public var voiceCommandMode: Bool { bool("voice_command_mode", default: true) }
     public var smartAppModes: Bool { bool("smart_app_modes", default: true) }
-    public var promptVoiceSend: Bool { bool("prompt_voice_send", default: false) }
     public var screenContextGrounding: Bool { bool("screen_context_grounding", default: true) }
     public var autoLearnDictionary: Bool { bool("auto_learn_dictionary", default: true) }
     public var autoLearnAutopromote: Bool { bool("auto_learn_autopromote", default: false) }

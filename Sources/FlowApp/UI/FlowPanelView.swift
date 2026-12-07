@@ -291,14 +291,6 @@ struct FlowPanelView: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
-                        if let promptHotkey = model.selectedPromptHotkey.hotkey {
-                            HStack(spacing: 4) {
-                                KeycapBadge(text: promptHotkey.localizedLabel(in: lang))
-                                Text(L10n.s(.guideShowMeModePrompt, lang: lang))
-                                    .font(.system(size: 9.5, weight: .medium))
-                                    .foregroundStyle(FlowTheme.promptAccent)
-                            }
-                        }
                     }
                 }
 
@@ -528,20 +520,6 @@ struct FlowPanelView: View {
                             }
                         }
 
-                        labeled(L10n.s(.promptHotkeySection, lang: lang)) {
-                            ForEach(FlowOptionalHotkey.allCases) { opt in
-                                let conflicts = opt.hotkey == model.selectedHotkey
-                                Chip(
-                                    label: opt.localizedLabel(in: lang),
-                                    selected: model.selectedPromptHotkey == opt,
-                                    tint: FlowTheme.promptAccent,
-                                    disabled: conflicts
-                                ) {
-                                    model.setPromptHotkey(opt)
-                                }
-                            }
-                        }
-
                         if model.selectedHotkey == .fn {
                             Button { model.openKeyboardSettings() } label: {
                                 HStack(spacing: 5) {
@@ -605,7 +583,6 @@ struct FlowPanelView: View {
                         switchList(for: [
                             "voice_command_mode",
                             "smart_app_modes",
-                            "prompt_voice_send",
                             "screen_context_grounding",
                             "auto_learn_dictionary",
                             "auto_learn_autopromote",
@@ -801,7 +778,6 @@ struct FlowPanelView: View {
         ("duck_audio_while_recording", .switchDuckAudioTitle, .switchDuckAudioSubtitle, true),
         ("voice_command_mode", .switchVoiceCommandTitle, .switchVoiceCommandSubtitle, true),
         ("smart_app_modes", .switchSmartAppModesTitle, .switchSmartAppModesSubtitle, true),
-        ("prompt_voice_send", .switchPromptVoiceSendTitle, .switchPromptVoiceSendSubtitle, false),
         ("screen_context_grounding", .switchScreenContextTitle, .switchScreenContextSubtitle, true),
         ("auto_learn_dictionary", .switchAutoLearnTitle, .switchAutoLearnSubtitle, true),
         ("auto_learn_autopromote", .switchAutoPromoteTitle, .switchAutoPromoteSubtitle, false),

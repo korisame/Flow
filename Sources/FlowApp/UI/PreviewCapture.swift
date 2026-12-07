@@ -21,7 +21,6 @@ enum FlowPreviewCapture {
         model.asrDisplayName = "Parakeet Ultra"
         model.statusLine = "Parakeet Ultra · ready"
         model.selectedHotkey = .fn
-        model.selectedPromptHotkey = .rightOption
         model.aiBackend = "apple"
         model.appleIntelligenceAvailable = true
         model.selectedInputDeviceUID = FlowAudioDevices.systemDefaultUID
@@ -31,10 +30,10 @@ enum FlowPreviewCapture {
         model.hasRecoveryAudio = true
         model.topApps = [("Cursor", 68), ("Notes", 41), ("Messages", 33)]
         model.history = [
-            (stamp: "2026-12-06T14:35:00", text: "Ship Flow v3.0.0 with Apple Intelligence cleanup, Voice Commands, Prompt Mode, and offline meeting notes."),
+            (stamp: "2026-12-06T14:35:00", text: "Ship Flow v3.0.4 with Apple Intelligence cleanup, Voice Commands, and offline meeting notes."),
             (stamp: "2026-12-06T11:48:00", text: "Send the updated Italian and English product catalogue by Thursday afternoon."),
-            (stamp: "2026-12-06T10:15:00", text: "Remind Shaun to test Right Option Prompt Mode inside Xcode and ChatGPT."),
-            (stamp: "2026-12-06T09:30:00", text: "Verify Canary 1B v2 CoreML model caching before tagging the v3.0.0 public release."),
+            (stamp: "2026-12-06T10:15:00", text: "Remind Shaun to test Voice Command rewriting inside Xcode and ChatGPT."),
+            (stamp: "2026-12-06T09:30:00", text: "Verify Canary 1B v2 CoreML model caching before tagging the v3.0.4 public release."),
         ]
         model.hubHistory = model.history
         model.dictionaryTerms = ["Graziella", "Braccialini", "Beeper", "Parakeet Ultra", "Foligno", "Shaun"]
@@ -98,7 +97,6 @@ enum FlowPreviewCapture {
             "live_preview": true,
             "voice_command_mode": true,
             "smart_app_modes": true,
-            "prompt_voice_send": false,
             "screen_context_grounding": true,
             "auto_learn_dictionary": true,
             "auto_learn_autopromote": false,
@@ -130,30 +128,18 @@ enum FlowPreviewCapture {
         renderPanel(model: model, scheme: .dark, to: dir.appendingPathComponent("panel-settings-dark.png"))
         renderPanel(model: model, scheme: .light, to: dir.appendingPathComponent("panel-settings-light.png"))
 
-        // 2. HUD States (Listening, Prompt, Command, Interactive Post-Paste Confirmation)
+        // 2. HUD States (Listening, Command, Interactive Post-Paste Confirmation)
         renderHUD(
             view: FlowHUDView(
                 state: .recording,
                 mode: .normal,
                 feedback: nil,
                 level: 0.58,
-                preview: "Ship Flow v3.0.0 with Apple Intelligence cleanup and offline meetings.",
+                preview: "Ship Flow v3.0.4 with Apple Intelligence cleanup and offline meetings.",
                 since: Date().addingTimeInterval(-4),
                 language: .en
             ),
             to: dir.appendingPathComponent("hud-listening.png")
-        )
-        renderHUD(
-            view: FlowHUDView(
-                state: .recording,
-                mode: .prompt,
-                feedback: nil,
-                level: 0.52,
-                preview: "Refactor ModelCatalog to add Canary 1B v2 and write XCTest coverage.",
-                since: Date().addingTimeInterval(-6),
-                language: .en
-            ),
-            to: dir.appendingPathComponent("hud-prompt.png")
         )
         renderHUD(
             view: FlowHUDView(

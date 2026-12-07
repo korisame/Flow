@@ -162,7 +162,6 @@ final class FlowUIModel {
     var activeLanguage: FlowAppLanguage = FlowLocalization.current
     var hasPermissionWarning: Bool = false
     var selectedHotkey: FlowHotkey = .fn
-    var selectedPromptHotkey: FlowOptionalHotkey = .none
     var appleIntelligenceAvailable: Bool = FlowAppleIntelligence.isAvailable
     var inputDevices: [FlowAudioInputDevice] = []
     var selectedInputDeviceUID: String = FlowAudioDevices.systemDefaultUID
@@ -193,7 +192,6 @@ final class FlowUIModel {
         uiLanguagePreference = app.cfg.uiLanguage
         activeLanguage = FlowLocalization.current
         selectedHotkey = app.cfg.hotkey
-        selectedPromptHotkey = app.cfg.promptHotkey
         appleIntelligenceAvailable = FlowAppleIntelligence.isAvailable
         selectedInputDeviceUID = app.cfg.inputDeviceUID
         hudPosition = app.cfg.hudPosition
@@ -250,10 +248,6 @@ final class FlowUIModel {
 
     func setHotkey(_ hotkey: FlowHotkey) {
         app?.setHotkey(hotkey)
-    }
-
-    func setPromptHotkey(_ opt: FlowOptionalHotkey) {
-        app?.setPromptHotkey(opt)
     }
 
     func setInputDevice(_ uid: String) {

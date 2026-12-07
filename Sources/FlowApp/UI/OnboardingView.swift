@@ -332,13 +332,6 @@ struct OnboardingView: View {
                     )
                     Divider().opacity(0.24)
                     capabilityLine(
-                        icon: "terminal.fill",
-                        tint: FlowTheme.promptAccent,
-                        title: L10n.s(.guideShowMeModePrompt, lang: lang),
-                        detail: L10n.s(.promptModeCapabilitySubtitle, lang: lang)
-                    )
-                    Divider().opacity(0.24)
-                    capabilityLine(
                         icon: "person.2.wave.2.fill",
                         tint: FlowTheme.accent,
                         title: L10n.s(.hubTabMeetings, lang: lang),
@@ -387,7 +380,7 @@ struct OnboardingView: View {
                     Divider().opacity(0.24)
                     capabilityLine(
                         icon: "macwindow.and.cursorarrow",
-                        tint: FlowTheme.promptAccent,
+                        tint: FlowTheme.indigoAccent,
                         title: L10n.s(.switchScreenContextTitle, lang: lang),
                         detail: L10n.s(.switchScreenContextSubtitle, lang: lang)
                     )
@@ -424,10 +417,9 @@ struct OnboardingView: View {
         let tabs: [(Int, String, Color, String)] = [
             (0, L10n.s(.guideShowMeModeCleanup, lang: lang), FlowTheme.ready, "sparkles"),
             (1, L10n.s(.guideShowMeModeCommand, lang: lang), FlowTheme.commandAccent, "wand.and.stars"),
-            (2, L10n.s(.guideShowMeModePrompt, lang: lang), FlowTheme.promptAccent, "terminal.fill"),
-            (3, L10n.s(.guideShowMeModeMeetings, lang: lang), FlowTheme.accent, "person.2.wave.2"),
+            (2, L10n.s(.guideShowMeModeMeetings, lang: lang), FlowTheme.accent, "person.2.wave.2"),
         ]
-        let activeTint = tabs[showcaseMode].2
+        let activeTint = tabs.first(where: { $0.0 == showcaseMode })?.2 ?? FlowTheme.ready
 
         return VStack(alignment: .leading, spacing: 11) {
             FlowWrap(spacing: 5) {
@@ -473,7 +465,6 @@ struct OnboardingView: View {
     @ViewBuilder
     private func showcaseCardContent(activeTint: Color) -> some View {
         let primaryKey = model.selectedHotkey.localizedLabel(in: lang)
-        let promptKey = model.selectedPromptHotkey.hotkey?.localizedLabel(in: lang) ?? "Right ⌥"
 
         switch showcaseMode {
         case 0:
@@ -506,16 +497,6 @@ struct OnboardingView: View {
                 tint: activeTint
             )
             howToUseFooter(keys: ["Select", primaryKey], hint: L10n.s(.switchVoiceCommandSubtitle, lang: lang))
-
-        case 2:
-            beforeAfterBlock(
-                before: lang == .it
-                    ? "Guarda ModelCatalog punto swift e sistema canary"
-                    : "Check ModelCatalog.swift and wire Canary v2 with tests",
-                after: "- Inspect `ModelCatalog.swift`\n- Add `canary-1b-v2` CoreML pipeline\n- Run `swift test -j 2`",
-                tint: activeTint
-            )
-            howToUseFooter(keys: [promptKey, "Xcode / ChatGPT"], hint: L10n.s(.guidePromptShortcutSubtitle, lang: lang))
 
         default:
             beforeAfterBlock(
@@ -625,31 +606,6 @@ struct OnboardingView: View {
 
                 Divider().opacity(0.28)
 
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(L10n.s(.guidePromptShortcutTitle, lang: lang))
-                        .font(.system(size: 13, weight: .semibold))
-                    Text(L10n.s(.guidePromptShortcutSubtitle, lang: lang))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-
-                    HStack(spacing: 8) {
-                        ForEach(FlowOptionalHotkey.allCases) { opt in
-                            let conflictsPrimary = opt.hotkey == model.selectedHotkey
-                            LargeKeycapSelectorButton(
-                                symbolText: opt.hotkey.map { keycapSymbol(for: $0) } ?? "×",
-                                labelText: opt.localizedLabel(in: lang),
-                                selected: model.selectedPromptHotkey == opt,
-                                disabled: conflictsPrimary,
-                                accent: FlowTheme.promptAccent
-                            ) {
-                                model.setPromptHotkey(opt)
-                            }
-                        }
-                    }
-                }
-
-                Divider().opacity(0.28)
-
                 hardwareAndHUDControls
             }
             .padding(.trailing, 4)
@@ -681,8 +637,6 @@ struct OnboardingView: View {
                     guideSwitchRow("auto_learn_dictionary", title: .switchAutoLearnTitle, subtitle: .switchAutoLearnSubtitle)
                     Divider().opacity(0.24)
                     guideSwitchRow("smart_itn", title: .switchSmartITNTitle, subtitle: .switchSmartITNSubtitle)
-                    Divider().opacity(0.24)
-                    guideSwitchRow("prompt_voice_send", title: .switchPromptVoiceSendTitle, subtitle: .switchPromptVoiceSendSubtitle)
                     Divider().opacity(0.24)
                     guideSwitchRow("duck_audio_while_recording", title: .switchDuckAudioTitle, subtitle: .switchDuckAudioSubtitle)
                 }
@@ -731,25 +685,6 @@ struct OnboardingView: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L10n.s(.guidePromptShortcutTitle, lang: lang))
-                        .font(.system(size: 12.5, weight: .semibold))
-                    HStack(spacing: 8) {
-                        ForEach(FlowOptionalHotkey.allCases) { opt in
-                            let conflictsPrimary = opt.hotkey == model.selectedHotkey
-                            LargeKeycapSelectorButton(
-                                symbolText: opt.hotkey.map { keycapSymbol(for: $0) } ?? "×",
-                                labelText: opt.localizedLabel(in: lang),
-                                selected: model.selectedPromptHotkey == opt,
-                                disabled: conflictsPrimary,
-                                accent: FlowTheme.promptAccent
-                            ) {
-                                model.setPromptHotkey(opt)
-                            }
-                        }
-                    }
-                }
-
                 VStack(spacing: 0) {
                     guideSwitchRow("voice_command_mode", title: .switchVoiceCommandTitle, subtitle: .switchVoiceCommandSubtitle)
                     Divider().opacity(0.24)
@@ -760,8 +695,6 @@ struct OnboardingView: View {
                     guideSwitchRow("auto_learn_dictionary", title: .switchAutoLearnTitle, subtitle: .switchAutoLearnSubtitle)
                     Divider().opacity(0.24)
                     guideSwitchRow("smart_itn", title: .switchSmartITNTitle, subtitle: .switchSmartITNSubtitle)
-                    Divider().opacity(0.24)
-                    guideSwitchRow("prompt_voice_send", title: .switchPromptVoiceSendTitle, subtitle: .switchPromptVoiceSendSubtitle)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
@@ -1056,9 +989,6 @@ struct OnboardingView: View {
                 Text(look.label).font(.system(size: 11.5, weight: .semibold))
                 Text("·").foregroundStyle(.tertiary)
                 KeycapBadge(text: hotkeyLabel)
-                if let promptKey = model.selectedPromptHotkey.hotkey {
-                    KeycapBadge(text: "\(promptKey.localizedLabel(in: lang)) Prompt")
-                }
                 Spacer()
                 Waveform(level: model.micLevel, active: model.state.isLive, bars: 18, tint: look.color, height: 22)
                     .frame(width: 110)

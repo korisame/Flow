@@ -56,9 +56,6 @@ public final class AICleanup: @unchecked Sendable {
     ) -> Bool {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.utf8.count <= 16_000 else { return false }
-        if mode == .prompt && appleLLM != nil && FlowAppleIntelligence.isAvailable {
-            return true
-        }
         if !isEnabled() { return false }
         if backend == "apple" {
             return appleLLM != nil && FlowAppleIntelligence.isAvailable
@@ -72,24 +69,6 @@ public final class AICleanup: @unchecked Sendable {
             }
         }
         return true
-    }
-
-    /// Returns whether `clean(_:mode:appBundle:appName:...)` will route the utterance
-    /// through Apple Intelligence Prompt Mode formatting.
-    ///
-    /// Prompt Mode is strictly explicit (dedicated Prompt Mode hotkey or `mode == .prompt`)
-    /// so normal dictation in coding/AI apps never silently paraphrases context or flips
-    /// verb polarity. `smartAppModes` still adapts copy-edit style per app category.
-    public func willUsePromptMode(
-        _ input: String,
-        mode: FlowDictationMode,
-        appBundle: String? = nil,
-        appName: String? = nil,
-        smartAppModes: Bool = true
-    ) -> Bool {
-        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, text.utf8.count <= 16_000 else { return false }
-        return mode == .prompt && appleLLM != nil && FlowAppleIntelligence.isAvailable
     }
 
     public func clean(
@@ -127,26 +106,6 @@ public final class AICleanup: @unchecked Sendable {
             ? FlowAppModeClassifier.classify(bundleId: appBundle, appName: appName)
             : .general
 
-        if willUsePromptMode(
-            text,
-            mode: mode,
-            appBundle: appBundle,
-            appName: appName,
-            smartAppModes: smartAppModes
-        ), let appleLLM {
-            switch await appleLLM.formatPromptAttempt(
-                text,
-                contextTerms: contextTerms,
-                languageHint: language
-            ) {
-            case .formatted(let formatted):
-                return formatted
-            case .failed:
-                return text
-            case .rejected:
-                if !isEnabled() { return text }
-            }
-        }
         if backend == "apple", let appleLLM {
             if let polished = await appleLLM.cleanup(
                 text,

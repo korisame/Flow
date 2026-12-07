@@ -60,10 +60,7 @@ final class HotkeyController: @unchecked Sendable {
     private let tapLock = NSLock()
     private var eventTap: CFMachPort?
     private var activeHotkey: FlowHotkey = .fn
-    private var promptHotkey: FlowOptionalHotkey = .none
     private var tapPrimaryDown = false
-    private var tapPromptDown = false
-    private var activeKeyIsPrompt = false
     private var tapPermissionNotified = false
     private let activeForEscapeLock = OSAllocatedUnfairLock(initialState: false)
     private var startedTapThread = false
@@ -84,32 +81,12 @@ final class HotkeyController: @unchecked Sendable {
             let prev = tapPrimaryDown
             activeHotkey = hotkey
             tapPrimaryDown = false
-            if promptHotkey.hotkey == hotkey {
-                promptHotkey = .none
-                tapPromptDown = false
-            }
             return prev
         }
         if wasDown {
             let now = DictationTiming.now
             hotkeyQueue.async { [weak self] in
                 self?.handleFnUpLocked(at: now, trigger: "hotkey_changed")
-            }
-        }
-    }
-
-    func setPromptHotkey(_ opt: FlowOptionalHotkey) {
-        let wasDown = tapLock.withLock { () -> Bool in
-            let normalized = FlowOptionalHotkey.normalized(opt.rawValue, avoiding: activeHotkey)
-            let prev = tapPromptDown
-            promptHotkey = normalized
-            tapPromptDown = false
-            return prev
-        }
-        if wasDown {
-            let now = DictationTiming.now
-            hotkeyQueue.async { [weak self] in
-                self?.handleFnUpLocked(at: now, trigger: "prompt_hotkey_changed")
             }
         }
     }
@@ -205,9 +182,8 @@ final class HotkeyController: @unchecked Sendable {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             let wasDown = tapLock.withLock { () -> Bool in
                 if let tap = eventTap { CGEvent.tapEnable(tap: tap, enable: true) }
-                let old = tapPrimaryDown || tapPromptDown
+                let old = tapPrimaryDown
                 tapPrimaryDown = false
-                tapPromptDown = false
                 return old
             }
             flowLog("[tap] tap disabled (type=\(type.rawValue)); re-enabling, fnDown=\(wasDown)")
@@ -250,31 +226,11 @@ final class HotkeyController: @unchecked Sendable {
             )
             if pressedPrimary != prevPrimary { tapPrimaryDown = pressedPrimary }
 
-            var prevPrompt = tapPromptDown
-            var pressedPrompt = false
-            if let secondary = promptHotkey.hotkey, secondary != activeHotkey {
-                pressedPrompt = secondary.isPressed(
-                    flagsRaw: flagsRaw,
-                    keyCode: keyCode,
-                    currentlyDown: prevPrompt
-                )
-                if pressedPrompt != prevPrompt { tapPromptDown = pressedPrompt }
-            } else if prevPrompt {
-                tapPromptDown = false
-                prevPrompt = false
-            }
-
             if pressedPrimary && !prevPrimary {
                 return .down(mode: .normal)
             }
-            if pressedPrompt && !prevPrompt {
-                return .down(mode: .prompt)
-            }
-            if !pressedPrimary && prevPrimary && !activeKeyIsPrompt {
+            if !pressedPrimary && prevPrimary {
                 return .up(trigger: "fn_release")
-            }
-            if !pressedPrompt && prevPrompt && activeKeyIsPrompt {
-                return .up(trigger: "prompt_hotkey_release")
             }
             return .none
         }
@@ -364,8 +320,6 @@ final class HotkeyController: @unchecked Sendable {
             _ = machine.externalCancel()
             tapLock.withLock {
                 tapPrimaryDown = false
-                tapPromptDown = false
-                activeKeyIsPrompt = false
             }
             callbacks.onCancelActive("ipc_cancel")
             updateEscapeEligibility(isActive: false)
@@ -379,8 +333,6 @@ final class HotkeyController: @unchecked Sendable {
             self.machine.reset()
             self.tapLock.withLock {
                 self.tapPrimaryDown = false
-                self.tapPromptDown = false
-                self.activeKeyIsPrompt = false
             }
             self.callbacks.onCancelActive("emergency_reset")
             self.updateEscapeEligibility(isActive: false)
@@ -407,7 +359,6 @@ final class HotkeyController: @unchecked Sendable {
             let action = self.machine.toggleHandsFree(at: now)
             switch action {
             case .startHandsFree:
-                self.tapLock.withLock { self.activeKeyIsPrompt = false }
                 self.cancelPendingTimersLocked()
                 self.callbacks.onPreloadRequested()
                 do {
@@ -429,8 +380,6 @@ final class HotkeyController: @unchecked Sendable {
                 self.cancelPendingTimersLocked()
                 self.tapLock.withLock {
                     self.tapPrimaryDown = false
-                    self.tapPromptDown = false
-                    self.activeKeyIsPrompt = false
                 }
                 SoundPlayer.shared.play("/System/Library/Sounds/Tink.aiff", enabled: self.callbacks.isSoundEnabled())
                 _ = self.callbacks.onStopRecording(requestedAt, trigger, false)
@@ -452,7 +401,6 @@ final class HotkeyController: @unchecked Sendable {
                 )
                 return
             }
-            tapLock.withLock { activeKeyIsPrompt = (triggerMode == .prompt) }
         }
 
         let action = machine.fnDown(at: now)
@@ -469,7 +417,6 @@ final class HotkeyController: @unchecked Sendable {
                 flowLog("[rec] recording started (mode=\(triggerMode.rawValue))")
             } catch {
                 machine.reset()
-                tapLock.withLock { activeKeyIsPrompt = false }
                 cancelPendingTimersLocked()
                 updateEscapeEligibility(isActive: callbacks.isPipelineBusy())
                 flowLog("[rec] start failed: \(error)")
@@ -487,7 +434,6 @@ final class HotkeyController: @unchecked Sendable {
             flowLog("[rec] hands-free (double press, batch transcribe on stop)")
         case .stopHandsFree(let requestedAt, let trigger):
             cancelPendingTimersLocked()
-            tapLock.withLock { activeKeyIsPrompt = false }
             SoundPlayer.shared.play("/System/Library/Sounds/Tink.aiff", enabled: callbacks.isSoundEnabled())
             _ = callbacks.onStopRecording(requestedAt, trigger, false)
         case .scheduleDeferredStop, .stopRecording, .discardShortTap, .cancelActive, .startHandsFree:
@@ -511,7 +457,6 @@ final class HotkeyController: @unchecked Sendable {
                 guard let self else { return }
                 self.deferredStopTimer = nil
                 if self.machine.deferredStopFired() == .discardShortTap {
-                    self.tapLock.withLock { self.activeKeyIsPrompt = false }
                     self.delayedPreloadTimer?.cancel()
                     self.delayedPreloadTimer = nil
                     self.callbacks.onDiscardShortTap(false)
@@ -522,7 +467,6 @@ final class HotkeyController: @unchecked Sendable {
             hotkeyQueue.asyncAfter(deadline: .now() + delay, execute: item)
         case .stopRecording(let requestedAt, let stopTrigger):
             cancelPendingTimersLocked()
-            tapLock.withLock { activeKeyIsPrompt = false }
             SoundPlayer.shared.play("/System/Library/Sounds/Tink.aiff", enabled: callbacks.isSoundEnabled())
             _ = callbacks.onStopRecording(requestedAt, stopTrigger, false)
         case .startRecording, .startHandsFree, .promoteToHandsFree, .stopHandsFree, .discardShortTap, .cancelActive:
@@ -536,8 +480,6 @@ final class HotkeyController: @unchecked Sendable {
         if case .cancelActive = action {
             tapLock.withLock {
                 tapPrimaryDown = false
-                tapPromptDown = false
-                activeKeyIsPrompt = false
             }
             callbacks.onCancelActive("escape")
             updateEscapeEligibility(isActive: false)

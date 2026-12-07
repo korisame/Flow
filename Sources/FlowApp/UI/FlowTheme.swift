@@ -64,7 +64,7 @@ enum FlowTheme {
     static let accent  = Color(red: 0.87, green: 0.44, blue: 0.32)   // Flow coral
     static let live    = Color(red: 0.94, green: 0.29, blue: 0.32)   // recording red
     static let ready   = Color(red: 0.18, green: 0.74, blue: 0.48)   // Apple green
-    static let promptAccent = Color(red: 0.48, green: 0.52, blue: 0.96)   // slate-indigo
+    static let indigoAccent = Color(red: 0.48, green: 0.52, blue: 0.96)   // slate-indigo
     static let commandAccent = Color(red: 0.94, green: 0.62, blue: 0.24)  // warm amber
     static let think   = accent                                      // keep processing in brand coral
     static let warn    = Color(red: 0.95, green: 0.67, blue: 0.22)   // warning amber
@@ -105,12 +105,10 @@ enum FlowTheme {
         case .recording:
             switch mode {
             case .normal:  (live, "mic.fill", L10n.s(.stateListening, lang: language))
-            case .prompt:  (promptAccent, "terminal.fill", L10n.s(.hudPromptMode, lang: language))
             case .command: (commandAccent, "wand.and.stars", L10n.s(.hudCommandMode, lang: language))
             }
         case .handsFree:
             switch mode {
-            case .prompt:  (promptAccent, "terminal.fill", L10n.s(.hudPromptMode, lang: language))
             case .command: (commandAccent, "wand.and.stars", L10n.s(.hudCommandMode, lang: language))
             case .normal:  (live, "infinity", L10n.s(.stateHandsFree, lang: language))
             }

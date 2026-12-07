@@ -704,20 +704,7 @@ final class DictationPipeline: @unchecked Sendable {
         let priorInField = continuing ? (burstLock.withLock { $0?.textInField } ?? "") : ""
         let cleanupInput = priorInField.isEmpty ? text : priorInField + " " + text
 
-        let appMode = cfg.smartAppModes
-            ? FlowAppModeClassifier.classify(bundleId: ctx.bundleId, appName: ctx.appName)
-            : .general
-        let isPromptContext = context.mode == .prompt || (cfg.smartAppModes && appMode == .codingAI)
-        let willPrompt = ai.willUsePromptMode(
-            cleanupInput,
-            mode: context.mode,
-            appBundle: ctx.bundleId,
-            appName: ctx.appName,
-            smartAppModes: cfg.smartAppModes
-        )
-
         let instantPaste = pasteOutput
-            && !willPrompt
             && cfg.bool("instant_paste", default: true)
             && ai.prefersTwoPhasePaste
             && ai.wouldRunModel(cleanupInput, mode: context.mode, language: language)
@@ -733,7 +720,7 @@ final class DictationPipeline: @unchecked Sendable {
         var aiKept = 0
         var cleaned = cleanupInput
         if ai.wouldRunModel(cleanupInput, mode: context.mode, language: language) {
-            if showsProgress && (draftPasted != nil || willPrompt || ai.backend == "apple") {
+            if showsProgress && (draftPasted != nil || ai.backend == "apple") {
                 hooks.onStateChange("ai")
             }
             let t0 = DictationTiming.now
@@ -753,18 +740,10 @@ final class DictationPipeline: @unchecked Sendable {
         if isCancelled(generation: generation, correlationID: correlationID) { return }
 
         let burstText = cleaned
-        var finalText = priorInField.isEmpty
+        let finalText = priorInField.isEmpty
             ? cleaned
             : Self.tailContribution(of: cleaned, after: priorInField.count, fallback: text)
 
-        var shouldSendReturn = false
-        if isPromptContext && cfg.promptVoiceSend && pasteOutput && !copyOutput {
-            let stripped = AppleIntelligenceGuards.stripTrailingVoiceSend(finalText)
-            if stripped.shouldSend {
-                finalText = stripped.cleaned
-                shouldSendReturn = true
-            }
-        }
         if isCancelled(generation: generation, correlationID: correlationID) { return }
 
         if let savedAudio {
@@ -780,10 +759,8 @@ final class DictationPipeline: @unchecked Sendable {
         var deliveredText = finalText
         if let draft = draftPasted, draftResult?.ok != false {
             let oldTail = priorInField.isEmpty ? draft : priorInField + draft
-            let rewrittenTail = priorInField.isEmpty ? prefix + finalText : (priorInField + " " + finalText)
             let targetTail = priorInField.isEmpty ? prefix + finalText : burstText
-            let replacement = shouldSendReturn ? rewrittenTail : targetTail
-            let outcome = paster.replaceDraft(oldTail, with: replacement, expectedPid: draftResult?.targetPid ?? 0)
+            let outcome = paster.replaceDraft(oldTail, with: targetTail, expectedPid: draftResult?.targetPid ?? 0)
             if outcome != .identical {
                 flowLog("[paste] polish: \(outcome.rawValue)\(continuing ? " (burst)" : "")")
             }
@@ -795,7 +772,6 @@ final class DictationPipeline: @unchecked Sendable {
                 // so record the Phase 1 raw draft that actually stayed in the field.
                 pasteResult?.method = "instant(\(outcome.rawValue))"
                 deliveredText = text
-                shouldSendReturn = false
             }
             pasteResult?.pasteS = draftResult?.pasteS ?? 0
             pasteResult?.targetPid = draftResult?.targetPid ?? 0
@@ -805,13 +781,7 @@ final class DictationPipeline: @unchecked Sendable {
             textNowInField = priorInField.isEmpty ? finalText : priorInField + " " + finalText
         }
 
-        if shouldSendReturn && pasteResult?.ok != false {
-            try? await Task.sleep(nanoseconds: 80_000_000)
-            paster.sendReturn()
-            flowLog("[prompt] executed trailing voice send -> Return")
-        }
-
-        if pasteOutput, pasteResult?.ok != false && !shouldSendReturn {
+        if pasteOutput, pasteResult?.ok != false {
             noteBurstPaste(text: textNowInField, pid: pasteResult?.targetPid ?? 0)
         } else {
             burstLock.withLock { $0 = nil }
@@ -851,9 +821,7 @@ final class DictationPipeline: @unchecked Sendable {
         rec.charsOut = deliveredText.count
         rec.backend = transcriber.backendLabel
         rec.model = transcriber.modelLabel
-        rec.aiBackend = willPrompt
-            ? "apple-prompt"
-            : ai.backend
+        rec.aiBackend = ai.backend
         let actuallyKeptAI = (aiKept == 1 && deliveredText == finalText) ? 1 : 0
         rec.aiUsed = aiUsed
         rec.aiKept = actuallyKeptAI
@@ -885,8 +853,8 @@ final class DictationPipeline: @unchecked Sendable {
             )
         } else if pasteOutput, pasteResult?.ok != false {
             hooks.onDeliveryFeedback("pasted")
-            if cfg.autoLearnDictionary && !shouldSendReturn && deliveredPid != 0 {
-                scheduleSelfLearningCheck(pastedText: finalText, targetPid: deliveredPid)
+            if cfg.autoLearnDictionary && deliveredPid != 0 {
+                scheduleSelfLearningCheck(pastedText: deliveredText, targetPid: deliveredPid)
             }
         }
     }

@@ -336,15 +336,10 @@ public enum FlowL10nKey: String, CaseIterable, Sendable {
     case aiBackendAppleChip
     case aiBackendAppleUnavailableChip
     case aiBackendAppleDescription
-    case promptHotkeySection
-    case promptHotkeyNone
     case switchVoiceCommandTitle
     case switchVoiceCommandSubtitle
     case switchSmartAppModesTitle
     case switchSmartAppModesSubtitle
-    case promptModeCapabilitySubtitle
-    case switchPromptVoiceSendTitle
-    case switchPromptVoiceSendSubtitle
     case switchScreenContextTitle
     case switchScreenContextSubtitle
     case switchAutoLearnTitle
@@ -357,7 +352,6 @@ public enum FlowL10nKey: String, CaseIterable, Sendable {
     case switchNoiseSuppressionSubtitle
     case switchAcousticBoostTitle
     case switchAcousticBoostSubtitle
-    case hudPromptMode
     case hudCommandMode
     case hudActionUndo
     case hudActionRaw
@@ -401,15 +395,12 @@ public enum FlowL10nKey: String, CaseIterable, Sendable {
     case guideShortcutTitle
     case guideShortcutSubtitle
     case guidePressKeyToBind
-    case guidePromptShortcutTitle
-    case guidePromptShortcutSubtitle
     case guideHardwareTitle
     case guideIntelligenceTitle
     case guideIntelligenceSubtitle
     case guideHowToUse
     case guideShowMeModeCleanup
     case guideShowMeModeCommand
-    case guideShowMeModePrompt
     case guideShowMeModeMeetings
     case guideBeforeLabel
     case guideAfterLabel
@@ -1536,10 +1527,6 @@ public enum FlowLocalization: Sendable {
                 de: "Apple FoundationModels korrigiert Versprecher offline; FullStop setzt lokal schnelle Satzzeichen.",
                 it: "Apple FoundationModels corregge ripensamenti e forma offline; FullStop inserisce solo la punteggiatura."
             )
-        case .promptHotkeySection:
-            return LocalizedEntry("Prompt Mode key", zh: "提示词模式按键", es: "Tecla Modo Prompt", fr: "Touche Mode Prompt", de: "Prompt-Modus-Taste", it: "Tasto Modalità Prompt")
-        case .promptHotkeyNone:
-            return LocalizedEntry("Off", zh: "关闭", es: "No", fr: "Désactivé", de: "Aus", it: "Disattivo")
         case .switchVoiceCommandTitle:
             return LocalizedEntry("Voice Command Mode", zh: "语音编辑所选文本", es: "Modo Comando de Voz", fr: "Mode Commande Vocale", de: "Sprachbefehl auf Auswahl", it: "Comandi vocali su testo selezionato")
         case .switchVoiceCommandSubtitle:
@@ -1548,12 +1535,6 @@ public enum FlowLocalization: Sendable {
             return LocalizedEntry("Smart app adaptation", zh: "按应用智能调整风格", es: "Adaptación por app", fr: "Adaptation par app", de: "App-spezifischer Stil", it: "Adattamento intelligente per app")
         case .switchSmartAppModesSubtitle:
             return LocalizedEntry("adapts cleanup tone for coding, AI, mail & chat apps", zh: "按编程、AI、邮件与聊天应用自动调整润色风格", es: "adapta el estilo de limpieza en apps de código, IA, correo y chat", fr: "adapte le style de nettoyage selon l'app (code, IA, mail, chat)", de: "passt den Stil für Code-, KI-, Mail- & Chat-Apps an", it: "adatta tono e stile per IDE, app AI, email e chat")
-        case .promptModeCapabilitySubtitle:
-            return LocalizedEntry("hold your Prompt key to polish speech into clear AI prompts", zh: "按住提示词按键，将口述整理为清晰的 AI 提示词", es: "mantén tu tecla Prompt para pulir el dictado en prompts claros", fr: "maintenez votre touche Prompt pour structurer vos requêtes IA", de: "halte deine Prompt-Taste gedrückt für klare KI-Prompts", it: "tieni premuto il tasto Prompt per trasformare il parlato in prompt chiari")
-        case .switchPromptVoiceSendTitle:
-            return LocalizedEntry("Send on \"send\" in Prompt Mode", zh: "提示词末尾说“发送”自动提交", es: "Enviar al decir \"envía\" en Prompt", fr: "Envoyer en disant « envoie »", de: "Mit „senden“ im Prompt-Modus abschicken", it: "Invia dicendo \"invia\" in Prompt Mode")
-        case .switchPromptVoiceSendSubtitle:
-            return LocalizedEntry("presses Return when finishing with send or submit", zh: "说完提示词末尾加上发送即可自动回车提交", es: "pulsa Intro si terminas con envía o send", fr: "appuie sur Entrée si vous terminez par envoie", de: "drückt Enter nach abschließendem „senden“", it: "preme Invio se termini la frase con invia o send")
         case .switchScreenContextTitle:
             return LocalizedEntry("Screen context awareness", zh: "屏幕上下文词库识别", es: "Contexto de pantalla", fr: "Contexte d'écran", de: "Bildschirmkontext", it: "Contesto schermo automatico")
         case .switchScreenContextSubtitle:
@@ -1578,8 +1559,6 @@ public enum FlowLocalization: Sendable {
             return LocalizedEntry("Acoustic vocabulary boosting", zh: "声学关键词增强", es: "Refuerzo acústico de vocabulario", fr: "Renforcement acoustique du lexique", de: "Akustischer Vokabular-Boost", it: "Boost acustico vocabolario")
         case .switchAcousticBoostSubtitle:
             return LocalizedEntry("uses optional 110M CTC rescoring for your dictionary", zh: "使用 CTC 声学重打分强化自定义词表命中率", es: "usa modelo CTC para reforzar tus palabras clave", fr: "utilise un modèle CTC pour vos termes clés", de: "nutzt optionales CTC-Rescoring für Fachbegriffe", it: "usa il modello CTC opzionale per i termini del dizionario")
-        case .hudPromptMode:
-            return LocalizedEntry("Prompt", zh: "提示词", es: "Prompt", fr: "Prompt", de: "Prompt", it: "Prompt")
         case .hudCommandMode:
             return LocalizedEntry("Command", zh: "指令改写", es: "Comando", fr: "Commande", de: "Befehl", it: "Comando")
         case .hudActionUndo:
@@ -1672,12 +1651,12 @@ public enum FlowLocalization: Sendable {
             return LocalizedEntry("Flow 3.0", zh: "Flow 3.0", es: "Flow 3.0", fr: "Flow 3.0", de: "Flow 3.0", it: "Flow 3.0")
         case .whatsNewSubtitle:
             return LocalizedEntry(
-                "On-device Apple Intelligence, voice commands on selected text, prompt mode, and offline meeting notes.",
-                zh: "本地 Apple 智能润色、选中文字语音改写、结构化提示词模式与离线会议纪要。",
-                es: "Apple Intelligence en local, comandos de voz sobre selección, modo prompt y actas de reunión sin conexión.",
-                fr: "Apple Intelligence hors ligne, retouche vocale sur sélection, mode prompt et comptes rendus locaux.",
-                de: "Lokale Apple Intelligence, Sprachbefehle auf markiertem Text, Prompt-Modus und Offline-Meeting-Notizen.",
-                it: "Apple Intelligence sul Mac, comandi vocali sul testo selezionato, Prompt Mode e trascrizione riunioni offline."
+                "On-device Apple Intelligence, voice commands on selected text, and offline meeting notes.",
+                zh: "本地 Apple 智能润色、选中文字语音改写与离线会议纪要。",
+                es: "Apple Intelligence en local, comandos de voz sobre selección y actas de reunión sin conexión.",
+                fr: "Apple Intelligence hors ligne, retouche vocale sur sélection et comptes rendus locaux.",
+                de: "Lokale Apple Intelligence, Sprachbefehle auf markiertem Text und Offline-Meeting-Notizen.",
+                it: "Apple Intelligence sul Mac, comandi vocali sul testo selezionato e trascrizione riunioni offline."
             )
         case .welcomeSubtitle30:
             return LocalizedEntry(
@@ -1701,17 +1680,6 @@ public enum FlowLocalization: Sendable {
             )
         case .guidePressKeyToBind:
             return LocalizedEntry("Tip: press Fn, Right ⌥, Right ⌘ or Right ⌃ on your keyboard to select it live", zh: "提示：现在按下键盘上的 Fn、右 ⌥、右 ⌘ 或右 ⌃ 即可直接选中", es: "Consejo: pulsa Fn, ⌥ derecha, ⌘ derecha o ⌃ derecha ahora para seleccionarla", fr: "Astuce : appuyez sur Fn, ⌥ droite, ⌘ droite ou ⌃ droite pour la sélectionner", de: "Tipp: Drücke jetzt Fn, Rechte ⌥, Rechte ⌘ oder Rechte ⌃ zum Auswählen", it: "Consiglio: premi ora Fn, ⌥ destra, ⌘ destra o ⌃ destra sulla tastiera per selezionarlo")
-        case .guidePromptShortcutTitle:
-            return LocalizedEntry("Dedicated Prompt Mode shortcut (optional)", zh: "专用提示词模式按键（可选）", es: "Atajo para Modo Prompt (opcional)", fr: "Raccourci Mode Prompt (optionnel)", de: "Prompt-Modus-Taste (optional)", it: "Scorciatoia dedicata per Prompt Mode (opzionale)")
-        case .guidePromptShortcutSubtitle:
-            return LocalizedEntry(
-                "Use a second modifier key to dictate structured prompts straight into ChatGPT, Codex, Cursor, or Xcode.",
-                zh: "设置第二个按键，将口述想法直接整理成清晰提示词并粘贴到 AI 或编程工具。",
-                es: "Usa una segunda tecla para dictar prompts estructurados directo a ChatGPT, Cursor o Xcode.",
-                fr: "Une seconde touche pour dicter des prompts structurés directement vers l'IA ou le code.",
-                de: "Zweite Taste für strukturierte Prompts direkt in KI- und Entwickler-Apps.",
-                it: "Usa un secondo tasto per dettare prompt strutturati direttamente in ChatGPT, Antigravity, Cursor o Xcode."
-            )
         case .guideHardwareTitle:
             return LocalizedEntry("Microphone & floating HUD", zh: "麦克风与悬浮胶囊", es: "Micrófono y cápsula flotante", fr: "Mikrofon & HUD flottant", de: "Mikrofon & HUD", it: "Microfono e HUD")
         case .guideIntelligenceTitle:
@@ -1731,8 +1699,6 @@ public enum FlowLocalization: Sendable {
             return LocalizedEntry("Self-Correction Cleanup", zh: "口误纠错与润色", es: "Limpieza inteligente", fr: "Nettoyage intelligent", de: "Intelligente Bereinigung", it: "Rifinitura intelligente")
         case .guideShowMeModeCommand:
             return LocalizedEntry("Voice Command", zh: "语音编辑指令", es: "Comando de voz", fr: "Commande vocale", de: "Sprachbefehl", it: "Comandi vocali")
-        case .guideShowMeModePrompt:
-            return LocalizedEntry("Prompt Mode", zh: "提示词模式", es: "Modo Prompt", fr: "Mode Prompt", de: "Prompt-Modus", it: "Prompt Mode")
         case .guideShowMeModeMeetings:
             return LocalizedEntry("Meetings & Drop", zh: "会议与音频导入", es: "Reuniones y archivos", fr: "Réunions et fichiers", de: "Meetings & Audio-Drop", it: "Riunioni e file")
         case .guideBeforeLabel:
@@ -1860,15 +1826,6 @@ public extension FlowHotkey {
         case .rightControl: key = .hotkeyRightControl
         }
         return FlowLocalization.string(key, language: language)
-    }
-}
-
-public extension FlowOptionalHotkey {
-    func localizedLabel(in language: FlowAppLanguage = FlowLocalization.current) -> String {
-        guard let hotkey else {
-            return FlowLocalization.string(.promptHotkeyNone, language: language)
-        }
-        return hotkey.localizedLabel(in: language)
     }
 }
 

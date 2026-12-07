@@ -25,12 +25,11 @@ Hold **Fn** (or **Right Option / Right Command / Right Control**) in any app, sp
 
 - **Apple Intelligence Offline Cleanup (`FoundationModels`, macOS 26+)**: Fixes false starts and mid-sentence self-corrections, respects your punctuation and custom glossary, and adapts formatting automatically for coding/AI tools, mail, and chat without inventing facts or drifting from your wording.
 - **Voice Command Mode**: Select text in any app, hold your dictation key, and speak an instruction (such as *"Make this concise and formal"* or *"Translate to Italian"*) to rewrite the selection in place on Apple Silicon.
-- **Prompt Mode & Secondary Hotkey**: Bind a dedicated modifier key (e.g. **Right Option**) for structured AI prompts into ChatGPT, Codex, Antigravity, Cursor, or Xcode, with optional trailing *"send"* / *"invia"* voice submit.
 - **Screen Context Grounding & Self-Learning Dictionary**: Safely reads active window titles, filenames, code symbols, and visible names on screen (skipping API keys and secure fields) to reduce ASR typos, and learns from your manual post-paste edits in **Vocabulary -> Suggestions**.
 - **Offline Meeting Recorder & Audio File Drop**: Record microphone plus optional **ScreenCaptureKit** system audio (no virtual audio drivers required), or drop `.m4a`, `.wav`, `.mp3`, `.mp4` voice notes onto the menu bar icon or **Flow Hub -> Meetings & Files** for speaker diarization, AI summaries, and Markdown export.
 - **Interactive Post-Paste HUD Pill**: Hover or click **Undo**, **Raw**, **Polish**, or **Copy** directly from the floating confirmation pill without stealing app focus, with native macOS 26 Liquid Glass styling.
 - **Canary 1B v2, English NeMo ITN & Neural Audio Enhancements**: Optional CoreML **Canary 1B v2** encoder-decoder model (`canary-1b-v2`), English inverse text normalization (`smart_itn`), opt-in `LocalVQE` neural noise suppression, and acoustic CTC vocabulary boosting.
-- **Guided Interactive Onboarding & What's New**: Interactive 5-step first-run tour (including live keyboard keycap binding for primary and Prompt hotkeys), What's New changelog popup for upgrades, **Apple Shortcuts** (`AppIntents`), upgraded **`FlowCLI`** (`status`, `last`, `dictate`, `transcribe`, `version`), and 1-click SHA-256-verified DMG updates.
+- **Guided Interactive Onboarding & What's New**: Interactive 5-step first-run tour (including live keyboard keycap binding for your dictation hotkey), What's New changelog popup for upgrades, **Apple Shortcuts** (`AppIntents`), upgraded **`FlowCLI`** (`status`, `last`, `dictate`, `transcribe`, `version`), and 1-click SHA-256-verified DMG updates.
 
 ## Install in 10 seconds
 
@@ -50,7 +49,7 @@ Verifies the SHA-256 checksum, installs `/Applications/FlowSwift.app`, clears ma
 
 ### Option 3: Direct DMG Download
 
-Download **`Flow-3.0.3-arm64.dmg`** from [GitHub Releases](https://github.com/korisame/Flow/releases/latest), drag `FlowSwift.app` into `Applications`, and clear macOS quarantine once (this open-source release is ad-hoc signed without a paid Apple Developer ID certificate):
+Download **`Flow-3.0.4-arm64.dmg`** from [GitHub Releases](https://github.com/korisame/Flow/releases/latest), drag `FlowSwift.app` into `Applications`, and clear macOS quarantine once (this open-source release is ad-hoc signed without a paid Apple Developer ID certificate):
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/FlowSwift.app
@@ -68,12 +67,12 @@ On first launch, Flow matches your macOS language (**English, 简体中文, Espa
       <td align="center" width="50%">
         <img src="docs/assets/whats-new.png" alt="Flow 3.0 What's New and Interactive Guide" width="380" />
         <br />
-        <sub><strong>Interactive Guide & What's New</strong>: live before/after examples across Cleanup, Voice Command, Prompt Mode, and Meetings in all 6 languages</sub>
+        <sub><strong>Interactive Guide & What's New</strong>: live before/after examples across Cleanup, Voice Command, and Meetings in all 6 languages</sub>
       </td>
       <td align="center" width="50%">
         <img src="docs/assets/setup-shortcuts.png" alt="First-Run Keycap Setup and Hardware Picker" width="380" />
         <br />
-        <sub><strong>Guided Shortcut & Hardware Setup</strong>: press any modifier key live on your keyboard to bind dictation or dedicated Prompt Mode triggers</sub>
+        <sub><strong>Guided Shortcut & Hardware Setup</strong>: press any modifier key live on your keyboard to bind your dictation hotkey</sub>
       </td>
     </tr>
     <tr>
@@ -130,7 +129,7 @@ No Python or terminal setup needed. Flow downloads CoreML models natively from H
 | **Price & license** | Free & open source (MIT) | \$10 to \$20 / month subscriptions |
 | **Privacy** | 100% on-device audio, AI cleanup & summaries | Audio and screen text sent to remote servers |
 | **Native stack** | Pure SwiftUI + CoreML / ANE + Apple `FoundationModels` | Electron wrappers / heavy webviews |
-| **Voice Commands & Meetings** | Built-in inline rewrite, Prompt Mode, call recording & drop | Separate add-ons or paywalled tiers |
+| **Voice Commands & Meetings** | Built-in inline rewrite, call recording & drop | Separate add-ons or paywalled tiers |
 | **Automation** | `FlowCLI` + Apple Shortcuts App Intents + Unix IPC | Limited or proprietary APIs |
 
 ### Everyday dictation & automation polish
@@ -162,17 +161,20 @@ To build a public ad-hoc signed `.dmg` with `SHA256SUMS.txt`:
 
 Advanced users running external MLX Whisper workers can see [local speech profiles](docs/local-speech-profiles.md) and [RECOVERY.md](RECOVERY.md).
 
-## Validation Summary (`3.0.3`)
+## Validation Summary (`3.0.4`)
 
 - Compiles all four targets (`FlowCore`, `FlowCLI`, `FlowApp`, `FlowCoreTests`) cleanly under `.swiftLanguageMode(.v6)` with `FluidAudio 0.18.5` in both debug and release builds, with `plutil -lint` verified on `Info.plist` and all 6 `.lproj/InfoPlist.strings` bundles.
-- `swift test -j 2`: **123 Swift unit tests passed**, 0 failures (`1` env-gated integration test `TranscriberLifecycleIntegrationTests` skipped unless `FLOW_ASR_QA_AUDIO` is provided; `124` total executed).
+- `swift test -j 2`: **120 Swift unit tests passed**, 0 failures (`1` env-gated integration test `TranscriberLifecycleIntegrationTests` skipped unless `FLOW_ASR_QA_AUDIO` is provided; `121` total executed).
 - Python unit tests: **28 tests passed** in the local MLX speech runtime (`test_whisper_runtime.py`, `test_whisper_transcription.py`, `test_punctuation_worker.py`; stock Python without optional MLX/`mlx_audio`/soundfile deps skips optional integration cases cleanly).
 - Note: UI screenshots above and animated `demo.gif` were rendered directly from Flow's SwiftUI views with sample data; physical microphone capture and foreground Accessibility paste are exercised in interactive desktop sessions.
 
 ---
 
 <details>
-<summary><strong>Release History (v3.0.3 to v2.5.2)</strong></summary>
+<summary><strong>Release History (v3.0.4 to v2.5.2)</strong></summary>
+
+### 3.0.4
+- Removed Prompt Mode completely (`FlowDictationMode.prompt`, secondary hotkey interception, `prompt_hotkey` and `prompt_voice_send` preferences, UI pickers/tabs/badges, and localization strings) so all modifier keys other than your chosen dictation hotkey remain free and standard dictation uses faithful Apple Intelligence cleanup everywhere.
 
 ### 3.0.3
 - Restricted Apple Intelligence Prompt Mode strictly to explicit triggers (`mode == .prompt` / dedicated Prompt key) so standard `Fn` dictation in coding and AI apps stays faithful instead of auto-paraphrasing context or inverting verbs.

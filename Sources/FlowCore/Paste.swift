@@ -450,10 +450,6 @@ public final class Paster: @unchecked Sendable {
         postKey(6, flags: .maskCommand)  // Cmd+Z
     }
 
-    public func sendReturn() {
-        postKey(36, flags: [])  // kVK_Return
-    }
-
     public func sendBackspaces(_ n: Int) {
         guard n > 0 else { return }
         for _ in 0..<n {
