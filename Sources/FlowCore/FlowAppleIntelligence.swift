@@ -130,6 +130,43 @@ public enum AppleIntelligenceGuards: Sendable {
         "or rather", "correction",
     ]
 
+    private static let cleanGateStrayCaps: Set<String> = [
+        "Per", "Che", "Con", "Del", "Della", "Degli", "Delle", "Nel", "Nella",
+        "Sul", "Sulla", "Tra", "Fra", "Una", "Uno", "Gli", "Non",
+        "The", "And", "For", "With", "From", "That", "This", "Into", "Because", "Where", "When",
+    ]
+
+    /// Fast heuristic gate to avoid paying ~1-3s of on-device LLM latency on short,
+    /// already clean, well-punctuated utterances where semantic editing adds zero value.
+    public static func needsSemanticCleanup(
+        _ text: String,
+        contextTerms: [String] = [],
+        isBurstContinuation: Bool = false
+    ) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if !contextTerms.isEmpty || isBurstContinuation { return true }
+        if trimmed.count >= 90 || trimmed.contains("...") || trimmed.contains("://") { return true }
+
+        let words = trimmed.split(whereSeparator: { $0.isWhitespace })
+        if words.count >= 16 { return true }
+
+        let low = trimmed.lowercased()
+        if selfCorrectionCues.contains(where: { low.contains($0) }) { return true }
+        if let first = trimmed.first, first.isLetter, first.isLowercase { return true }
+        if let last = trimmed.last, !".!?\u{2026}:".contains(last) { return true }
+
+        var prevNorm = ""
+        for (idx, token) in words.enumerated() {
+            let bare = String(token.trimmingCharacters(in: .punctuationCharacters))
+            let norm = bare.lowercased()
+            if !norm.isEmpty && norm == prevNorm { return true }
+            prevNorm = norm
+            if idx > 0 && cleanGateStrayCaps.contains(bare) { return true }
+        }
+        return false
+    }
+
     public static func sanitizeOutput(
         _ raw: String,
         original: String,

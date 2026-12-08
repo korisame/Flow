@@ -400,4 +400,20 @@ final class FlowV3FeaturesTests: XCTestCase {
             "Fai tre cose:\n\n1. Primo passo\n2. Secondo passo"
         )
     }
+
+    func testSmartCleanupGatingSkipsCleanShortUtterancesAndKeepsTrueCandidates() {
+        XCTAssertFalse(AppleIntelligenceGuards.needsSemanticCleanup("Puoi trascriverlo?"))
+        XCTAssertFalse(AppleIntelligenceGuards.needsSemanticCleanup("A me sembra che ancora non ci siamo."))
+        XCTAssertFalse(AppleIntelligenceGuards.needsSemanticCleanup("Quindi qual è lo stato attuale delle cose?"))
+        XCTAssertFalse(AppleIntelligenceGuards.needsSemanticCleanup("Mi correggi questo messaggio?"))
+
+        XCTAssertTrue(AppleIntelligenceGuards.needsSemanticCleanup("puoi trascriverlo?"))
+        XCTAssertTrue(AppleIntelligenceGuards.needsSemanticCleanup("Puoi trascriverlo"))
+        XCTAssertTrue(AppleIntelligenceGuards.needsSemanticCleanup("Sposta alle 14 anzi no alle 15."))
+        XCTAssertTrue(AppleIntelligenceGuards.needsSemanticCleanup("Ciao, ci vediamo... aspetta."))
+        XCTAssertTrue(AppleIntelligenceGuards.needsSemanticCleanup("Vado Per un lavoro."))
+        XCTAssertTrue(AppleIntelligenceGuards.needsSemanticCleanup("Puoi trascriverlo?", contextTerms: ["Flow"]))
+        XCTAssertTrue(AppleIntelligenceGuards.needsSemanticCleanup("Puoi trascriverlo?", isBurstContinuation: true))
+        XCTAssertTrue(AppleIntelligenceGuards.needsSemanticCleanup(String(repeating: "parola ", count: 16) + "fine."))
+    }
 }

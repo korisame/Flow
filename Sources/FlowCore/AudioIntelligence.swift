@@ -76,10 +76,16 @@ public actor FlowAcousticVocabBooster {
                 }
                 let customTerms = cleanedTerms.map { CustomVocabularyTerm(text: $0) }
                 let context = CustomVocabularyContext(terms: customTerms, minTermLength: 3)
+                let rescorerConfig = VocabularyRescorer.Config(
+                    spotterRescueMinSimilarity: 0.60,
+                    spotterRescueMultiWordMinSimilarity: 0.65,
+                    confidentWordBiasGate: true
+                )
                 let created = try await VocabularyBoostingSession(
                     vocabulary: context,
                     ctcModels: models,
-                    thresholds: VocabularyBoostingSession.Thresholds(cbw: 0, minSimilarity: 0.7)
+                    config: rescorerConfig,
+                    thresholds: VocabularyBoostingSession.Thresholds(cbw: nil, minSimilarity: 0.65)
                 )
                 cachedSession = created
                 cachedKey = key

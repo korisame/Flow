@@ -34,29 +34,59 @@ enum FlowTextSelection {
         let logicalCurrent = trimmed
         let normDraft = draft.replacingOccurrences(of: "\u{00A0}", with: " ")
         let normCurrent = logicalCurrent.replacingOccurrences(of: "\u{00A0}", with: " ")
-        guard normCurrent.hasSuffix(normDraft) else {
+        if normCurrent.hasSuffix(normDraft) {
+            let prefix = String(logicalCurrent.dropLast(normDraft.count))
+            guard let caret else { return .unavailable }
+            guard caret.length == 0 else { return .caretMoved }
+            let logicalEnd = logicalCurrent.utf16.count
+            if caret.location == logicalEnd {
+                return .matched(
+                    prefix: prefix,
+                    logicalEndUTF16: logicalEnd,
+                    trailingSuffix: trailingSuffix,
+                    caretBeforeTrailingSuffix: true
+                )
+            }
+            if !trailingSuffix.isEmpty && caret.location == current.utf16.count {
+                return .matched(
+                    prefix: prefix,
+                    logicalEndUTF16: logicalEnd,
+                    trailingSuffix: trailingSuffix,
+                    caretBeforeTrailingSuffix: false
+                )
+            }
+            return .caretMoved
+        }
+
+        // Support mid-document insertion where existing text trails after the caret.
+        let fullNorm = current.replacingOccurrences(of: "\u{00A0}", with: " ")
+        guard let caret else {
+            return fullNorm.contains(normDraft) ? .unavailable : .textChanged
+        }
+        guard caret.location >= 0,
+              caret.location <= current.utf16.count,
+              let utf16Split = current.utf16.index(
+                  current.utf16.startIndex,
+                  offsetBy: caret.location,
+                  limitedBy: current.utf16.endIndex
+              ),
+              let splitIdx = String.Index(utf16Split, within: current) else {
             return .textChanged
         }
-        let prefix = String(logicalCurrent.dropLast(normDraft.count))
-        guard let caret else { return .unavailable }
+        let beforeCaret = String(current[..<splitIdx])
+        let afterCaret = String(current[splitIdx...])
+        let normBeforeCaret = beforeCaret.replacingOccurrences(of: "\u{00A0}", with: " ")
+        guard normBeforeCaret.hasSuffix(normDraft) else {
+            let normAfterCaret = afterCaret.replacingOccurrences(of: "\u{00A0}", with: " ")
+            return normAfterCaret.contains(normDraft) ? .caretMoved : .textChanged
+        }
         guard caret.length == 0 else { return .caretMoved }
-        let logicalEnd = logicalCurrent.utf16.count
-        if caret.location == logicalEnd {
-            return .matched(
-                prefix: prefix,
-                logicalEndUTF16: logicalEnd,
-                trailingSuffix: trailingSuffix,
-                caretBeforeTrailingSuffix: true
-            )
-        }
-        if !trailingSuffix.isEmpty && caret.location == current.utf16.count {
-            return .matched(
-                prefix: prefix,
-                logicalEndUTF16: logicalEnd,
-                trailingSuffix: trailingSuffix,
-                caretBeforeTrailingSuffix: false
-            )
-        }
-        return .caretMoved
+        let prefix = String(beforeCaret.dropLast(normDraft.count))
+        return .matched(
+            prefix: prefix,
+            logicalEndUTF16: caret.location,
+            trailingSuffix: afterCaret,
+            caretBeforeTrailingSuffix: true
+        )
     }
 }

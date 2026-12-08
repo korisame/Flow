@@ -73,6 +73,21 @@ final class RecorderVoiceActivityTests: XCTestCase {
         XCTAssertTrue(voiceActivity(in: trimmed).hasVoice)
     }
 
+    func testGentleQuietAudioNormalizationLiftsFaintSpeechWithoutTouchingNormalOrSilentAudio() {
+        let normal = samples(amplitude: 0.05, milliseconds: 500)
+        XCTAssertEqual(normalizeQuietAudio(normal), normal)
+
+        let silence = samples(amplitude: 0.0002, milliseconds: 500)
+        XCTAssertEqual(normalizeQuietAudio(silence), silence)
+
+        var faint = samples(amplitude: 0.002, milliseconds: 500)
+        faint[120] = 0.08 // spike ensures peak limiter prevents clipping
+        let boosted = normalizeQuietAudio(faint)
+        XCTAssertNotEqual(boosted, faint)
+        XCTAssertLessThanOrEqual(boosted.map(abs).max() ?? 0, 0.98)
+        XCTAssertGreaterThan(boosted[1000], faint[1000] * 5.0)
+    }
+
     private func samples(amplitude: Float, milliseconds: Int) -> [Float] {
         Array(repeating: amplitude,
               count: FlowAudio.sampleRate * milliseconds / 1_000)

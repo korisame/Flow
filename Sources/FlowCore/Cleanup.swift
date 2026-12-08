@@ -52,13 +52,21 @@ public final class AICleanup: @unchecked Sendable {
         _ input: String,
         mode: FlowDictationMode = .normal,
         language: String? = nil,
+        contextTerms: [String] = [],
+        isBurstContinuation: Bool = false,
         force: Bool = false
     ) -> Bool {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.utf8.count <= 16_000 else { return false }
         if !isEnabled() { return false }
         if backend == "apple" {
-            return appleLLM != nil && FlowAppleIntelligence.isAvailable
+            guard appleLLM != nil && FlowAppleIntelligence.isAvailable else { return false }
+            if force || mode == .command { return true }
+            return AppleIntelligenceGuards.needsSemanticCleanup(
+                text,
+                contextTerms: contextTerms,
+                isBurstContinuation: isBurstContinuation
+            )
         }
         guard let llm else { return false }
         if llm is LocalCleanupModel {
@@ -96,10 +104,18 @@ public final class AICleanup: @unchecked Sendable {
         language: String? = nil,
         contextTerms: [String] = [],
         smartAppModes: Bool = true,
+        isBurstContinuation: Bool = false,
         force: Bool = false
     ) async -> String {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard wouldRunModel(text, mode: mode, language: language, force: force) else {
+        guard wouldRunModel(
+            text,
+            mode: mode,
+            language: language,
+            contextTerms: contextTerms,
+            isBurstContinuation: isBurstContinuation,
+            force: force
+        ) else {
             return text
         }
         let appMode = smartAppModes

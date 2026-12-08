@@ -120,6 +120,7 @@ final class DictionaryCorrectionTests: XCTestCase {
     func testSafeNonWordASRAliasesFixItalianRealErrors() {
         XCTAssertEqual(fix("quando arriva l'addevito del mese"), "quando arriva l'addebito del mese")
         XCTAssertEqual(fix("verifica permessi z dl"), "verifica permessi ZTL")
+        XCTAssertEqual(fix("progetto Blacciarini finito"), "progetto Braccialini finito")
     }
 }
 

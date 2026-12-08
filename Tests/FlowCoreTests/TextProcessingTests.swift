@@ -149,4 +149,37 @@ final class TextProcessingTests: XCTestCase {
             XCTAssertEqual(count, 1, trigger)
         }
     }
+
+    func testTwoWordStuttersExpandedFunctionStuttersAndStrayMidCaps() {
+        XCTAssertEqual(
+            processText("I want you to do to do a deep study", verbalCommands: true, removeFillers: true),
+            "I want you to do a deep study"
+        )
+        XCTAssertEqual(
+            processText("I don't I don't care about that", verbalCommands: true, removeFillers: true),
+            "I don't care about that"
+        )
+        XCTAssertEqual(
+            processText("dobbiamo avere avere pazienza", verbalCommands: true, removeFillers: true),
+            "dobbiamo avere pazienza"
+        )
+        XCTAssertEqual(
+            processText("perché era Per un lavoro che devo fare Con calma", verbalCommands: true, removeFillers: true),
+            "perché era per un lavoro che devo fare con calma"
+        )
+
+        // Emphatic repeats, sentence-initial caps, and CamelCase/TitleCase bounds stay untouched.
+        XCTAssertEqual(
+            processText("Puoi fare molto molto molto meglio.", verbalCommands: true, removeFillers: true),
+            "Puoi fare molto molto molto meglio."
+        )
+        XCTAssertEqual(
+            processText("We had had enough. Per questo aspetto.", verbalCommands: true, removeFillers: true),
+            "We had had enough. Per questo aspetto."
+        )
+        XCTAssertEqual(
+            processText("Beauty And The Beast e iPad With Pencil", verbalCommands: true, removeFillers: true),
+            "Beauty And The Beast e iPad With Pencil"
+        )
+    }
 }

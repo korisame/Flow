@@ -1,3 +1,4 @@
+import Accelerate
 import AudioToolbox
 import AVFoundation
 import CoreAudio
@@ -553,6 +554,55 @@ func audioTail(from chunks: [[Float]], maxSamples: Int) -> [Float] {
         if remaining == 0 { break }
     }
     return tail.reversed().flatMap { $0 }
+}
+
+/// Adaptive gentle gain normalization for unusually quiet speech captures.
+/// Leaves normal-level recordings bit-for-bit untouched while lifting faint speech
+/// (e.g. distant mic or low gain) without clipping peaks or amplifying silence.
+public func normalizeQuietAudio(_ audio: [Float]) -> [Float] {
+    guard !audio.isEmpty else { return audio }
+    let win = max(1, Int(Double(FlowAudio.sampleRate) * Double(FlowAudio.vadWindowMs) / 1000.0))
+    var voicedRMSValues: [Float] = []
+    voicedRMSValues.reserveCapacity((audio.count + win - 1) / win)
+
+    var peak: Float = 0
+    audio.withUnsafeBufferPointer { buf in
+        guard let base = buf.baseAddress else { return }
+        vDSP_maxmgv(base, 1, &peak, vDSP_Length(buf.count))
+        var offset = 0
+        while offset < buf.count {
+            let count = min(win, buf.count - offset)
+            var rms: Float = 0
+            vDSP_rmsqv(base + offset, 1, &rms, vDSP_Length(count))
+            if rms >= 0.0008 {
+                voicedRMSValues.append(rms)
+            }
+            offset += count
+        }
+    }
+
+    guard peak > 1e-6, voicedRMSValues.count >= 2 else { return audio }
+    voicedRMSValues.sort()
+    let p85Idx = min(voicedRMSValues.count - 1, Int(Double(voicedRMSValues.count - 1) * 0.85))
+    let voicedRMS = voicedRMSValues[p85Idx]
+    guard voicedRMS >= 0.0008, voicedRMS < 0.025 else { return audio }
+
+    let targetGain = 0.065 / voicedRMS
+    let safeGain = min(12.0, min(targetGain, 0.90 / peak))
+    guard safeGain > 1.05 else { return audio }
+
+    var scaled = [Float](repeating: 0, count: audio.count)
+    var gain = safeGain
+    var lowLimit: Float = -0.98
+    var highLimit: Float = 0.98
+    audio.withUnsafeBufferPointer { src in
+        scaled.withUnsafeMutableBufferPointer { dst in
+            guard let sBase = src.baseAddress, let dBase = dst.baseAddress else { return }
+            vDSP_vsmul(sBase, 1, &gain, dBase, 1, vDSP_Length(audio.count))
+            vDSP_vclip(dBase, 1, &lowLimit, &highLimit, dBase, 1, vDSP_Length(audio.count))
+        }
+    }
+    return scaled
 }
 
 /// Adaptive trailing-silence trim that strips low-level room noise tails after sustained speech.

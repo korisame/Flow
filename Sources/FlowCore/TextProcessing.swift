@@ -73,8 +73,15 @@ private enum FlowTextRegex {
         options: [.caseInsensitive]
     )
     static let functionWordStutter = try! NSRegularExpression(
-        pattern: "\\b(in|di|a|da|il|la|le|lo|gli|un|una|che|e|per|con|the|a|an|to|of|on|is|and|de|el|en|les|une|der|die|das|und)\\s+\\1\\b",
+        pattern: "\\b(in|di|a|da|il|la|le|lo|gli|un|una|che|e|per|con|avere|essere|fare|io|tu|noi|non|ma|se|su|tra|fra|the|a|an|to|of|on|is|and|you|we|i|it|that|this|for|with|do|be|have|can|will|de|el|en|les|une|der|die|das|und)\\s+\\1\\b",
         options: [.caseInsensitive]
+    )
+    static let twoWordStutter = try! NSRegularExpression(
+        pattern: "\\b([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ']*\\s+[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ']*)\\s+\\1\\b",
+        options: [.caseInsensitive]
+    )
+    static let midSentenceStrayCap = try! NSRegularExpression(
+        pattern: "\\b([\(lowerUnicode)][\(lowerUnicode)']*) ([A-Z][\(lowerUnicode)]{2,10})\\b"
     )
 }
 
@@ -137,9 +144,10 @@ private func fuzzySingleWord(_ low: String, canon: [String: String],
     for (key, _) in canon {
         guard canonNWords[key] == 1, key.count >= 5, key.first == first else { continue }
         let allowExtended = key.count >= 8 && low.count >= 6 && low.prefix(2) == key.prefix(2)
-        let maxLenDelta = allowExtended ? 2 : 1
+        let allowLongProperNoun = key.count >= 9 && low.count >= 8 && key.first == low.first
+        let maxLenDelta = (allowExtended || allowLongProperNoun) ? 2 : 1
         guard abs(key.count - low.count) <= maxLenDelta else { continue }
-        let maxd = (key.count >= 12 || allowExtended) ? 2 : 1
+        let maxd = (key.count >= 12 || allowExtended || allowLongProperNoun) ? 2 : 1
         let d = editDistance(low, key, maxd: maxd)
         if d <= maxd && d < bestD { bestKey = key; bestD = d; ambiguous = false }
         else if d <= maxd && d == bestD { ambiguous = true }
@@ -363,7 +371,34 @@ func regexReplace(_ s: String, re: NSRegularExpression,
     return result
 }
 
-/// Collapse aborted false-start restarts (e.g. "fammi un pd fammi un html" -> "fammi un html")
+private let STRAY_MID_CAPS: Set<String> = [
+    "Per", "Che", "Con", "Del", "Della", "Degli", "Delle", "Nel", "Nella",
+    "Sul", "Sulla", "Tra", "Fra", "Una", "Uno", "Gli", "Non",
+    "The", "And", "For", "With", "From", "That", "This", "Into", "Because", "Where", "When",
+]
+
+/// Lowercases unambiguous TitleCase IT/EN function words mis-capitalized mid-sentence
+/// immediately after an all-lowercase preceding word.
+public func normalizeMidSentenceStrayCaps(_ input: String) -> String {
+    guard !input.isEmpty else { return input }
+    var out = input
+    for _ in 0..<3 {
+        let next = regexReplace(out, re: FlowTextRegex.midSentenceStrayCap) { match, ns in
+            let prev = ns.substring(with: match.range(at: 1))
+            let word = ns.substring(with: match.range(at: 2))
+            guard STRAY_MID_CAPS.contains(word) else {
+                return ns.substring(with: match.range)
+            }
+            return prev + " " + word.lowercased()
+        }
+        if next == out { break }
+        out = next
+    }
+    return out
+}
+
+/// Collapse aborted false-start restarts (e.g. "fammi un pd fammi un html" -> "fammi un html"),
+/// 2-word immediate phrase stutters (e.g. "to do to do" -> "to do"),
 /// and immediate function-word stutters (e.g. "in in poco" -> "in poco").
 public func stripSpeechStutters(_ input: String) -> String {
     guard !input.isEmpty else { return input }
@@ -376,6 +411,18 @@ public func stripSpeechStutters(_ input: String) -> String {
                 return ns.substring(with: match.range)
             }
             return repeated
+        }
+        if next == out { break }
+        out = next
+    }
+    for _ in 0..<4 {
+        let next = regexReplace(out, re: FlowTextRegex.twoWordStutter) { match, ns in
+            let phrase = ns.substring(with: match.range(at: 1))
+            let words = phrase.split(whereSeparator: { $0.isWhitespace })
+            if words.count == 2, words[0].lowercased() == words[1].lowercased() {
+                return ns.substring(with: match.range)
+            }
+            return phrase
         }
         if next == out { break }
         out = next
@@ -453,10 +500,11 @@ public func processText(_ input: String, verbalCommands: Bool, removeFillers: Bo
     text = regexReplace(text, re: FlowTextRegex.spaceAfterOpenParen, with: "$1")
     text = regexReplace(text, re: FlowTextRegex.spaceBeforeCloseParen, with: "$1")
 
-    // 4. Capitalize after sentence-ending punctuation
+    // 4. Capitalize after sentence-ending punctuation and fix stray mid-sentence caps
     text = regexReplace(text, re: FlowTextRegex.capitalizeAfterSentence) { m, ns in
         ns.substring(with: m.range).uppercased()
     }
+    text = normalizeMidSentenceStrayCaps(text)
 
     return text.trimmingCharacters(in: .whitespacesAndNewlines)
 }

@@ -399,9 +399,9 @@ final class DictationPipeline: @unchecked Sendable {
             hooks.onStateChange("load")
         }
 
-        var audioForASR = audio
+        var audioForASR = normalizeQuietAudio(audio)
         if cfg.noiseSuppression, let enhancer = hooks.audioEnhancer(), incremental == nil {
-            audioForASR = await enhancer.enhance(audio, enabled: true)
+            audioForASR = await enhancer.enhance(audioForASR, enabled: true)
         }
 
         var raw = ""
@@ -704,10 +704,17 @@ final class DictationPipeline: @unchecked Sendable {
         let priorInField = continuing ? (burstLock.withLock { $0?.textInField } ?? "") : ""
         let cleanupInput = priorInField.isEmpty ? text : priorInField + " " + text
 
+        let hasBurstPrior = !priorInField.isEmpty
         let instantPaste = pasteOutput
             && cfg.bool("instant_paste", default: true)
             && ai.prefersTwoPhasePaste
-            && ai.wouldRunModel(cleanupInput, mode: context.mode, language: language)
+            && ai.wouldRunModel(
+                cleanupInput,
+                mode: context.mode,
+                language: language,
+                contextTerms: ephemeral,
+                isBurstContinuation: hasBurstPrior
+            )
         var draftPasted: String? = nil
         var draftResult: PasteResult? = nil
         if instantPaste {
@@ -719,7 +726,13 @@ final class DictationPipeline: @unchecked Sendable {
         var aiUsed = 0
         var aiKept = 0
         var cleaned = cleanupInput
-        if ai.wouldRunModel(cleanupInput, mode: context.mode, language: language) {
+        if ai.wouldRunModel(
+            cleanupInput,
+            mode: context.mode,
+            language: language,
+            contextTerms: ephemeral,
+            isBurstContinuation: hasBurstPrior
+        ) {
             if showsProgress && (draftPasted != nil || ai.backend == "apple") {
                 hooks.onStateChange("ai")
             }
@@ -731,7 +744,8 @@ final class DictationPipeline: @unchecked Sendable {
                 appName: ctx.appName,
                 language: language,
                 contextTerms: ephemeral,
-                smartAppModes: cfg.smartAppModes
+                smartAppModes: cfg.smartAppModes,
+                isBurstContinuation: hasBurstPrior
             )
             timing["cleanup_s"] = DictationTiming.now - t0
             aiUsed = 1

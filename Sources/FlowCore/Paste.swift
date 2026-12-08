@@ -374,9 +374,8 @@ public final class Paster: @unchecked Sendable {
         return range
     }
 
-    private func restoreCaret(in element: AXUIElement, wasAtEnd: Bool, newLength: Int) {
-        guard wasAtEnd else { return }
-        var range = CFRange(location: newLength, length: 0)
+    private func restoreCaret(in element: AXUIElement, toUTF16Location location: Int) {
+        var range = CFRange(location: max(0, location), length: 0)
         guard let axValue = AXValueCreate(.cfRange, &range) else { return }
         let status = AXUIElementSetAttributeValue(
             element, kAXSelectedTextRangeAttribute as CFString, axValue)
@@ -547,8 +546,7 @@ public final class Paster: @unchecked Sendable {
                 let rewritten = prefix + final + trailingSuffix
                 if AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString,
                                                 rewritten as CFTypeRef) == .success {
-                    restoreCaret(in: element, wasAtEnd: true,
-                                 newLength: (prefix + final).utf16.count)
+                    restoreCaret(in: element, toUTF16Location: (prefix + final).utf16.count)
                     return .replaced
                 }
             }

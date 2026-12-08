@@ -90,4 +90,58 @@ final class TextSelectionTests: XCTestCase {
             .textChanged
         )
     }
+
+    func testMatchMidDocumentDraftSupportsSurrogatesNBSPAndSafetyGuards() {
+        let doc = "Intro 👋 ciao\u{00A0}mondo : coda 👨‍👩‍👧‍👦 fine"
+        let prefixWithDraft = "Intro 👋 ciao\u{00A0}mondo"
+        XCTAssertEqual(
+            FlowTextSelection.matchTrailingDraft(
+                "ciao mondo",
+                in: doc,
+                caret: CFRange(location: prefixWithDraft.utf16.count, length: 0)
+            ),
+            .matched(
+                prefix: "Intro 👋 ",
+                logicalEndUTF16: prefixWithDraft.utf16.count,
+                trailingSuffix: " : coda 👨‍👩‍👧‍👦 fine",
+                caretBeforeTrailingSuffix: true
+            )
+        )
+
+        // Caret moved earlier or non-empty selection mid-document must abort rewrite.
+        XCTAssertEqual(
+            FlowTextSelection.matchTrailingDraft(
+                "ciao mondo",
+                in: doc,
+                caret: CFRange(location: 6, length: 0)
+            ),
+            .caretMoved
+        )
+        XCTAssertEqual(
+            FlowTextSelection.matchTrailingDraft(
+                "ciao mondo",
+                in: doc,
+                caret: CFRange(location: prefixWithDraft.utf16.count, length: 2)
+            ),
+            .caretMoved
+        )
+
+        // Modified draft or out-of-bounds caret must reject cleanly.
+        XCTAssertEqual(
+            FlowTextSelection.matchTrailingDraft(
+                "ciao universo",
+                in: doc,
+                caret: CFRange(location: prefixWithDraft.utf16.count, length: 0)
+            ),
+            .textChanged
+        )
+        XCTAssertEqual(
+            FlowTextSelection.matchTrailingDraft(
+                "ciao mondo",
+                in: doc,
+                caret: nil
+            ),
+            .unavailable
+        )
+    }
 }
