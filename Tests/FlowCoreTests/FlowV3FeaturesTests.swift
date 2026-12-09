@@ -407,6 +407,7 @@ final class FlowV3FeaturesTests: XCTestCase {
         XCTAssertFalse(AppleIntelligenceGuards.needsSemanticCleanup("A me sembra che ancora non ci siamo."))
         XCTAssertFalse(AppleIntelligenceGuards.needsSemanticCleanup("Quindi qual è lo stato attuale delle cose?"))
         XCTAssertFalse(AppleIntelligenceGuards.needsSemanticCleanup("Mi correggi questo messaggio?"))
+        XCTAssertFalse(AppleIntelligenceGuards.needsSemanticCleanup("allora per"))
 
         XCTAssertTrue(AppleIntelligenceGuards.needsSemanticCleanup("puoi trascriverlo?"))
         XCTAssertTrue(AppleIntelligenceGuards.needsSemanticCleanup("Puoi trascriverlo"))
@@ -496,5 +497,39 @@ final class FlowV3FeaturesTests: XCTestCase {
             knownPrimaryWords: lexOOV.primaryOnly
         )
         XCTAssertEqual(hints, ["Korisame"])
+    }
+
+    func testSanitizeOutputDetailedDropReasons() {
+        let refusal = AppleIntelligenceGuards.sanitizeOutputDetailed(
+            "I cannot complete this request.",
+            original: "dimmi tutto",
+            mode: .normal
+        )
+        XCTAssertNil(refusal.text)
+        XCTAssertEqual(refusal.dropReason, "refusal")
+
+        let tooLong = AppleIntelligenceGuards.sanitizeOutputDetailed(
+            String(repeating: "parola ", count: 50),
+            original: "ciao mondo",
+            mode: .normal
+        )
+        XCTAssertNil(tooLong.text)
+        XCTAssertEqual(tooLong.dropReason, "too_long")
+
+        let unrelated = AppleIntelligenceGuards.sanitizeOutputDetailed(
+            "Completely different fabricated sentence here.",
+            original: "Controlla i tassi di cambio di Revolut domani mattina",
+            mode: .normal
+        )
+        XCTAssertNil(unrelated.text)
+        XCTAssertEqual(unrelated.dropReason, "unrelated_rewrite")
+
+        let valid = AppleIntelligenceGuards.sanitizeOutputDetailed(
+            "Controlla i tassi di cambio Revolut domani mattina.",
+            original: "controlla i tassi di cambio di Revolut domani mattina",
+            mode: .normal
+        )
+        XCTAssertEqual(valid.text, "Controlla i tassi di cambio Revolut domani mattina.")
+        XCTAssertNil(valid.dropReason)
     }
 }

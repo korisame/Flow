@@ -791,10 +791,6 @@ final class DictationPipeline: @unchecked Sendable {
 
         if isCancelled(generation: generation, correlationID: correlationID) { return }
 
-        if let savedAudio {
-            do { try hooks.audioRecovery().saveTranscript(finalText, for: savedAudio) }
-            catch { flowLog("[audio-recovery] could not save transcript sidecar") }
-        }
         if let correlationID {
             hooks.onIPCEvent(.init(type: .cleanup, correlationId: correlationID, text: finalText))
         }
@@ -817,6 +813,9 @@ final class DictationPipeline: @unchecked Sendable {
                 // so record the Phase 1 raw draft that actually stayed in the field.
                 pasteResult?.method = "instant(\(outcome.rawValue))"
                 deliveredText = text
+                if aiKept == 1 && deliveredText != finalText {
+                    flowLog("[paste] polish dropped AI edit (chars=\(text.count)->\(finalText.count))")
+                }
             }
             pasteResult?.pasteS = draftResult?.pasteS ?? 0
             pasteResult?.targetPid = draftResult?.targetPid ?? 0
@@ -824,6 +823,11 @@ final class DictationPipeline: @unchecked Sendable {
             pasteResult = paster.paste(prefix + finalText, contextBefore: ctx)
             if pasteResult?.ok != false { stateLock.withLock { $0.firstFragmentPasted = true } }
             textNowInField = priorInField.isEmpty ? finalText : priorInField + " " + finalText
+        }
+
+        if let savedAudio {
+            do { try hooks.audioRecovery().saveTranscript(deliveredText, for: savedAudio) }
+            catch { flowLog("[audio-recovery] could not save transcript sidecar") }
         }
 
         if pasteOutput, pasteResult?.ok != false {

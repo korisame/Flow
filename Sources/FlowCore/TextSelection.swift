@@ -22,12 +22,22 @@ enum FlowTextSelection {
     static func matchTrailingDraft(_ draft: String, in current: String, caret: CFRange?) -> DraftMatch {
         guard !draft.isEmpty else { return .textChanged }
         let allowTrailing = !draft.hasSuffix("\n") && !draft.hasSuffix("\r")
+        let allowTrailingSpace = !draft.hasSuffix(" ") && !draft.hasSuffix("\u{00A0}")
         var trimmed = current
         var strippedChars: [Character] = []
-        if allowTrailing {
-            while strippedChars.count < 2, let last = trimmed.last,
-                  last == "\n" || last == "\r" || last == "\r\n" || last == "\u{200B}" {
+        var newlineCount = 0
+        var spaceCount = 0
+        while let last = trimmed.last {
+            if allowTrailing, newlineCount < 2,
+               last == "\n" || last == "\r" || last == "\r\n" || last == "\u{200B}" {
                 strippedChars.append(trimmed.removeLast())
+                newlineCount += 1
+            } else if allowTrailingSpace, spaceCount < 1,
+                      last == " " || last == "\u{00A0}" {
+                strippedChars.append(trimmed.removeLast())
+                spaceCount += 1
+            } else {
+                break
             }
         }
         let trailingSuffix = String(strippedChars.reversed())

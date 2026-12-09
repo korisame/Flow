@@ -81,7 +81,10 @@ private enum FlowTextRegex {
         options: [.caseInsensitive]
     )
     static let midSentenceStrayCap = try! NSRegularExpression(
-        pattern: "\\b([\(lowerUnicode)][\(lowerUnicode)']*) ([A-Z][\(lowerUnicode)]{2,10})\\b"
+        pattern: "\\b([\(lowerUnicode)][\(lowerUnicode)']*,?) ([A-Z][\(lowerUnicode)]{2,10})\\b"
+    )
+    static let midSentenceStrayShortWord = try! NSRegularExpression(
+        pattern: "\\b([\(lowerUnicode)][\(lowerUnicode)']*,?) (A|An|Un|Il|La|Le|Lo|Di|Da|In|To|Of|Or|Ma|Se)(?= [\(lowerUnicode)]{2,})"
     )
 }
 
@@ -674,17 +677,36 @@ private let STRAY_MID_CAPS: Set<String> = [
     "The", "And", "For", "With", "From", "That", "This", "Into", "Because", "Where", "When",
 ]
 
-/// Lowercases unambiguous TitleCase IT/EN function words mis-capitalized mid-sentence
-/// immediately after an all-lowercase preceding word.
+private let LABEL_NOUNS_BEFORE_A: Set<String> = [
+    "grade", "type", "plan", "option", "vitamin", "model", "size", "class",
+    "part", "section", "letter", "series", "studio", "tier", "group", "team",
+    "side", "list", "point", "version", "phase", "track", "mode", "level",
+    "category", "format", "paper", "battery", "column", "row", "zone", "block",
+    "node", "path", "test", "variant",
+]
+
+/// Lowercases unambiguous TitleCase IT/EN function words and pause-split short articles/prepositions
+/// mis-capitalized mid-sentence immediately after an all-lowercase preceding word.
 public func normalizeMidSentenceStrayCaps(_ input: String) -> String {
     guard !input.isEmpty else { return input }
     var out = input
     for _ in 0..<3 {
-        let next = regexReplace(out, re: FlowTextRegex.midSentenceStrayCap) { match, ns in
+        var next = regexReplace(out, re: FlowTextRegex.midSentenceStrayCap) { match, ns in
             let prev = ns.substring(with: match.range(at: 1))
             let word = ns.substring(with: match.range(at: 2))
             guard STRAY_MID_CAPS.contains(word) else {
                 return ns.substring(with: match.range)
+            }
+            return prev + " " + word.lowercased()
+        }
+        next = regexReplace(next, re: FlowTextRegex.midSentenceStrayShortWord) { match, ns in
+            let prev = ns.substring(with: match.range(at: 1))
+            let word = ns.substring(with: match.range(at: 2))
+            if word == "A" {
+                let prevBare = prev.trimmingCharacters(in: CharacterSet(charactersIn: ",")).lowercased()
+                if LABEL_NOUNS_BEFORE_A.contains(prevBare) {
+                    return ns.substring(with: match.range)
+                }
             }
             return prev + " " + word.lowercased()
         }

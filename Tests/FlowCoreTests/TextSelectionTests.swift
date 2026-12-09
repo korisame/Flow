@@ -53,6 +53,33 @@ final class TextSelectionTests: XCTestCase {
             .matched(prefix: "", logicalEndUTF16: 4, trailingSuffix: "\u{200B}\n", caretBeforeTrailingSuffix: true)
         )
 
+        // Single trailing space added after paste (when draft does not end with space) is tolerated.
+        XCTAssertEqual(
+            FlowTextSelection.matchTrailingDraft(
+                "ciao mondo",
+                in: "ciao mondo ",
+                caret: CFRange(location: 11, length: 0)
+            ),
+            .matched(prefix: "", logicalEndUTF16: 10, trailingSuffix: " ", caretBeforeTrailingSuffix: false)
+        )
+        XCTAssertEqual(
+            FlowTextSelection.matchTrailingDraft(
+                "ciao mondo",
+                in: "ciao mondo ",
+                caret: CFRange(location: 10, length: 0)
+            ),
+            .matched(prefix: "", logicalEndUTF16: 10, trailingSuffix: " ", caretBeforeTrailingSuffix: true)
+        )
+        // Multiple trailing spaces still abort so real edits stay protected.
+        XCTAssertEqual(
+            FlowTextSelection.matchTrailingDraft(
+                "ciao mondo",
+                in: "ciao mondo  ",
+                caret: CFRange(location: 12, length: 0)
+            ),
+            .textChanged
+        )
+
         // NBSP normalized during suffix match while preserving UTF-16 surrogate offsets.
         let emojiWithNBSP = "hi 👋\u{00A0}team\n"
         XCTAssertEqual(

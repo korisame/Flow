@@ -209,5 +209,45 @@ final class DictionaryCorrectionTests: XCTestCase {
             enValid
         )
     }
+
+    @MainActor
+    func testPauseSplitStrayShortCapsAndPontevecchioRoomingRescues() {
+        XCTAssertEqual(
+            normalizeMidSentenceStrayCaps("as you said, A file for the Italian AI tells"),
+            "as you said, a file for the Italian AI tells"
+        )
+        XCTAssertEqual(
+            normalizeMidSentenceStrayCaps("per esempio, Per fare"),
+            "per esempio, per fare"
+        )
+        XCTAssertEqual(
+            normalizeMidSentenceStrayCaps("Grade A quality"),
+            "Grade A quality"
+        )
+        XCTAssertEqual(
+            normalizeMidSentenceStrayCaps("vado a La Spezia"),
+            "vado a La Spezia"
+        )
+        XCTAssertEqual(
+            normalizeMidSentenceStrayCaps("pass to A Team"),
+            "pass to A Team"
+        )
+
+        let hotelDict = terms + ["Graziella Pontevecchio", "Pontevecchio", "rooming list"]
+        let input = "in Gracella Bontevecchio"
+        let lex = FlowLexiconGuard.knownWords(
+            in: FlowLexiconGuard.extractUniqueWords(from: input),
+            primaryLanguage: "en"
+        )
+        XCTAssertEqual(
+            correctDictionaryTerms(
+                input,
+                terms: hotelDict,
+                knownWords: lex.anyLanguage,
+                knownPrimaryWords: lex.primaryOnly
+            ),
+            "in Graziella Pontevecchio"
+        )
+    }
 }
 

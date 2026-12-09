@@ -152,18 +152,28 @@ public enum AppleIntelligenceGuards: Sendable {
         if words.count >= 16 { return true }
 
         let low = trimmed.lowercased()
-        if selfCorrectionCues.contains(where: { low.contains($0) }) { return true }
-        if let first = trimmed.first, first.isLetter, first.isLowercase { return true }
-        if let last = trimmed.last, !".!?\u{2026}:".contains(last) { return true }
+        let hasSelfCorrection = selfCorrectionCues.contains(where: { low.contains($0) })
+        if hasSelfCorrection { return true }
 
         var prevNorm = ""
+        var hasStutter = false
+        var hasStrayCap = false
         for (idx, token) in words.enumerated() {
             let bare = String(token.trimmingCharacters(in: .punctuationCharacters))
             let norm = bare.lowercased()
-            if !norm.isEmpty && norm == prevNorm { return true }
+            if !norm.isEmpty && norm == prevNorm { hasStutter = true }
             prevNorm = norm
-            if idx > 0 && cleanGateStrayCaps.contains(bare) { return true }
+            if idx > 0 && cleanGateStrayCaps.contains(bare) { hasStrayCap = true }
         }
+        if hasStutter || hasStrayCap { return true }
+
+        // Trivial 1-2 word fragments (< 14 chars) with no cues, stutters, or context terms
+        // (e.g. aborted "allora per") waste ~1-2s of Apple AI latency; keep longer 2-word
+        // lowercase/unpunctuated candidates ("puoi trascriverlo?", "Puoi trascriverlo").
+        if words.count <= 2 && trimmed.count < 14 { return false }
+
+        if let first = trimmed.first, first.isLetter, first.isLowercase { return true }
+        if let last = trimmed.last, !".!?\u{2026}:".contains(last) { return true }
         return false
     }
 
@@ -172,8 +182,16 @@ public enum AppleIntelligenceGuards: Sendable {
         original: String,
         mode: FlowDictationMode
     ) -> String? {
+        sanitizeOutputDetailed(raw, original: original, mode: mode).text
+    }
+
+    public static func sanitizeOutputDetailed(
+        _ raw: String,
+        original: String,
+        mode: FlowDictationMode
+    ) -> (text: String?, dropReason: String?) {
         var out = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !out.isEmpty else { return nil }
+        guard !out.isEmpty else { return (nil, "empty") }
 
         // Strip XML tags if the model echoed wrapper or inline prompt delimiters.
         for tag in ["output", "result", "text", "cleaned", "prompt", "context_terms", "transcript", "selected_text", "instruction"] {
@@ -199,7 +217,7 @@ public enum AppleIntelligenceGuards: Sendable {
         out = normalizeDashes(out)
         out = normalizeLineWhitespace(out, preserveIndentation: original.contains("\t") || original.contains("\n  "))
         out = out.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !out.isEmpty else { return nil }
+        guard !out.isEmpty else { return (nil, "empty_after_strip") }
 
         // Strip wrapping markdown fences unless the original already contained fences.
         if !original.contains("```"), out.hasPrefix("```"), out.hasSuffix("```") {
@@ -231,36 +249,36 @@ public enum AppleIntelligenceGuards: Sendable {
             }
         }
 
-        guard !out.isEmpty else { return nil }
+        guard !out.isEmpty else { return (nil, "empty_after_strip") }
 
         let lowOut = out.lowercased()
         if refusalPrefixes.contains(where: { lowOut.hasPrefix($0) }),
            !original.lowercased().hasPrefix("i can"),
            !original.lowercased().hasPrefix("non posso") {
-            return nil
+            return (nil, "refusal")
         }
 
         switch mode {
         case .normal:
             if out.count > max(original.count * 2 + 40, 120) {
-                return nil
+                return (nil, "too_long")
             }
             let lowOrig = original.lowercased()
             let hasSelfCorrection = selfCorrectionCues.contains { lowOrig.contains($0) }
             let minChars = hasSelfCorrection ? 2 : max(1, original.count / 5)
             if out.count < minChars {
-                return nil
+                return (nil, "too_short")
             }
             if !hasSelfCorrection && looksLikeUnrelatedRewrite(original: original, output: out) {
-                return nil
+                return (nil, "unrelated_rewrite")
             }
         case .command:
             if out.count > max(original.count * 6 + 400, 1200) {
-                return nil
+                return (nil, "too_long")
             }
         }
 
-        return out
+        return (out, nil)
     }
 
     private static func normalizeDashes(_ text: String) -> String {
@@ -510,7 +528,16 @@ public final class FlowAppleIntelligence: CleanupLLM, @unchecked Sendable {
         guard let raw = await runModel(instructions: instructions, prompt: prompt, timeout: timeout) else {
             return nil
         }
-        return AppleIntelligenceGuards.sanitizeOutput(raw, original: trimmed, mode: .normal)
+        let sanitized = AppleIntelligenceGuards.sanitizeOutputDetailed(raw, original: trimmed, mode: .normal)
+        if let reason = sanitized.dropReason {
+            flowLog("[apple-ai] dropped (\(reason)) in=\(trimmed.count) raw=\(raw.count)")
+            return nil
+        }
+        guard let text = sanitized.text else { return nil }
+        if text == trimmed {
+            flowLog("[apple-ai] unchanged (chars=\(trimmed.count))")
+        }
+        return text
     }
 
     public func executeCommand(
@@ -587,7 +614,7 @@ public final class FlowAppleIntelligence: CleanupLLM, @unchecked Sendable {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {
             do {
-                return try await withThrowingTaskGroup(of: String?.self) { group in
+                return try await withThrowingTaskGroup(of: (text: String?, timedOut: Bool).self) { group in
                     group.addTask {
                         let session = LanguageModelSession(
                             model: Self.preferredModel(),
@@ -595,16 +622,19 @@ public final class FlowAppleIntelligence: CleanupLLM, @unchecked Sendable {
                         )
                         let options = GenerationOptions(temperature: 0.1)
                         let response = try await session.respond(to: prompt, options: options)
-                        return response.content
+                        return (response.content, false)
                     }
                     group.addTask {
                         let ns = UInt64(max(0.5, timeout) * 1_000_000_000)
                         try await Task.sleep(nanoseconds: ns)
-                        return nil
+                        return (nil, true)
                     }
-                    for try await value in group {
+                    for try await outcome in group {
                         group.cancelAll()
-                        return value
+                        if outcome.timedOut {
+                            flowLog("[apple-ai] timeout after \(String(format: "%.1f", timeout))s")
+                        }
+                        return outcome.text
                     }
                     return nil
                 }
