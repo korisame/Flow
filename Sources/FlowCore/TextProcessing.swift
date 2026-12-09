@@ -134,9 +134,22 @@ private let ABORTED_FRAGMENT_BLOCKLIST: Set<String> = [
     "is", "are", "was", "were", "be", "do", "did", "è", "ha", "ho", "hai", "sono",
 ]
 
-private func fuzzySingleWord(_ low: String, canon: [String: String],
-                             canonNWords: [String: Int]) -> String? {
-    guard low.count >= 5, !FUZZY_BLOCKLIST.contains(low) else { return nil }
+private func fuzzySingleWord(
+    _ low: String,
+    original: String = "",
+    canon: [String: String],
+    canonNWords: [String: Int],
+    knownWords: Set<String> = [],
+    wordConfidences: [String: Float] = [:],
+    lowConfidenceThreshold: Float = 0.80
+) -> String? {
+    guard low.count >= 5,
+          !FUZZY_BLOCKLIST.contains(low),
+          !FlowLexiconGuard.commonWordsITEN.contains(low) else { return nil }
+    let isLowercase = !(original.first?.isUppercase ?? false)
+    if isLowercase && knownWords.contains(low) && (wordConfidences[low] ?? 1.0) >= lowConfidenceThreshold {
+        return nil
+    }
     guard let first = low.first else { return nil }
     var bestKey: String? = nil
     var bestD = 99
@@ -156,42 +169,309 @@ private func fuzzySingleWord(_ low: String, canon: [String: String],
     return canon[bk]
 }
 
+private func charSimilarity(_ a: String, _ b: String) -> Double {
+    let maxLen = max(a.count, b.count)
+    guard maxLen > 0 else { return 1.0 }
+    let dist = editDistance(a, b, maxd: maxLen)
+    return 1.0 - Double(dist) / Double(maxLen)
+}
+
+/// Bilingual IT+EN phonetic key normalizing h/c/k/q/ph/sh/sch/gli/gn and collapsed geminates.
+public func phoneticKeyITEN(_ input: String) -> String {
+    let folded = input.folding(options: [.diacriticInsensitive, .caseInsensitive],
+                               locale: Locale(identifier: "en_US_POSIX"))
+    var s = ""
+    s.reserveCapacity(folded.count)
+    for scalar in folded.unicodeScalars where scalar.value >= 97 && scalar.value <= 122 {
+        s.unicodeScalars.append(scalar)
+    }
+    guard !s.isEmpty else { return "" }
+
+    let digraphs: [(String, String)] = [
+        ("sch", "sc"),
+        ("sh", "s"),
+        ("ch", "k"),
+        ("gh", "g"),
+        ("ph", "f"),
+        ("qu", "k"),
+        ("ck", "k"),
+        ("gli", "li"),
+        ("gn", "ni"),
+        ("gia", "ga"),
+        ("gio", "go"),
+        ("giu", "gu"),
+    ]
+    for (from, to) in digraphs {
+        s = s.replacingOccurrences(of: from, with: to)
+    }
+
+    var mapped = ""
+    mapped.reserveCapacity(s.count)
+    var prevChar: Character? = nil
+    for ch in s {
+        let out: String
+        switch ch {
+        case "h": continue
+        case "k", "q": out = "c"
+        case "w": out = "v"
+        case "j": out = "g"
+        case "y": out = "i"
+        case "x": out = "cs"
+        case "z": out = "s"
+        default: out = String(ch)
+        }
+        for oc in out {
+            if oc != prevChar {
+                mapped.append(oc)
+                prevChar = oc
+            }
+        }
+    }
+    return mapped
+}
+
 /// Fix ASR mis-transcriptions of known technical terms / proper nouns using
-/// the user dictionary and custom aliases.
-public func correctDictionaryTerms(_ text: String, terms: [String], aliases: [String: String] = [:]) -> String {
+/// the user dictionary, custom aliases, lexicon guard, and bilingual IT+EN phonetic matching.
+public func correctDictionaryTerms(
+    _ text: String,
+    terms: [String],
+    aliases: [String: String] = [:],
+    knownWords: Set<String> = [],
+    knownPrimaryWords: Set<String> = [],
+    wordConfidences: [String: Float] = [:],
+    lowConfidenceThreshold: Float = 0.80,
+    enablePhoneticEditDist1: Bool = true
+) -> String {
     if text.isEmpty { return text }
     var canon: [String: String] = [:]
     var canonNWords: [String: Int] = [:]
+    var canonWords: [String: [String]] = [:]
+    var canonPhonetic: [String: String] = [:]
+    var canonicalTermKeys: Set<String> = []
     var maxWords = 1
+    var hasLongSingleTerm = false
     for t0 in terms {
         let t = t0.trimmingCharacters(in: .whitespaces)
         if t.isEmpty { continue }
-        let key = t.lowercased().replacingOccurrences(of: " ", with: "")
+        let words = t.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let key = words.joined().lowercased()
         canon[key] = t
-        canonNWords[key] = t.split(separator: " ").count
-        maxWords = max(maxWords, t.split(separator: " ").count)
+        canonNWords[key] = words.count
+        canonWords[key] = words
+        canonPhonetic[key] = phoneticKeyITEN(key)
+        canonicalTermKeys.insert(key)
+        if words.count == 1 && key.count >= 6 { hasLongSingleTerm = true }
+        maxWords = max(maxWords, words.count)
     }
     for (alias, canonical) in DICT_ALIASES {
-        let k = alias.lowercased().replacingOccurrences(of: " ", with: "")
+        let words = alias.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let k = words.joined().lowercased()
         if canon[k] == nil {
             canon[k] = canonical
-            canonNWords[k] = alias.split(separator: " ").count
+            canonNWords[k] = words.count
+            canonWords[k] = words
+            canonPhonetic[k] = phoneticKeyITEN(k)
         }
-        maxWords = max(maxWords, alias.split(separator: " ").count)
+        maxWords = max(maxWords, words.count)
     }
     for (alias, canonical) in aliases {
         let cleanAlias = alias.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanCanonical = canonical.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanAlias.isEmpty, !cleanCanonical.isEmpty else { continue }
-        let k = cleanAlias.lowercased().replacingOccurrences(of: " ", with: "")
+        let words = cleanAlias.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let k = words.joined().lowercased()
         canon[k] = cleanCanonical
-        canonNWords[k] = cleanAlias.split(separator: " ").count
-        maxWords = max(maxWords, cleanAlias.split(separator: " ").count)
+        canonNWords[k] = words.count
+        canonWords[k] = words
+        canonPhonetic[k] = phoneticKeyITEN(k)
+        maxWords = max(maxWords, words.count)
     }
     if canon.isEmpty { return text }
+    if hasLongSingleTerm { maxWords = max(maxWords, 2) }
     let keys = Array(canon.keys)
 
-    func lookup(_ s: String, fuzzy: Bool = true, nwords: Int = 1, previousWord: String? = nil) -> String? {
+    // Pre-index user-dictionary keys eligible for guarded phonetic matching (exclude short acronyms and DICT_ALIASES).
+    let phoneticSingleKeys = canonicalTermKeys.filter { key in
+        guard canonNWords[key] == 1, let term = canon[key], term.count >= 5 else { return false }
+        return !canonPhonetic[key, default: ""].isEmpty
+    }
+    let phoneticMultiKeys = canonicalTermKeys.filter { (canonNWords[$0] ?? 1) >= 2 }
+
+    func isProtectedCommonOrKnown(_ low: String) -> Bool {
+        if FlowLexiconGuard.commonWordsITEN.contains(low) || FUZZY_BLOCKLIST.contains(low) {
+            return true
+        }
+        if knownWords.contains(low) {
+            let conf = wordConfidences[low] ?? 1.0
+            if conf >= lowConfidenceThreshold || knownPrimaryWords.contains(low) {
+                return true
+            }
+        }
+        return false
+    }
+
+    func lookupPhoneticSingle(_ low: String) -> String? {
+        guard low.count >= 4, !phoneticSingleKeys.isEmpty else { return nil }
+        guard !isProtectedCommonOrKnown(low) else { return nil }
+        let pkLow = phoneticKeyITEN(low)
+        guard pkLow.count >= 4 else { return nil }
+
+        let isOOV = !knownWords.contains(low)
+        var bestKey: String? = nil
+        var bestScore = -1.0
+        var ambiguous = false
+
+        for key in phoneticSingleKeys {
+            guard let pkKey = canonPhonetic[key], !pkKey.isEmpty else { continue }
+            let exactPK = (pkLow == pkKey)
+            let pDist: Int
+            if exactPK {
+                pDist = 0
+            } else if enablePhoneticEditDist1 && isOOV && key.count >= 6 && abs(pkLow.count - pkKey.count) <= 1 {
+                let d = editDistance(pkLow, pkKey, maxd: 1)
+                if d > 1 { continue }
+                pDist = d
+            } else {
+                continue
+            }
+
+            let lenRatio = Double(min(low.count, key.count)) / Double(max(low.count, key.count))
+            guard lenRatio >= 0.72 else { continue }
+            let sim = charSimilarity(low, key)
+            let minSim = pDist == 0 ? 0.55 : 0.62
+            guard sim >= minSim else { continue }
+
+            let score = (pDist == 0 ? 10.0 : 5.0) + sim
+            if abs(score - bestScore) < 1e-6 {
+                ambiguous = true
+            } else if score > bestScore {
+                bestScore = score
+                bestKey = key
+                ambiguous = false
+            }
+        }
+        guard let bk = bestKey, !ambiguous else { return nil }
+        return canon[bk]
+    }
+
+    func lookupSplitPhonetic(_ rawWords: [String]) -> String? {
+        guard rawWords.count == 2 else { return nil }
+        let w0 = rawWords[0].lowercased()
+        let w1 = rawWords[1].lowercased()
+        guard w0.count >= 2, w1.count >= 2 else { return nil }
+        guard canon[w0] == nil, canon[w1] == nil else { return nil }
+        guard !(FlowLexiconGuard.commonWordsITEN.contains(w0) && FlowLexiconGuard.commonWordsITEN.contains(w1)) else {
+            return nil
+        }
+
+        let joined = w0 + w1
+        guard joined.count >= 6, !knownWords.contains(joined) else { return nil }
+        let pkJoined = phoneticKeyITEN(joined)
+        guard pkJoined.count >= 5 else { return nil }
+
+        let hasUncertainPart = (!FlowLexiconGuard.commonWordsITEN.contains(w0) &&
+            (!knownWords.contains(w0) || (wordConfidences[w0] ?? 1.0) < lowConfidenceThreshold))
+            || (!FlowLexiconGuard.commonWordsITEN.contains(w1) &&
+                (!knownWords.contains(w1) || (wordConfidences[w1] ?? 1.0) < lowConfidenceThreshold))
+
+        var bestKey: String? = nil
+        var bestScore = -1.0
+        var ambiguous = false
+
+        for key in phoneticSingleKeys where key.count >= 6 {
+            guard let pkKey = canonPhonetic[key] else { continue }
+            let exactPK = (pkJoined == pkKey)
+            let allowExactLong = exactPK && (key.count >= 8 || (key.count == 6 && charSimilarity(joined, key) >= 0.80))
+            guard hasUncertainPart || allowExactLong else { continue }
+
+            let pDist: Int
+            if exactPK {
+                pDist = 0
+            } else if enablePhoneticEditDist1 && hasUncertainPart && key.count >= 9 && abs(pkJoined.count - pkKey.count) <= 1 {
+                let d = editDistance(pkJoined, pkKey, maxd: 1)
+                if d > 1 { continue }
+                pDist = d
+            } else {
+                continue
+            }
+
+            let sim = charSimilarity(joined, key)
+            let minSim = key.count == 6 ? 0.80 : (pDist == 0 ? 0.65 : 0.72)
+            guard sim >= minSim else { continue }
+
+            let score = (pDist == 0 ? 10.0 : 5.0) + sim
+            if abs(score - bestScore) < 1e-6 {
+                ambiguous = true
+            } else if score > bestScore {
+                bestScore = score
+                bestKey = key
+                ambiguous = false
+            }
+        }
+        guard let bk = bestKey, !ambiguous else { return nil }
+        return canon[bk]
+    }
+
+    func lookupAnchoredMultiWordPhonetic(_ rawWords: [String]) -> String? {
+        let n = rawWords.count
+        guard n >= 2, !phoneticMultiKeys.isEmpty else { return nil }
+        var bestKey: String? = nil
+        var bestScore = -1.0
+        var ambiguous = false
+
+        for key in phoneticMultiKeys {
+            guard canonNWords[key] == n, let termWords = canonWords[key], termWords.count == n else { continue }
+            var hasStrongAnchor = false
+            var diffCount = 0
+            var totalSim = 0.0
+            var valid = true
+
+            for (rawW, termW) in zip(rawWords, termWords) {
+                let wl = rawW.lowercased()
+                let tl = termW.lowercased()
+                if wl == tl {
+                    if tl.count >= 4 || (n == 2 && tl.count >= 3) {
+                        hasStrongAnchor = true
+                    }
+                    totalSim += 1.0
+                    continue
+                }
+                diffCount += 1
+                guard !FlowLexiconGuard.commonWordsITEN.contains(wl), !FUZZY_BLOCKLIST.contains(wl) else {
+                    valid = false; break
+                }
+                let protectedByPrimary = knownPrimaryWords.contains(wl)
+                    && (wordConfidences[wl] ?? 1.0) >= lowConfidenceThreshold
+                guard !protectedByPrimary else {
+                    valid = false; break
+                }
+                let pkW = phoneticKeyITEN(wl)
+                let pkT = phoneticKeyITEN(tl)
+                guard abs(pkW.count - pkT.count) <= 1, editDistance(pkW, pkT, maxd: 1) <= 1 else {
+                    valid = false; break
+                }
+                let sim = max(charSimilarity(wl, tl), charSimilarity(pkW, pkT))
+                guard sim >= 0.65 else {
+                    valid = false; break
+                }
+                totalSim += sim
+            }
+
+            guard valid, hasStrongAnchor, diffCount >= 1 else { continue }
+            let avgSim = totalSim / Double(n)
+            if abs(avgSim - bestScore) < 1e-6 {
+                ambiguous = true
+            } else if avgSim > bestScore {
+                bestScore = avgSim
+                bestKey = key
+                ambiguous = false
+            }
+        }
+        guard let bk = bestKey, !ambiguous else { return nil }
+        return canon[bk]
+    }
+
+    func lookup(_ s: String, rawWords: [String] = [], fuzzy: Bool = true, nwords: Int = 1, previousWord: String? = nil) -> String? {
         let low = s.lowercased()
         if let hit = canon[low] {
             if nwords == 1, !(s.first?.isUppercase ?? false) {
@@ -221,9 +501,24 @@ public func correctDictionaryTerms(_ text: String, terms: [String], aliases: [St
                 else if d <= 2 && d == bestD { ambiguous = true }
             }
             if let bk = bestKey, !ambiguous { return canon[bk] }
+            if let anchored = lookupAnchoredMultiWordPhonetic(rawWords) { return anchored }
+            if let splitHit = lookupSplitPhonetic(rawWords) { return splitHit }
         }
-        if nwords == 1, let hit = fuzzySingleWord(low, canon: canon, canonNWords: canonNWords) {
-            return hit
+        if nwords == 1 {
+            if let hit = fuzzySingleWord(
+                low,
+                original: s,
+                canon: canon,
+                canonNWords: canonNWords,
+                knownWords: knownWords,
+                wordConfidences: wordConfidences,
+                lowConfidenceThreshold: lowConfidenceThreshold
+            ) {
+                return hit
+            }
+            if let pHit = lookupPhoneticSingle(low) {
+                return pHit
+            }
         }
         return nil
     }
@@ -260,8 +555,9 @@ public func correctDictionaryTerms(_ text: String, terms: [String], aliases: [St
             var done = false
             var take = run.count
             while take > 2 {
-                let joined = run[0..<take].map { parts[$0] }.joined()
-                if let hit = lookup(joined) {
+                let rawRun = run[0..<take].map { parts[$0] }
+                let joined = rawRun.joined()
+                if let hit = lookup(joined, rawWords: rawRun) {
                     spans.append((run[0], run[take - 1], hit))
                     j = j + take
                     done = true
@@ -279,8 +575,9 @@ public func correctDictionaryTerms(_ text: String, terms: [String], aliases: [St
         while n > 0 {
             let window = Array(widx[j..<(j + n)])
             guard contiguousWords(window) else { n -= 1; continue }
-            let joined = window.map { parts[$0] }.joined()
-            if let hit = lookup(joined, nwords: n, previousWord: prevWord) {
+            let rawWindow = window.map { parts[$0] }
+            let joined = rawWindow.joined()
+            if let hit = lookup(joined, rawWords: rawWindow, nwords: n, previousWord: prevWord) {
                 spans.append((window[0], window[window.count - 1], hit))
                 j += n
                 matched = true

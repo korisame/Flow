@@ -122,5 +122,92 @@ final class DictionaryCorrectionTests: XCTestCase {
         XCTAssertEqual(fix("verifica permessi z dl"), "verifica permessi ZTL")
         XCTAssertEqual(fix("progetto Blacciarini finito"), "progetto Braccialini finito")
     }
+
+    @MainActor
+    func testRealHistoryFalsePositivePhrasesAreUntouched() {
+        let realDictionary = terms + ["PEC", "Fineco", "eToro", "KYC"]
+        let phrases = [
+            "Poi che altro potremmo preparare per fidanzata per aiutarla a studiare queste cose?",
+            "Se usi l'email aziendale è perché hanno fatto il profilo aziendale di chat per quello.",
+            "Quando hanno passato tutti i check da entrambi gli agenti per correttezza.",
+            "Tutto ciò che la può aiutare nel metodo di studio.",
+            "Scusa, ma non c'era nessun documento della nonna nella cartella KYC?",
+        ]
+        for phrase in phrases {
+            XCTAssertEqual(correctDictionaryTerms(phrase, terms: realDictionary), phrase)
+            let lex = FlowLexiconGuard.knownWords(
+                in: FlowLexiconGuard.extractUniqueWords(from: phrase),
+                primaryLanguage: "it"
+            )
+            XCTAssertEqual(
+                correctDictionaryTerms(
+                    phrase,
+                    terms: realDictionary,
+                    knownWords: lex.anyLanguage,
+                    knownPrimaryWords: lex.primaryOnly
+                ),
+                phrase
+            )
+        }
+    }
+
+    @MainActor
+    func testMultilingualPhoneticAndSplitRescuesAndPrimaryLanguageProtection() {
+        let phoneticDict = terms + ["Korisame", "Gioele", "Antigravity", "Braccialini", "Fineco", "Hugging Face"]
+        let cases: [(input: String, expected: String)] = [
+            ("scrivi a Corisame oggi", "scrivi a Korisame oggi"),
+            ("chiama Joele domani", "chiama Gioele domani"),
+            ("apri anti graviti subito", "apri Antigravity subito"),
+            ("borsa braccia lini nuova", "borsa Braccialini nuova"),
+            ("quando di solito arriva la fine eco", "quando di solito arriva la Fineco"),
+        ]
+        for (input, expected) in cases {
+            let lex = FlowLexiconGuard.knownWords(
+                in: FlowLexiconGuard.extractUniqueWords(from: input),
+                primaryLanguage: "it"
+            )
+            XCTAssertEqual(
+                correctDictionaryTerms(
+                    input,
+                    terms: phoneticDict,
+                    knownWords: lex.anyLanguage,
+                    knownPrimaryWords: lex.primaryOnly
+                ),
+                expected
+            )
+        }
+
+        // Italian primary sentence with English misheard words ("Aging Face") rescues "Hugging Face".
+        let itMixed = "Aging Face è loggato su Safari, quindi puoi fare tutto da solo."
+        let lexIt = FlowLexiconGuard.knownWords(
+            in: FlowLexiconGuard.extractUniqueWords(from: itMixed),
+            primaryLanguage: "it"
+        )
+        XCTAssertEqual(
+            correctDictionaryTerms(
+                itMixed,
+                terms: phoneticDict,
+                knownWords: lexIt.anyLanguage,
+                knownPrimaryWords: lexIt.primaryOnly
+            ),
+            "Hugging Face è loggato su Safari, quindi puoi fare tutto da solo."
+        )
+
+        // English primary sentence with valid English "aging" must NOT be rewritten to "Hugging Face".
+        let enValid = "The aging face looks tired."
+        let lexEn = FlowLexiconGuard.knownWords(
+            in: FlowLexiconGuard.extractUniqueWords(from: enValid),
+            primaryLanguage: "en"
+        )
+        XCTAssertEqual(
+            correctDictionaryTerms(
+                enValid,
+                terms: phoneticDict,
+                knownWords: lexEn.anyLanguage,
+                knownPrimaryWords: lexEn.primaryOnly
+            ),
+            enValid
+        )
+    }
 }
 

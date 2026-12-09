@@ -406,6 +406,7 @@ final class DictationPipeline: @unchecked Sendable {
 
         var raw = ""
         var asrLanguage: String? = nil
+        var wordConfidences: [String: Float] = [:]
 
         do {
             latency.modelWaitStarted = DictationTiming.now
@@ -452,20 +453,33 @@ final class DictationPipeline: @unchecked Sendable {
                                audioS))
             } else {
                 var fullRes = try await transcriber.transcribe(audioForASR, language: nil)
+                let rawASR = fullRes.text
+                flowLog("[transcribe] raw: \(rawASR)")
+                let preLang = fullRes.detectedLanguage ?? FlowLanguage.detect(rawASR)
+
                 if cfg.acousticVocabBoost,
                    let booster = hooks.vocabBooster(),
-                   let timings = fullRes.tokenTimings {
-                    let terms = cfg.userDictionary + (cfg.screenContextGrounding ? context.ephemeralTerms : [])
-                    let rescored = await booster.rescoreIfBeneficial(
-                        text: fullRes.text,
+                   let timings = fullRes.tokenTimings,
+                   FlowLanguage.isConfidentlyEnglish(rawASR, detectedLanguage: preLang) {
+                    let wordConfidences = FlowWordConfidence.extractWordConfidences(from: timings)
+                    let uniqueWords = FlowLexiconGuard.extractUniqueWords(from: rawASR)
+                    let lexicon = await FlowLexiconGuard.knownWords(in: uniqueWords, primaryLanguage: preLang)
+                    let ephemeralAll = cfg.screenContextGrounding ? context.ephemeralTerms : []
+                    let relevantEphemeral = ScreenContextExtractor.relevantTerms(ephemeralAll, for: rawASR)
+                    let terms = cfg.userDictionary + relevantEphemeral
+                    let detail = await booster.rescoreDetailed(
+                        text: rawASR,
                         tokenTimings: timings,
                         audioSamples: audioForASR,
                         terms: terms,
-                        enabled: true
+                        enabled: true,
+                        language: preLang,
+                        wordConfidences: wordConfidences,
+                        knownWords: lexicon.anyLanguage
                     )
-                    if rescored != fullRes.text {
+                    if detail.text != rawASR {
                         fullRes = Transcriber.Result(
-                            text: rescored,
+                            text: detail.text,
                             detectedLanguage: fullRes.detectedLanguage,
                             transcribeS: fullRes.transcribeS,
                             loadS: fullRes.loadS,
@@ -487,6 +501,7 @@ final class DictationPipeline: @unchecked Sendable {
             latency.workerRecognition = result.workerRecognition
             raw = result.text
             asrLanguage = result.detectedLanguage
+            wordConfidences = FlowWordConfidence.extractWordConfidences(from: result.tokenTimings ?? [])
             timing["transcribe_s"] = result.transcribeS
             timing["load_s"] = result.loadS
         } catch {
@@ -509,7 +524,9 @@ final class DictationPipeline: @unchecked Sendable {
         if showsProgress { hooks.onStateChange("proc") }
         if isCancelled(generation: generation, correlationID: correlationID) { return }
 
-        flowLog("[transcribe] raw: \(raw)")
+        if incremental != nil {
+            flowLog("[transcribe] raw: \(raw)")
+        }
         if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             hooks.onNotify(
                 FlowLocalization.string(.emptyTranscriptionTitle),
@@ -563,13 +580,27 @@ final class DictationPipeline: @unchecked Sendable {
             return
         }
 
+        let uniqueWords = FlowLexiconGuard.extractUniqueWords(from: text)
+        let lexicon = await FlowLexiconGuard.knownWords(in: uniqueWords, primaryLanguage: language)
+
         let ephemeralAll = cfg.screenContextGrounding ? context.ephemeralTerms : []
         let ephemeral = ScreenContextExtractor.relevantTerms(ephemeralAll, for: text)
         text = applyContextualDictionary(
             text,
             userTerms: cfg.userDictionary,
             ephemeralTerms: ephemeral,
-            aliases: cfg.userAliases
+            aliases: cfg.userAliases,
+            knownWords: lexicon.anyLanguage,
+            knownPrimaryWords: lexicon.primaryOnly,
+            wordConfidences: wordConfidences
+        )
+        let aiContextTerms = ScreenContextExtractor.dictionaryRescueHints(
+            for: text,
+            userTerms: cfg.userDictionary,
+            ephemeralTerms: ephemeral,
+            knownWords: lexicon.anyLanguage,
+            knownPrimaryWords: lexicon.primaryOnly,
+            wordConfidences: wordConfidences
         )
         if context.mode != .command {
             text = applySmartITN(text, language: language, enabled: cfg.smartITN)
@@ -712,7 +743,7 @@ final class DictationPipeline: @unchecked Sendable {
                 cleanupInput,
                 mode: context.mode,
                 language: language,
-                contextTerms: ephemeral,
+                contextTerms: aiContextTerms,
                 isBurstContinuation: hasBurstPrior
             )
         var draftPasted: String? = nil
@@ -730,7 +761,7 @@ final class DictationPipeline: @unchecked Sendable {
             cleanupInput,
             mode: context.mode,
             language: language,
-            contextTerms: ephemeral,
+            contextTerms: aiContextTerms,
             isBurstContinuation: hasBurstPrior
         ) {
             if showsProgress && (draftPasted != nil || ai.backend == "apple") {
@@ -743,7 +774,7 @@ final class DictationPipeline: @unchecked Sendable {
                 appBundle: ctx.bundleId,
                 appName: ctx.appName,
                 language: language,
-                contextTerms: ephemeral,
+                contextTerms: aiContextTerms,
                 smartAppModes: cfg.smartAppModes,
                 isBurstContinuation: hasBurstPrior
             )
@@ -889,15 +920,26 @@ final class DictationPipeline: @unchecked Sendable {
             for edit in edits {
                 if let saved = store.recordLearnedCorrection(wrong: edit.wrong, right: edit.right, at: nowStamp) {
                     anyUpdated = true
-                    if cfg.autoLearnAutopromote, saved.status == "pending", saved.count >= 3 {
-                        var aliases = cfg.userAliases
-                        let aliasKey = saved.wrong.lowercased()
-                        if aliases[aliasKey] == nil {
-                            aliases[aliasKey] = saved.right
-                            cfg.set("user_aliases", aliases)
+                    if cfg.autoLearnAutopromote, saved.status == "pending", saved.count >= 2 {
+                        let checkWords = FlowLexiconGuard.extractUniqueWords(from: "\(saved.wrong) \(saved.right)")
+                        let known = await FlowLexiconGuard.knownWords(in: checkWords)
+                        if SelfLearningDiff.isSafeToAutoPromote(
+                            wrong: saved.wrong,
+                            right: saved.right,
+                            knownWords: known,
+                            userDictionary: cfg.userDictionary
+                        ) {
+                            var aliases = cfg.userAliases
+                            let aliasKey = saved.wrong.lowercased()
+                            if aliases[aliasKey] == nil {
+                                aliases[aliasKey] = saved.right
+                                cfg.set("user_aliases", aliases)
+                            }
+                            store.setLearnedCorrectionStatus(id: saved.id, status: "promoted")
+                            flowLog("[self-learn] auto-promoted '\(saved.wrong)' -> '\(saved.right)'")
+                        } else {
+                            flowLog("[self-learn] skipped auto-promote (unsafe): '\(saved.wrong)' -> '\(saved.right)'")
                         }
-                        store.setLearnedCorrectionStatus(id: saved.id, status: "promoted")
-                        flowLog("[self-learn] auto-promoted '\(saved.wrong)' -> '\(saved.right)'")
                     }
                 }
             }

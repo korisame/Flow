@@ -296,6 +296,116 @@ public enum ScreenContextExtractor: Sendable {
         return prev[m]
     }
 
+    /// Finds targeted dictionary and screen-context hints ONLY when the transcript contains an OOV
+    /// or low-confidence span (or a non-verbatim screen-context match), keeping clean short utterances fast.
+    public static func dictionaryRescueHints(
+        for transcript: String,
+        userTerms: [String],
+        ephemeralTerms: [String],
+        knownWords: Set<String> = [],
+        knownPrimaryWords: Set<String> = [],
+        wordConfidences: [String: Float] = [:],
+        lowConfidenceThreshold: Float = 0.78,
+        limit: Int = 3
+    ) -> [String] {
+        guard limit > 0, !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        let lowTranscript = transcript.lowercased()
+        let transcriptTokens = normalizedTokens(in: transcript)
+        guard !transcriptTokens.isEmpty else { return [] }
+
+        func isAlreadyVerbatim(_ term: String) -> Bool {
+            let t = term.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty else { return false }
+            let escaped = NSRegularExpression.escapedPattern(for: t)
+            guard let re = try? NSRegularExpression(pattern: "\\b\(escaped)\\b", options: [.caseInsensitive]) else {
+                return lowTranscript.contains(t.lowercased())
+            }
+            return re.firstMatch(in: transcript, range: NSRange(location: 0, length: (transcript as NSString).length)) != nil
+        }
+
+        var hints: [String] = []
+        var seen: Set<String> = []
+
+        func addHint(_ term: String) {
+            let clean = term.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard clean.count >= 4, seen.insert(clean.lowercased()).inserted else { return }
+            guard !isAlreadyVerbatim(clean) else { return }
+            hints.append(clean)
+        }
+
+        // 1. Screen-context terms that match the utterance but are not yet spelled cleanly.
+        for term in relevantTerms(ephemeralTerms, for: transcript, limit: limit) {
+            addHint(term)
+            if hints.count >= limit { return hints }
+        }
+
+        // 2. Phonetic candidates against uncertain (OOV or low-confidence) transcript spans.
+        let knownDictWordSet: Set<String> = Set((userTerms + ephemeralTerms).flatMap { term in
+            let parts = normalizedTokens(in: term)
+            let joined = parts.joined()
+            return parts + (joined.isEmpty ? [] : [joined])
+        })
+        var uncertainSpans: [String] = []
+        for i in 0..<transcriptTokens.count {
+            let tok = transcriptTokens[i]
+            guard tok.count >= 4,
+                  !FlowLexiconGuard.commonWordsITEN.contains(tok),
+                  !knownDictWordSet.contains(tok) else { continue }
+            let isOOV = !knownWords.contains(tok)
+            let isLowConf = (wordConfidences[tok] ?? 1.0) < lowConfidenceThreshold && !knownPrimaryWords.contains(tok)
+            if isOOV || isLowConf {
+                uncertainSpans.append(tok)
+            }
+            if i + 1 < transcriptTokens.count {
+                let next = transcriptTokens[i + 1]
+                guard !knownDictWordSet.contains(next) else { continue }
+                let nextUncertain = !FlowLexiconGuard.commonWordsITEN.contains(next)
+                    && (!knownWords.contains(next) || (wordConfidences[next] ?? 1.0) < lowConfidenceThreshold)
+                if isOOV || isLowConf || nextUncertain {
+                    uncertainSpans.append(tok + next)
+                }
+            }
+        }
+        guard !uncertainSpans.isEmpty else { return hints }
+
+        let allTerms = userTerms + ephemeralTerms
+        var scored: [(term: String, score: Double)] = []
+        var candidateSeen: Set<String> = []
+        for rawTerm in allTerms {
+            let clean = rawTerm.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = clean.lowercased()
+            guard clean.count >= 4, candidateSeen.insert(key).inserted else { continue }
+            guard !seen.contains(key), !isAlreadyVerbatim(clean) else { continue }
+
+            let termJoined = normalizedTokens(in: clean).joined()
+            guard termJoined.count >= 4 else { continue }
+            let pkTerm = phoneticKeyITEN(termJoined)
+            guard pkTerm.count >= 4 else { continue }
+
+            var bestSim = 0.0
+            for span in uncertainSpans {
+                let pkSpan = phoneticKeyITEN(span)
+                guard pkSpan.count >= 4 else { continue }
+                let maxLen = max(pkTerm.count, pkSpan.count)
+                let dist = boundedLevenshtein(pkSpan, pkTerm, maxDistance: 2)
+                guard dist <= 2 else { continue }
+                let sim = 1.0 - Double(dist) / Double(maxLen)
+                if sim >= 0.60 && sim > bestSim {
+                    bestSim = sim
+                }
+            }
+            if bestSim >= 0.60 {
+                scored.append((clean, bestSim))
+            }
+        }
+
+        for item in scored.sorted(by: { $0.score > $1.score }) {
+            addHint(item.term)
+            if hints.count >= limit { break }
+        }
+        return hints
+    }
+
     private static func looksLikeSecretToken(_ value: String) -> Bool {
         let prefixes = ["sk-", "pk_", "rk_", "ghp_", "gho_", "ghu_", "xoxb-", "xoxp-", "AIza"]
         if prefixes.contains(where: { value.hasPrefix($0) }) { return true }
@@ -314,7 +424,12 @@ public func applyContextualDictionary(
     _ text: String,
     userTerms: [String],
     ephemeralTerms: [String],
-    aliases: [String: String]
+    aliases: [String: String],
+    knownWords: Set<String> = [],
+    knownPrimaryWords: Set<String> = [],
+    wordConfidences: [String: Float] = [:],
+    lowConfidenceThreshold: Float = 0.80,
+    enablePhoneticEditDist1: Bool = true
 ) -> String {
     guard !text.isEmpty else { return text }
     var mergedTerms = userTerms
@@ -324,5 +439,14 @@ public func applyContextualDictionary(
         guard !low.isEmpty, seen.insert(low).inserted else { continue }
         mergedTerms.append(term)
     }
-    return correctDictionaryTerms(text, terms: mergedTerms, aliases: aliases)
+    return correctDictionaryTerms(
+        text,
+        terms: mergedTerms,
+        aliases: aliases,
+        knownWords: knownWords,
+        knownPrimaryWords: knownPrimaryWords,
+        wordConfidences: wordConfidences,
+        lowConfidenceThreshold: lowConfidenceThreshold,
+        enablePhoneticEditDist1: enablePhoneticEditDist1
+    )
 }

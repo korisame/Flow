@@ -238,4 +238,58 @@ public enum SelfLearningDiff: Sendable {
         }
         return 1.0 - Double(prev[cb.count]) / Double(maxLen)
     }
+
+    /// Guarded check ensuring only clean, non-destructive user corrections are auto-promoted into `user_aliases`.
+    public static func isSafeToAutoPromote(
+        wrong: String,
+        right: String,
+        knownWords: Set<String> = [],
+        userDictionary: [String] = []
+    ) -> Bool {
+        let wTrim = wrong.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rTrim = right.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !wTrim.isEmpty, !rTrim.isEmpty, wTrim != rTrim else { return false }
+
+        let wLow = wTrim.lowercased()
+        let wrongWords = wTrim.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let rightWords = rTrim.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+
+        // Pure case upgrade (e.g. "beeper" -> "Beeper", "flow" -> "Flow").
+        if wLow == rTrim.lowercased() {
+            guard rTrim.contains(where: \.isUppercase) else { return false }
+            if FlowLexiconGuard.commonWordsITEN.contains(wLow) {
+                return userDictionary.contains(rTrim)
+            }
+            return wTrim.count >= 3 || wrongWords.count > 1
+        }
+
+        if wrongWords.count == 1 && wTrim.count < 3 {
+            return false
+        }
+
+        // Reject accidental cursor-split corruption (e.g. "modelli" -> "mo delli").
+        if wrongWords.count == 1 && rightWords.count >= 2 && !userDictionary.contains(rTrim) {
+            for part in rightWords {
+                let lowPart = part.lowercased()
+                if part.count < 3 || !knownWords.contains(lowPart) {
+                    return false
+                }
+            }
+        }
+
+        // Never allow an ordinary valid Italian/English word to be auto-rewritten by an alias.
+        if wrongWords.count == 1 {
+            if FlowLexiconGuard.commonWordsITEN.contains(wLow) || knownWords.contains(wLow) {
+                return false
+            }
+        } else if wrongWords.allSatisfy({ FlowLexiconGuard.commonWordsITEN.contains($0.lowercased()) || knownWords.contains($0.lowercased()) }) {
+            // Allow known multi-word ASR split only if target is explicitly in userDictionary and one side is clearly non-phrase-like?
+            // Safer: only block when NOT in userDictionary, except pure acronyms/brands won't have all valid common words anyway.
+            if !userDictionary.contains(rTrim) {
+                return false
+            }
+        }
+
+        return isPlausibleCorrection(wrong: wTrim, right: rTrim)
+    }
 }

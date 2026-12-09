@@ -559,7 +559,12 @@ func audioTail(from chunks: [[Float]], maxSamples: Int) -> [Float] {
 /// Adaptive gentle gain normalization for unusually quiet speech captures.
 /// Leaves normal-level recordings bit-for-bit untouched while lifting faint speech
 /// (e.g. distant mic or low gain) without clipping peaks or amplifying silence.
-public func normalizeQuietAudio(_ audio: [Float]) -> [Float] {
+public func normalizeQuietAudio(
+    _ audio: [Float],
+    triggerMaxRMS: Float = 0.012,
+    targetRMS: Float = 0.030,
+    maxGain: Float = 8.0
+) -> [Float] {
     guard !audio.isEmpty else { return audio }
     let win = max(1, Int(Double(FlowAudio.sampleRate) * Double(FlowAudio.vadWindowMs) / 1000.0))
     var voicedRMSValues: [Float] = []
@@ -585,10 +590,10 @@ public func normalizeQuietAudio(_ audio: [Float]) -> [Float] {
     voicedRMSValues.sort()
     let p85Idx = min(voicedRMSValues.count - 1, Int(Double(voicedRMSValues.count - 1) * 0.85))
     let voicedRMS = voicedRMSValues[p85Idx]
-    guard voicedRMS >= 0.0008, voicedRMS < 0.025 else { return audio }
+    guard voicedRMS >= 0.0008, voicedRMS < triggerMaxRMS else { return audio }
 
-    let targetGain = 0.065 / voicedRMS
-    let safeGain = min(12.0, min(targetGain, 0.90 / peak))
+    let targetGain = targetRMS / voicedRMS
+    let safeGain = min(maxGain, min(targetGain, 0.90 / peak))
     guard safeGain > 1.05 else { return audio }
 
     var scaled = [Float](repeating: 0, count: audio.count)

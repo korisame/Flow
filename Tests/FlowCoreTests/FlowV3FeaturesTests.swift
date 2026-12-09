@@ -1,4 +1,5 @@
 import XCTest
+@preconcurrency import FluidAudio
 @testable import FlowCore
 
 final class FlowV3FeaturesTests: XCTestCase {
@@ -415,5 +416,85 @@ final class FlowV3FeaturesTests: XCTestCase {
         XCTAssertTrue(AppleIntelligenceGuards.needsSemanticCleanup("Puoi trascriverlo?", contextTerms: ["Flow"]))
         XCTAssertTrue(AppleIntelligenceGuards.needsSemanticCleanup("Puoi trascriverlo?", isBurstContinuation: true))
         XCTAssertTrue(AppleIntelligenceGuards.needsSemanticCleanup(String(repeating: "parola ", count: 16) + "fine."))
+    }
+
+    func testLanguageEnglishConfidenceGateRejectsItalianSpanishAndMixed() {
+        XCTAssertFalse(FlowLanguage.isConfidentlyEnglish("Poi che altro potremmo preparare per fidanzata?", detectedLanguage: nil))
+        XCTAssertFalse(FlowLanguage.isConfidentlyEnglish("Lo estoy interpretando como yo quiero.", detectedLanguage: "es"))
+        XCTAssertFalse(FlowLanguage.isConfidentlyEnglish("Fai questi due, poi un riassunto, ma fallo in state of the art.", detectedLanguage: nil))
+        XCTAssertTrue(FlowLanguage.isConfidentlyEnglish("Hey, can you validate your findings with Codex?", detectedLanguage: nil))
+        XCTAssertTrue(FlowLanguage.isConfidentlyEnglish("Quilter.", detectedLanguage: nil))
+    }
+
+    func testAcousticBoosterSkipsNonEnglishWithoutLoadingCTC() async {
+        let booster = FlowAcousticVocabBooster()
+        let timings = [
+            TokenTiming(token: "▁Poi", tokenId: 1, startTime: 0.0, endTime: 0.2, confidence: 0.99),
+            TokenTiming(token: "▁che", tokenId: 2, startTime: 0.2, endTime: 0.4, confidence: 0.99),
+        ]
+        let input = "Poi che altro potremmo preparare per fidanzata?"
+        let detail = await booster.rescoreDetailed(
+            text: input,
+            tokenTimings: timings,
+            audioSamples: Array(repeating: 0.01, count: 1600),
+            terms: ["Porsche", "PEC"],
+            enabled: true,
+            language: "it"
+        )
+        XCTAssertEqual(detail.text, input)
+        XCTAssertEqual(detail.skippedReason, "non_english")
+        XCTAssertTrue(detail.applied.isEmpty)
+    }
+
+    @MainActor
+    func testSelfLearningAutoPromoteSafetyGuards() {
+        let words = FlowLexiconGuard.knownWords(in: ["modelli", "mo", "delli", "per", "metodo", "Fuligno", "beeper"])
+        let userDict = ["Foligno", "ZTL", "Beeper", "eToro"]
+        XCTAssertTrue(SelfLearningDiff.isSafeToAutoPromote(wrong: "Fuligno", right: "Foligno", knownWords: words, userDictionary: userDict))
+        XCTAssertTrue(SelfLearningDiff.isSafeToAutoPromote(wrong: "z dl", right: "ZTL", knownWords: words, userDictionary: userDict))
+        XCTAssertTrue(SelfLearningDiff.isSafeToAutoPromote(wrong: "beeper", right: "Beeper", knownWords: words, userDictionary: userDict))
+
+        XCTAssertFalse(SelfLearningDiff.isSafeToAutoPromote(wrong: "modelli", right: "mo delli", knownWords: words, userDictionary: userDict))
+        XCTAssertFalse(SelfLearningDiff.isSafeToAutoPromote(wrong: "per", right: "con", knownWords: words, userDictionary: userDict))
+        XCTAssertFalse(SelfLearningDiff.isSafeToAutoPromote(wrong: "metodo", right: "eToro", knownWords: words, userDictionary: userDict))
+        XCTAssertFalse(SelfLearningDiff.isSafeToAutoPromote(wrong: "a", right: "ha", knownWords: words, userDictionary: userDict))
+    }
+
+    @MainActor
+    func testDictionaryRescueHintsTargetUncertainTokensOnly() {
+        let userTerms = ["Whisper", "Wispr", "Korisame", "Fineco"]
+        let cleanIt = "Poi che altro potremmo preparare per fidanzata?"
+        let lexClean = FlowLexiconGuard.knownWords(in: FlowLexiconGuard.extractUniqueWords(from: cleanIt), primaryLanguage: "it")
+        XCTAssertTrue(
+            ScreenContextExtractor.dictionaryRescueHints(
+                for: cleanIt,
+                userTerms: userTerms,
+                ephemeralTerms: [],
+                knownWords: lexClean.anyLanguage,
+                knownPrimaryWords: lexClean.primaryOnly
+            ).isEmpty
+        )
+
+        let withKnownDictWord = "Ho rimesso Whisper ma non ci siamo."
+        let lexWhisper = FlowLexiconGuard.knownWords(in: FlowLexiconGuard.extractUniqueWords(from: withKnownDictWord), primaryLanguage: "it")
+        let whisperHints = ScreenContextExtractor.dictionaryRescueHints(
+            for: withKnownDictWord,
+            userTerms: userTerms,
+            ephemeralTerms: [],
+            knownWords: lexWhisper.anyLanguage,
+            knownPrimaryWords: lexWhisper.primaryOnly
+        )
+        XCTAssertFalse(whisperHints.contains("Wispr"))
+
+        let withOOV = "Manda tutto a Corisame oggi."
+        let lexOOV = FlowLexiconGuard.knownWords(in: FlowLexiconGuard.extractUniqueWords(from: withOOV), primaryLanguage: "it")
+        let hints = ScreenContextExtractor.dictionaryRescueHints(
+            for: withOOV,
+            userTerms: userTerms,
+            ephemeralTerms: [],
+            knownWords: lexOOV.anyLanguage,
+            knownPrimaryWords: lexOOV.primaryOnly
+        )
+        XCTAssertEqual(hints, ["Korisame"])
     }
 }
