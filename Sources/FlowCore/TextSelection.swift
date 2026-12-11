@@ -99,4 +99,65 @@ enum FlowTextSelection {
             caretBeforeTrailingSuffix: true
         )
     }
+
+    static func extractMatchedDraft(
+        prefix: String,
+        logicalEndUTF16: Int,
+        in current: String
+    ) -> String? {
+        let utf16 = current.utf16
+        let prefixUTF16 = prefix.utf16.count
+        guard logicalEndUTF16 >= prefixUTF16, logicalEndUTF16 <= utf16.count else {
+            return nil
+        }
+        let startIdx = utf16.index(utf16.startIndex, offsetBy: prefixUTF16)
+        let endIdx = utf16.index(utf16.startIndex, offsetBy: logicalEndUTF16)
+        guard let start = String.Index(startIdx, within: current),
+              let end = String.Index(endIdx, within: current),
+              String(current[..<start]) == prefix
+        else {
+            return nil
+        }
+        return String(current[start..<end])
+    }
+
+    /// Computes longest shared Character prefix with identical UTF-16 code units.
+    /// Does not trim shared suffixes so replacing draftTail with finalTail leaves the caret at the end of final.
+    static func suffixDiff(
+        actualDraft: String,
+        final: String
+    ) -> (sharedPrefixUTF16: Int, draftTail: String, finalTail: String) {
+        var dIdx = actualDraft.startIndex
+        var fIdx = final.startIndex
+        var sharedPrefixUTF16 = 0
+
+        while dIdx < actualDraft.endIndex, fIdx < final.endIndex {
+            let dNext = actualDraft.index(after: dIdx)
+            let fNext = final.index(after: fIdx)
+            let dSlice = actualDraft[dIdx..<dNext].utf16
+            let fSlice = final[fIdx..<fNext].utf16
+            guard dSlice.elementsEqual(fSlice) else { break }
+            sharedPrefixUTF16 += dSlice.count
+            dIdx = dNext
+            fIdx = fNext
+        }
+
+        return (
+            sharedPrefixUTF16: sharedPrefixUTF16,
+            draftTail: String(actualDraft[dIdx...]),
+            finalTail: String(final[fIdx...])
+        )
+    }
+
+    static func isCaretAtEndOfTrailingText(
+        _ text: String,
+        in current: String,
+        caret: CFRange?
+    ) -> Bool {
+        guard !text.isEmpty else { return false }
+        if case .matched = matchTrailingDraft(text, in: current, caret: caret) {
+            return true
+        }
+        return false
+    }
 }

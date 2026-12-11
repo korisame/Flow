@@ -103,6 +103,17 @@ struct PasteAccess {
     }
 }
 
+struct ReplaceAccess {
+    var focusedPid: () -> pid_t?
+    var readValue: () -> String?
+    var readSelectedRange: () -> CFRange?
+    var readSelectedText: () -> String?
+    var setSelectedRange: (CFRange) -> Bool
+    var sendBackspaces: (Int) -> Void
+    var postPaste: (pid_t) -> Void
+    var sleep: (TimeInterval) -> Void
+}
+
 /// Paster: pasteboard + synthetic Cmd+V, with clipboard save/restore and
 /// bounded-timeout AX verification.
 public final class Paster: @unchecked Sendable {
@@ -112,6 +123,7 @@ public final class Paster: @unchecked Sendable {
     private var clipboardWrittenChangeCount: Int? = nil
     private let pasteboard: NSPasteboard
     private let access: PasteAccess?
+    private let replaceAccess: ReplaceAccess?
     private var restoreWorkItem: DispatchWorkItem? = nil
     private let restoreQueue = DispatchQueue(label: "flow.paster.restore")
     private let lock = NSLock()
@@ -126,16 +138,25 @@ public final class Paster: @unchecked Sendable {
     public init(pasteboard: NSPasteboard = .general) {
         self.pasteboard = pasteboard
         self.access = nil
+        self.replaceAccess = nil
     }
 
-    init(pasteboard: NSPasteboard, access: PasteAccess) {
+    init(pasteboard: NSPasteboard, access: PasteAccess, replaceAccess: ReplaceAccess? = nil) {
         self.pasteboard = pasteboard
         self.access = access
+        self.replaceAccess = replaceAccess
+    }
+
+    init(pasteboard: NSPasteboard, replaceAccess: ReplaceAccess) {
+        self.pasteboard = pasteboard
+        self.access = nil
+        self.replaceAccess = replaceAccess
     }
 
     private var now: TimeInterval { access?.now() ?? ProcessInfo.processInfo.systemUptime }
     private func wait(_ seconds: TimeInterval) {
-        if let access { access.sleep(seconds) }
+        if let replaceAccess { replaceAccess.sleep(seconds) }
+        else if let access { access.sleep(seconds) }
         else { Thread.sleep(forTimeInterval: seconds) }
     }
     private func isInProcessTarget(_ targetPid: pid_t) -> Bool {
@@ -400,11 +421,25 @@ public final class Paster: @unchecked Sendable {
     }
 
     public func focusedTextEndsWith(_ text: String) -> Bool {
-        guard !text.isEmpty, let element = focusedElement() else { return false }
+        guard !text.isEmpty else { return false }
+        if let replaceAccess {
+            guard replaceAccess.focusedPid() != nil,
+                  let current = replaceAccess.readValue() else { return false }
+            return FlowTextSelection.isCaretAtEndOfTrailingText(
+                text,
+                in: current,
+                caret: replaceAccess.readSelectedRange()
+            )
+        }
+        guard let element = focusedElement() else { return false }
         var valueRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef) == .success,
               let current = valueRef as? String else { return false }
-        return current.hasSuffix(text)
+        return FlowTextSelection.isCaretAtEndOfTrailingText(
+            text,
+            in: current,
+            caret: selectedRange(of: element)
+        )
     }
 
     public func stageOnClipboard(_ text: String) {
@@ -424,7 +459,8 @@ public final class Paster: @unchecked Sendable {
     // MARK: - Key synthesis
 
     private func postKey(_ keyCode: CGKeyCode, flags: CGEventFlags) {
-        guard let src = CGEventSource(stateID: .hidSystemState) else { return }
+        guard let src = CGEventSource(stateID: .privateState)
+            ?? CGEventSource(stateID: .hidSystemState) else { return }
         if let down = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: true) {
             down.flags = flags
             down.post(tap: .cghidEventTap)
@@ -514,22 +550,146 @@ public final class Paster: @unchecked Sendable {
         case unavailable
     }
 
-    public func replaceDraft(_ draft: String, with final: String,
-                             expectedPid: pid_t) -> ReplaceOutcome {
-        if draft == final { return .identical }
-        guard let element = focusedElement() else { return .unavailable }
-        if expectedPid != 0 {
-            var pid: pid_t = 0
-            guard AXUIElementGetPid(element, &pid) == .success, pid == expectedPid else {
-                return .focusChanged
+    private struct ReplaceOps {
+        let readValue: () -> String?
+        let readSelectedRange: () -> CFRange?
+        let readSelectedText: () -> String?
+        let setSelectedRange: (CFRange) -> Bool
+        let sendBackspaces: (Int) -> Void
+        let postPaste: (pid_t) -> Void
+    }
+
+    private func verifySelectedRange(
+        _ expected: CFRange,
+        expectedText: String,
+        ops: ReplaceOps
+    ) -> Bool {
+        guard let actual = ops.readSelectedRange(),
+              actual.location == expected.location,
+              actual.length == expected.length else {
+            return false
+        }
+        if let selectedText = ops.readSelectedText() {
+            let normSelected = selectedText.replacingOccurrences(of: "\r\n", with: "\n")
+            let normExpected = expectedText.replacingOccurrences(of: "\r\n", with: "\n")
+            if normSelected != normExpected {
+                return false
             }
         }
+        return true
+    }
 
-        var valueRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef) == .success,
-              let current = valueRef as? String else { return .unavailable }
+    private func collapseCaret(to utf16Location: Int, ops: ReplaceOps) -> Bool {
+        if let current = ops.readSelectedRange(),
+           current.length == 0,
+           current.location == utf16Location {
+            return true
+        }
+        guard ops.setSelectedRange(CFRange(location: utf16Location, length: 0)),
+              let after = ops.readSelectedRange() else {
+            return false
+        }
+        return after.length == 0 && after.location == utf16Location
+    }
 
-        switch FlowTextSelection.matchTrailingDraft(draft, in: current, caret: selectedRange(of: element)) {
+    private func pasteReplacement(_ text: String, expectedPid: pid_t, ops: ReplaceOps) {
+        saveClipboard()
+        writeClipboard(text)
+        wait(0.06)
+        ops.postPaste(expectedPid)
+        wait(0.12)
+        scheduleRestore()
+    }
+
+    private func recoverCaretIfNeeded(
+        to targetCaretUTF16: Int,
+        diffStartUTF16: Int,
+        finalTail: String,
+        prefix: String,
+        ops: ReplaceOps
+    ) {
+        guard let postCaret = ops.readSelectedRange() else { return }
+        if postCaret.length == 0 && postCaret.location == targetCaretUTF16 {
+            return
+        }
+        guard let postValue = ops.readValue() else { return }
+        let utf16 = postValue.utf16
+        guard targetCaretUTF16 >= diffStartUTF16,
+              targetCaretUTF16 <= utf16.count else {
+            return
+        }
+        let tailStartIdx = utf16.index(utf16.startIndex, offsetBy: diffStartUTF16)
+        let tailEndIdx = utf16.index(utf16.startIndex, offsetBy: targetCaretUTF16)
+        guard let tailStart = String.Index(tailStartIdx, within: postValue),
+              let tailEnd = String.Index(tailEndIdx, within: postValue),
+              String(postValue[..<tailStart]).hasPrefix(prefix),
+              String(postValue[tailStart..<tailEnd]) == finalTail else {
+            return
+        }
+        _ = ops.setSelectedRange(CFRange(location: targetCaretUTF16, length: 0))
+    }
+
+    public func replaceDraft(
+        _ draft: String,
+        with final: String,
+        expectedPid: pid_t,
+        allowBackspaces: Bool = true
+    ) -> ReplaceOutcome {
+        if draft == final { return .identical }
+
+        let ops: ReplaceOps
+        if let replaceAccess {
+            guard let pid = replaceAccess.focusedPid() else { return .unavailable }
+            if expectedPid != 0 && pid != expectedPid { return .focusChanged }
+            ops = ReplaceOps(
+                readValue: replaceAccess.readValue,
+                readSelectedRange: replaceAccess.readSelectedRange,
+                readSelectedText: replaceAccess.readSelectedText,
+                setSelectedRange: replaceAccess.setSelectedRange,
+                sendBackspaces: replaceAccess.sendBackspaces,
+                postPaste: replaceAccess.postPaste
+            )
+        } else {
+            guard let element = focusedElement() else { return .unavailable }
+            if expectedPid != 0 {
+                var pid: pid_t = 0
+                guard AXUIElementGetPid(element, &pid) == .success, pid == expectedPid else {
+                    return .focusChanged
+                }
+            }
+            ops = ReplaceOps(
+                readValue: {
+                    var valueRef: CFTypeRef?
+                    guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef) == .success else {
+                        return nil
+                    }
+                    return valueRef as? String
+                },
+                readSelectedRange: { self.selectedRange(of: element) },
+                readSelectedText: {
+                    var selectedRef: CFTypeRef?
+                    guard AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &selectedRef) == .success else {
+                        return nil
+                    }
+                    return selectedRef as? String
+                },
+                setSelectedRange: { range in
+                    var mutable = range
+                    guard let axValue = AXValueCreate(.cfRange, &mutable) else { return false }
+                    return AXUIElementSetAttributeValue(
+                        element,
+                        kAXSelectedTextRangeAttribute as CFString,
+                        axValue
+                    ) == .success
+                },
+                sendBackspaces: { self.sendBackspaces($0) },
+                postPaste: { self.sendPaste(targetPid: $0) }
+            )
+        }
+
+        guard let current = ops.readValue() else { return .unavailable }
+
+        switch FlowTextSelection.matchTrailingDraft(draft, in: current, caret: ops.readSelectedRange()) {
         case .unavailable:
             return .unavailable
         case .textChanged:
@@ -539,34 +699,114 @@ public final class Paster: @unchecked Sendable {
             return .textChanged
         case .caretMoved:
             return .caretMoved
-        case .matched(let prefix, let logicalEndUTF16, let trailingSuffix, let caretBeforeTrailingSuffix):
-            var settable = DarwinBoolean(false)
-            if AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success,
-               settable.boolValue {
-                let rewritten = prefix + final + trailingSuffix
-                if AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString,
-                                                rewritten as CFTypeRef) == .success {
-                    restoreCaret(in: element, toUTF16Location: (prefix + final).utf16.count)
-                    return .replaced
-                }
+        case .matched(let prefix, let logicalEndUTF16, _, let caretBeforeTrailingSuffix):
+            guard let actualDraft = FlowTextSelection.extractMatchedDraft(
+                prefix: prefix,
+                logicalEndUTF16: logicalEndUTF16,
+                in: current
+            ) else {
+                return .textChanged
             }
 
-            guard caretBeforeTrailingSuffix else { return .caretMoved }
-            guard draft.count <= 300 else { return .tooLongToRetype }
-            guard let caretNow = selectedRange(of: element),
+            let diff = FlowTextSelection.suffixDiff(actualDraft: actualDraft, final: final)
+            let diffStartUTF16 = prefix.utf16.count + diff.sharedPrefixUTF16
+            let diffEndUTF16 = logicalEndUTF16
+            let draftTail = diff.draftTail
+            let finalTail = diff.finalTail
+            let targetCaretUTF16 = diffStartUTF16 + finalTail.utf16.count
+
+            if draftTail.isEmpty && finalTail.isEmpty {
+                return .identical
+            }
+
+            // Path A0: Pure append without deleting existing text.
+            if draftTail.isEmpty {
+                if !caretBeforeTrailingSuffix {
+                    guard collapseCaret(to: logicalEndUTF16, ops: ops) else {
+                        return .caretMoved
+                    }
+                } else {
+                    guard let caretNow = ops.readSelectedRange(),
+                          caretNow.length == 0,
+                          caretNow.location == logicalEndUTF16 else {
+                        return .caretMoved
+                    }
+                }
+                pasteReplacement(finalTail, expectedPid: expectedPid, ops: ops)
+                recoverCaretIfNeeded(
+                    to: targetCaretUTF16,
+                    diffStartUTF16: diffStartUTF16,
+                    finalTail: finalTail,
+                    prefix: prefix,
+                    ops: ops
+                )
+                return .replaced
+            }
+
+            // Path A1: Never overwrite kAXValueAttribute directly because Chromium/Electron
+            // asynchronously resets the caret to 0. Select only [diffStartUTF16, diffEndUTF16)
+            // and verify readback before replacing.
+            let targetRange = CFRange(
+                location: diffStartUTF16,
+                length: diffEndUTF16 - diffStartUTF16
+            )
+            if targetRange.length > 0,
+               ops.setSelectedRange(targetRange),
+               verifySelectedRange(targetRange, expectedText: draftTail, ops: ops) {
+                if finalTail.isEmpty {
+                    guard allowBackspaces else {
+                        _ = collapseCaret(to: logicalEndUTF16, ops: ops)
+                        return .caretMoved
+                    }
+                    ops.sendBackspaces(1)
+                    wait(0.05)
+                } else {
+                    pasteReplacement(finalTail, expectedPid: expectedPid, ops: ops)
+                }
+                recoverCaretIfNeeded(
+                    to: targetCaretUTF16,
+                    diffStartUTF16: diffStartUTF16,
+                    finalTail: finalTail,
+                    prefix: prefix,
+                    ops: ops
+                )
+                return .replaced
+            }
+
+            // Selection unverified: verify or collapse caret at logicalEndUTF16 before Path B.
+            guard collapseCaret(to: logicalEndUTF16, ops: ops) else {
+                return .caretMoved
+            }
+
+            // Path B: Bounded backspaces + paste.
+            guard allowBackspaces else { return .caretMoved }
+            guard draftTail.count <= 300 else { return .tooLongToRetype }
+            guard let caretNow = ops.readSelectedRange(),
                   caretNow.length == 0,
                   caretNow.location == logicalEndUTF16 else {
                 return .caretMoved
             }
 
-            saveClipboard()
-            sendBackspaces(draft.count)
-            Thread.sleep(forTimeInterval: 0.05)
-            writeClipboard(final)
-            Thread.sleep(forTimeInterval: 0.06)
-            sendPaste(targetPid: expectedPid)
-            Thread.sleep(forTimeInterval: 0.12)
-            scheduleRestore()
+            if finalTail.isEmpty {
+                ops.sendBackspaces(draftTail.count)
+                wait(0.05)
+            } else {
+                saveClipboard()
+                ops.sendBackspaces(draftTail.count)
+                wait(0.05)
+                writeClipboard(finalTail)
+                wait(0.06)
+                ops.postPaste(expectedPid)
+                wait(0.12)
+                scheduleRestore()
+            }
+            recoverCaretIfNeeded(
+                to: targetCaretUTF16,
+                diffStartUTF16: diffStartUTF16,
+                finalTail: finalTail,
+                prefix: prefix,
+                ops: ops
+            )
             return .replaced
         }
     }

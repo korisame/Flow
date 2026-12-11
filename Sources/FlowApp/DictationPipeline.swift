@@ -801,7 +801,12 @@ final class DictationPipeline: @unchecked Sendable {
         if let draft = draftPasted, draftResult?.ok != false {
             let oldTail = priorInField.isEmpty ? draft : priorInField + draft
             let targetTail = priorInField.isEmpty ? prefix + finalText : burstText
-            let outcome = paster.replaceDraft(oldTail, with: targetTail, expectedPid: draftResult?.targetPid ?? 0)
+            let outcome = paster.replaceDraft(
+                oldTail,
+                with: targetTail,
+                expectedPid: draftResult?.targetPid ?? 0,
+                allowBackspaces: !hooks.recorder().isRecording
+            )
             if outcome != .identical {
                 flowLog("[paste] polish: \(outcome.rawValue)\(continuing ? " (burst)" : "")")
             }

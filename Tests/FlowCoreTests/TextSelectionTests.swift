@@ -171,4 +171,153 @@ final class TextSelectionTests: XCTestCase {
             .unavailable
         )
     }
+
+    func testExtractMatchedDraftHandlesPrefixSurrogatesAndBounds() {
+        XCTAssertEqual(
+            FlowTextSelection.extractMatchedDraft(
+                prefix: "Testo: ",
+                logicalEndUTF16: 17,
+                in: "Testo: ciao mondo\n"
+            ),
+            "ciao mondo"
+        )
+        XCTAssertEqual(
+            FlowTextSelection.extractMatchedDraft(
+                prefix: "😀 ",
+                logicalEndUTF16: 7,
+                in: "😀 ciao"
+            ),
+            "ciao"
+        )
+        XCTAssertNil(
+            FlowTextSelection.extractMatchedDraft(
+                prefix: "Altro: ",
+                logicalEndUTF16: 17,
+                in: "Testo: ciao mondo"
+            )
+        )
+        XCTAssertNil(
+            FlowTextSelection.extractMatchedDraft(
+                prefix: "",
+                logicalEndUTF16: 1,
+                in: "😀ciao"
+            )
+        )
+        XCTAssertNil(
+            FlowTextSelection.extractMatchedDraft(
+                prefix: "",
+                logicalEndUTF16: 99,
+                in: "ciao"
+            )
+        )
+    }
+
+    func testSuffixDiffSharesSafePrefixOnly() {
+        let midEdit = FlowTextSelection.suffixDiff(
+            actualDraft: "ciao, monro",
+            final: "ciao, mondo!"
+        )
+        XCTAssertEqual(midEdit.sharedPrefixUTF16, 9)
+        XCTAssertEqual(midEdit.draftTail, "ro")
+        XCTAssertEqual(midEdit.finalTail, "do!")
+
+        let append = FlowTextSelection.suffixDiff(
+            actualDraft: "ciao mondo",
+            final: "ciao mondo!"
+        )
+        XCTAssertEqual(append.sharedPrefixUTF16, 10)
+        XCTAssertEqual(append.draftTail, "")
+        XCTAssertEqual(append.finalTail, "!")
+
+        let cap = FlowTextSelection.suffixDiff(
+            actualDraft: "scusa",
+            final: "Scusa"
+        )
+        XCTAssertEqual(cap.sharedPrefixUTF16, 0)
+        XCTAssertEqual(cap.draftTail, "scusa")
+        XCTAssertEqual(cap.finalTail, "Scusa")
+
+        let noSurrogateSplit = FlowTextSelection.suffixDiff(
+            actualDraft: "ciao 😀",
+            final: "ciao 😁"
+        )
+        XCTAssertEqual(noSurrogateSplit.sharedPrefixUTF16, 5)
+        XCTAssertEqual(noSurrogateSplit.draftTail, "😀")
+        XCTAssertEqual(noSurrogateSplit.finalTail, "😁")
+
+        let noGraphemeSplit = FlowTextSelection.suffixDiff(
+            actualDraft: "ciao e\u{0301}",
+            final: "ciao e\u{0302}"
+        )
+        XCTAssertEqual(noGraphemeSplit.sharedPrefixUTF16, 5)
+        XCTAssertEqual(noGraphemeSplit.draftTail, "e\u{0301}")
+        XCTAssertEqual(noGraphemeSplit.finalTail, "e\u{0302}")
+
+        let keepsCommonSuffix = FlowTextSelection.suffixDiff(
+            actualDraft: "abc",
+            final: "axc"
+        )
+        XCTAssertEqual(keepsCommonSuffix.sharedPrefixUTF16, 1)
+        XCTAssertEqual(keepsCommonSuffix.draftTail, "bc")
+        XCTAssertEqual(keepsCommonSuffix.finalTail, "xc")
+    }
+
+    func testIsCaretAtEndOfTrailingTextRequiresTrailingCaret() {
+        XCTAssertTrue(
+            FlowTextSelection.isCaretAtEndOfTrailingText(
+                "Prima frase.",
+                in: "Prima frase.",
+                caret: CFRange(location: 12, length: 0)
+            )
+        )
+        XCTAssertTrue(
+            FlowTextSelection.isCaretAtEndOfTrailingText(
+                "Prima frase.",
+                in: "Prima frase.\n",
+                caret: CFRange(location: 12, length: 0)
+            )
+        )
+        XCTAssertTrue(
+            FlowTextSelection.isCaretAtEndOfTrailingText(
+                "Prima frase.",
+                in: "Altro. Prima frase.",
+                caret: CFRange(location: 19, length: 0)
+            )
+        )
+        XCTAssertFalse(
+            FlowTextSelection.isCaretAtEndOfTrailingText(
+                "Prima frase.",
+                in: "Prima frase.",
+                caret: CFRange(location: 0, length: 0)
+            )
+        )
+        XCTAssertFalse(
+            FlowTextSelection.isCaretAtEndOfTrailingText(
+                "Prima frase.",
+                in: "Prima frase.",
+                caret: CFRange(location: 5, length: 0)
+            )
+        )
+        XCTAssertFalse(
+            FlowTextSelection.isCaretAtEndOfTrailingText(
+                "Prima frase.",
+                in: "Prima frase.",
+                caret: CFRange(location: 0, length: 12)
+            )
+        )
+        XCTAssertFalse(
+            FlowTextSelection.isCaretAtEndOfTrailingText(
+                "Prima frase.",
+                in: "Prima frase.",
+                caret: nil
+            )
+        )
+        XCTAssertFalse(
+            FlowTextSelection.isCaretAtEndOfTrailingText(
+                "",
+                in: "Prima frase.",
+                caret: CFRange(location: 12, length: 0)
+            )
+        )
+    }
 }
