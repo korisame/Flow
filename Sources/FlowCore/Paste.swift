@@ -105,6 +105,7 @@ struct PasteAccess {
 
 struct ReplaceAccess {
     var focusedPid: () -> pid_t?
+    var isSelectedRangeSettable: () -> Bool = { true }
     var readValue: () -> String?
     var readSelectedRange: () -> CFRange?
     var readSelectedText: () -> String?
@@ -551,6 +552,7 @@ public final class Paster: @unchecked Sendable {
     }
 
     private struct ReplaceOps {
+        let isSelectedRangeSettable: () -> Bool
         let readValue: () -> String?
         let readSelectedRange: () -> CFRange?
         let readSelectedText: () -> String?
@@ -562,6 +564,7 @@ public final class Paster: @unchecked Sendable {
     private func verifySelectedRange(
         _ expected: CFRange,
         expectedText: String,
+        expectedValue: String,
         ops: ReplaceOps
     ) -> Bool {
         guard let actual = ops.readSelectedRange(),
@@ -569,9 +572,16 @@ public final class Paster: @unchecked Sendable {
               actual.length == expected.length else {
             return false
         }
+        if let currentNow = ops.readValue(), currentNow != expectedValue {
+            return false
+        }
         if let selectedText = ops.readSelectedText() {
-            let normSelected = selectedText.replacingOccurrences(of: "\r\n", with: "\n")
-            let normExpected = expectedText.replacingOccurrences(of: "\r\n", with: "\n")
+            let normSelected = selectedText
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\u{00A0}", with: " ")
+            let normExpected = expectedText
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\u{00A0}", with: " ")
             if normSelected != normExpected {
                 return false
             }
@@ -579,17 +589,80 @@ public final class Paster: @unchecked Sendable {
         return true
     }
 
-    private func collapseCaret(to utf16Location: Int, ops: ReplaceOps) -> Bool {
-        if let current = ops.readSelectedRange(),
-           current.length == 0,
-           current.location == utf16Location {
+    private func waitForSelectedRange(
+        _ expected: CFRange,
+        expectedText: String,
+        expectedValue: String,
+        ops: ReplaceOps,
+        maxAttempts: Int = 11,
+        stepSeconds: TimeInterval = 0.015
+    ) -> Bool {
+        for attempt in 0..<maxAttempts {
+            if attempt > 0 { wait(stepSeconds) }
+            if verifySelectedRange(
+                expected,
+                expectedText: expectedText,
+                expectedValue: expectedValue,
+                ops: ops
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func moveCaret(
+        to utf16Location: Int,
+        ops: ReplaceOps,
+        maxAttempts: Int = 8,
+        stepSeconds: TimeInterval = 0.015
+    ) -> Bool {
+        let target = CFRange(location: utf16Location, length: 0)
+        guard ops.setSelectedRange(target) else { return false }
+        for attempt in 0..<maxAttempts {
+            if attempt > 0 { wait(stepSeconds) }
+            guard let current = ops.readSelectedRange(),
+                  current.length == 0,
+                  current.location == utf16Location else {
+                continue
+            }
+            if let sel = ops.readSelectedText(), !sel.isEmpty {
+                continue
+            }
             return true
         }
-        guard ops.setSelectedRange(CFRange(location: utf16Location, length: 0)),
-              let after = ops.readSelectedRange() else {
-            return false
+        return false
+    }
+
+    private func cancelSelection(
+        to utf16Location: Int,
+        ops: ReplaceOps,
+        maxAttempts: Int = 8,
+        stepSeconds: TimeInterval = 0.015
+    ) -> Bool {
+        let target = CFRange(location: utf16Location, length: 0)
+        // Always enqueue the collapse request behind any in-flight async SetSelection IPC.
+        _ = ops.setSelectedRange(target)
+        for attempt in 0..<maxAttempts {
+            if attempt > 0 { wait(stepSeconds) }
+            let current = ops.readSelectedRange()
+            if let current, current.length == 0, current.location == utf16Location {
+                if let sel = ops.readSelectedText(), !sel.isEmpty {
+                    if attempt == 3 {
+                        _ = ops.setSelectedRange(target)
+                    }
+                    continue
+                }
+                if attempt == 0 {
+                    continue
+                }
+                return true
+            }
+            if let current, current.length > 0, attempt == 1 || attempt == 4 {
+                _ = ops.setSelectedRange(target)
+            }
         }
-        return after.length == 0 && after.location == utf16Location
+        return false
     }
 
     private func pasteReplacement(_ text: String, expectedPid: pid_t, ops: ReplaceOps) {
@@ -621,12 +694,19 @@ public final class Paster: @unchecked Sendable {
         let tailStartIdx = utf16.index(utf16.startIndex, offsetBy: diffStartUTF16)
         let tailEndIdx = utf16.index(utf16.startIndex, offsetBy: targetCaretUTF16)
         guard let tailStart = String.Index(tailStartIdx, within: postValue),
-              let tailEnd = String.Index(tailEndIdx, within: postValue),
-              String(postValue[..<tailStart]).hasPrefix(prefix),
-              String(postValue[tailStart..<tailEnd]) == finalTail else {
+              let tailEnd = String.Index(tailEndIdx, within: postValue) else {
+            return
+        }
+        let normPrefixSlice = String(postValue[..<tailStart]).replacingOccurrences(of: "\u{00A0}", with: " ")
+        let normExpectedPrefix = prefix.replacingOccurrences(of: "\u{00A0}", with: " ")
+        let normTailSlice = String(postValue[tailStart..<tailEnd]).replacingOccurrences(of: "\u{00A0}", with: " ")
+        let normExpectedTail = finalTail.replacingOccurrences(of: "\u{00A0}", with: " ")
+        guard normPrefixSlice.hasPrefix(normExpectedPrefix),
+              normTailSlice == normExpectedTail else {
             return
         }
         _ = ops.setSelectedRange(CFRange(location: targetCaretUTF16, length: 0))
+        flowLog("[paste] polish recovered caret: \(postCaret.location) -> \(targetCaretUTF16)")
     }
 
     public func replaceDraft(
@@ -642,6 +722,7 @@ public final class Paster: @unchecked Sendable {
             guard let pid = replaceAccess.focusedPid() else { return .unavailable }
             if expectedPid != 0 && pid != expectedPid { return .focusChanged }
             ops = ReplaceOps(
+                isSelectedRangeSettable: replaceAccess.isSelectedRangeSettable,
                 readValue: replaceAccess.readValue,
                 readSelectedRange: replaceAccess.readSelectedRange,
                 readSelectedText: replaceAccess.readSelectedText,
@@ -658,6 +739,14 @@ public final class Paster: @unchecked Sendable {
                 }
             }
             ops = ReplaceOps(
+                isSelectedRangeSettable: {
+                    var settable = DarwinBoolean(false)
+                    return AXUIElementIsAttributeSettable(
+                        element,
+                        kAXSelectedTextRangeAttribute as CFString,
+                        &settable
+                    ) == .success && settable.boolValue
+                },
                 readValue: {
                     var valueRef: CFTypeRef?
                     guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef) == .success else {
@@ -722,7 +811,7 @@ public final class Paster: @unchecked Sendable {
             // Path A0: Pure append without deleting existing text.
             if draftTail.isEmpty {
                 if !caretBeforeTrailingSuffix {
-                    guard collapseCaret(to: logicalEndUTF16, ops: ops) else {
+                    guard moveCaret(to: logicalEndUTF16, ops: ops) else {
                         return .caretMoved
                     }
                 } else {
@@ -743,59 +832,90 @@ public final class Paster: @unchecked Sendable {
                 return .replaced
             }
 
+            // Do not select anything for pure deletion when backspaces are disallowed.
+            if finalTail.isEmpty && !allowBackspaces {
+                return .caretMoved
+            }
+
             // Path A1: Never overwrite kAXValueAttribute directly because Chromium/Electron
-            // asynchronously resets the caret to 0. Select only [diffStartUTF16, diffEndUTF16)
-            // and verify readback before replacing.
+            // asynchronously resets the caret to 0. Stage clipboard first so visible selection
+            // duration is minimal, select [diffStartUTF16, diffEndUTF16), and wait for verified readback.
+            var preStagedClipboard = false
             let targetRange = CFRange(
                 location: diffStartUTF16,
                 length: diffEndUTF16 - diffStartUTF16
             )
-            if targetRange.length > 0,
-               ops.setSelectedRange(targetRange),
-               verifySelectedRange(targetRange, expectedText: draftTail, ops: ops) {
-                if finalTail.isEmpty {
-                    guard allowBackspaces else {
-                        _ = collapseCaret(to: logicalEndUTF16, ops: ops)
-                        return .caretMoved
-                    }
-                    ops.sendBackspaces(1)
+            if targetRange.length > 0 && ops.isSelectedRangeSettable() {
+                if !finalTail.isEmpty {
+                    saveClipboard()
+                    writeClipboard(finalTail)
                     wait(0.05)
-                } else {
-                    pasteReplacement(finalTail, expectedPid: expectedPid, ops: ops)
+                    preStagedClipboard = true
                 }
-                recoverCaretIfNeeded(
-                    to: targetCaretUTF16,
-                    diffStartUTF16: diffStartUTF16,
-                    finalTail: finalTail,
-                    prefix: prefix,
-                    ops: ops
-                )
-                return .replaced
+                if ops.setSelectedRange(targetRange) {
+                    if waitForSelectedRange(
+                        targetRange,
+                        expectedText: draftTail,
+                        expectedValue: current,
+                        ops: ops
+                    ) {
+                        if finalTail.isEmpty {
+                            ops.sendBackspaces(1)
+                            wait(0.05)
+                        } else {
+                            ops.postPaste(expectedPid)
+                            wait(0.12)
+                            scheduleRestore()
+                        }
+                        recoverCaretIfNeeded(
+                            to: targetCaretUTF16,
+                            diffStartUTF16: diffStartUTF16,
+                            finalTail: finalTail,
+                            prefix: prefix,
+                            ops: ops
+                        )
+                        return .replaced
+                    }
+
+                    if preStagedClipboard {
+                        restoreClipboardIfUnchanged()
+                    }
+                    let gotDesc = ops.readSelectedRange().map { "\($0.location)+\($0.length)" } ?? "nil"
+                    let collapsed = cancelSelection(to: logicalEndUTF16, ops: ops)
+                    flowLog("[paste] polish selection unverified: target=\(targetRange.location)+\(targetRange.length) got=\(gotDesc) collapsed=\(collapsed)")
+                    // Never send multi-backspace Path B after SetSelection returned true.
+                    return .caretMoved
+                }
             }
 
-            // Selection unverified: verify or collapse caret at logicalEndUTF16 before Path B.
-            guard collapseCaret(to: logicalEndUTF16, ops: ops) else {
+            // Path B: Only when kAXSelectedTextRangeAttribute is unsettable or setSelectedRange returned false.
+            guard allowBackspaces else {
+                if preStagedClipboard { restoreClipboardIfUnchanged() }
                 return .caretMoved
             }
-
-            // Path B: Bounded backspaces + paste.
-            guard allowBackspaces else { return .caretMoved }
-            guard draftTail.count <= 300 else { return .tooLongToRetype }
-            guard let caretNow = ops.readSelectedRange(),
+            guard draftTail.count <= 300 else {
+                if preStagedClipboard { restoreClipboardIfUnchanged() }
+                return .tooLongToRetype
+            }
+            guard caretBeforeTrailingSuffix,
+                  let caretNow = ops.readSelectedRange(),
                   caretNow.length == 0,
-                  caretNow.location == logicalEndUTF16 else {
+                  caretNow.location == logicalEndUTF16,
+                  (ops.readSelectedText() ?? "").isEmpty else {
+                if preStagedClipboard { restoreClipboardIfUnchanged() }
                 return .caretMoved
             }
 
-            if finalTail.isEmpty {
-                ops.sendBackspaces(draftTail.count)
-                wait(0.05)
-            } else {
-                saveClipboard()
-                ops.sendBackspaces(draftTail.count)
-                wait(0.05)
-                writeClipboard(finalTail)
-                wait(0.06)
+            ops.sendBackspaces(draftTail.count)
+            wait(0.05)
+            if !finalTail.isEmpty {
+                if !preStagedClipboard {
+                    saveClipboard()
+                    writeClipboard(finalTail)
+                    wait(0.06)
+                } else {
+                    wait(0.02)
+                }
                 ops.postPaste(expectedPid)
                 wait(0.12)
                 scheduleRestore()
