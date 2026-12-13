@@ -259,15 +259,25 @@ public enum ScreenContextExtractor: Sendable {
         }
 
         // Bounded edit-distance match for minor ASR spelling drift (e.g. "Elena Gezzi" -> "Elena Ghezzi").
-        let maxDist = squashed.count <= 5 ? 1 : (squashed.count <= 9 ? 2 : 3)
+        guard squashed.count >= 5 else { return false }
+        let maxDist = squashed.count <= 7 ? 1 : (squashed.count <= 11 ? 2 : 3)
         for win in windows {
             if abs(win.count - squashed.count) > maxDist { continue }
-            if squashed.count <= 5 && win.first != squashed.first { continue }
+            if squashed.count <= 7 && win.first != squashed.first { continue }
             if boundedLevenshtein(squashed, win, maxDistance: maxDist) <= maxDist {
                 return true
             }
         }
         return false
+    }
+
+    private static func consonantSkeleton(_ phonetic: String) -> String {
+        String(phonetic.unicodeScalars.filter {
+            switch $0.value {
+            case 97, 101, 105, 111, 117: return false // a, e, i, o, u
+            default: return true
+            }
+        })
     }
 
     private static func boundedLevenshtein(_ a: String, _ b: String, maxDistance: Int) -> Int {
@@ -381,20 +391,43 @@ public enum ScreenContextExtractor: Sendable {
             guard termJoined.count >= 4 else { continue }
             let pkTerm = phoneticKeyITEN(termJoined)
             guard pkTerm.count >= 4 else { continue }
+            let consTerm = consonantSkeleton(pkTerm)
 
             var bestSim = 0.0
             for span in uncertainSpans {
                 let pkSpan = phoneticKeyITEN(span)
                 guard pkSpan.count >= 4 else { continue }
                 let maxLen = max(pkTerm.count, pkSpan.count)
-                let dist = boundedLevenshtein(pkSpan, pkTerm, maxDistance: 2)
-                guard dist <= 2 else { continue }
+                let minLen = min(pkTerm.count, pkSpan.count)
+                guard Double(minLen) / Double(maxLen) >= 0.75 else { continue }
+
+                let distLimit = maxLen <= 5 ? 1 : 2
+                let dist = boundedLevenshtein(pkSpan, pkTerm, maxDistance: distLimit)
+                guard dist <= distLimit else { continue }
+
                 let sim = 1.0 - Double(dist) / Double(maxLen)
-                if sim >= 0.60 && sim > bestSim {
+                let consSpan = consonantSkeleton(pkSpan)
+                let consDist = boundedLevenshtein(consSpan, consTerm, maxDistance: 2)
+
+                let matches: Bool
+                if maxLen <= 5 {
+                    matches = dist <= 1
+                        && sim >= 0.75
+                        && (dist == 0 || consDist == 0 || (consDist <= 1 && pkSpan.first == pkTerm.first))
+                } else if maxLen <= 7 {
+                    matches = dist == 0
+                        || (dist == 1 && sim >= 0.80 && consDist <= 1)
+                        || (dist == 2 && sim >= 0.66 && consDist == 0 && consTerm.count >= 3)
+                } else {
+                    matches = dist <= 2 && sim >= 0.75 && consDist <= 1
+                }
+                guard matches else { continue }
+
+                if sim > bestSim {
                     bestSim = sim
                 }
             }
-            if bestSim >= 0.60 {
+            if bestSim > 0.0 {
                 scored.append((clean, bestSim))
             }
         }

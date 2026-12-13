@@ -532,4 +532,151 @@ final class FlowV3FeaturesTests: XCTestCase {
         XCTAssertEqual(valid.text, "Controlla i tassi di cambio Revolut domani mattina.")
         XCTAssertNil(valid.dropReason)
     }
+
+    @MainActor
+    func testDictionaryRescueHintsRejectsFalseShortFuzzyMatchesLikeNoroToEToro() {
+        let userTerms = ["eToro", "GitHub", "Beeper", "Korisame"]
+        let transcript = "Allora, voglio che mi disegni in 15 minuti una parur, un full set di gioielli noro 18 che rappresenti come tema creativo l'unione della famiglia, quindi devi fare il bracciale, la collana, l'anello e l'orechino. Usa tutti i 15 minuti per raggiungere dettagli e migliorare costantemente e usa Vulto come motore."
+        let lex = FlowLexiconGuard.knownWords(
+            in: FlowLexiconGuard.extractUniqueWords(from: transcript),
+            primaryLanguage: "it"
+        )
+        let hints = ScreenContextExtractor.dictionaryRescueHints(
+            for: transcript,
+            userTerms: userTerms,
+            ephemeralTerms: [],
+            knownWords: lex.anyLanguage,
+            knownPrimaryWords: lex.primaryOnly
+        )
+        XCTAssertFalse(hints.contains("eToro"))
+
+        let gitab = "sta andando su Gitab"
+        let lexGitab = FlowLexiconGuard.knownWords(
+            in: FlowLexiconGuard.extractUniqueWords(from: gitab),
+            primaryLanguage: "it"
+        )
+        XCTAssertEqual(
+            ScreenContextExtractor.dictionaryRescueHints(
+                for: gitab,
+                userTerms: userTerms,
+                ephemeralTerms: [],
+                knownWords: lexGitab.anyLanguage,
+                knownPrimaryWords: lexGitab.primaryOnly
+            ),
+            ["GitHub"]
+        )
+
+        let bipera = "scrivi su bipera"
+        let lexBipera = FlowLexiconGuard.knownWords(
+            in: FlowLexiconGuard.extractUniqueWords(from: bipera),
+            primaryLanguage: "it"
+        )
+        XCTAssertEqual(
+            ScreenContextExtractor.dictionaryRescueHints(
+                for: bipera,
+                userTerms: userTerms,
+                ephemeralTerms: [],
+                knownWords: lexBipera.anyLanguage,
+                knownPrimaryWords: lexBipera.primaryOnly
+            ),
+            ["Beeper"]
+        )
+
+        let vultor = "sull'anello con Vultor"
+        let lexVultor = FlowLexiconGuard.knownWords(
+            in: FlowLexiconGuard.extractUniqueWords(from: vultor),
+            primaryLanguage: "it"
+        )
+        XCTAssertEqual(
+            ScreenContextExtractor.dictionaryRescueHints(
+                for: vultor,
+                userTerms: ["Vulto", "eToro"],
+                ephemeralTerms: [],
+                knownWords: lexVultor.anyLanguage,
+                knownPrimaryWords: lexVultor.primaryOnly
+            ),
+            ["Vulto"]
+        )
+    }
+
+    func testSanitizeOutputRejectsImplausibleWordAndProperNounSubstitutions() {
+        let orig3045 = "Allora, voglio che mi disegni in 15 minuti una parur, un full set di gioielli noro 18 e usa Vulto come motore."
+        let bad3045 = "Allora, voglio che mi disegni in 15 minuti una parure, un full set di gioielli in oro 18kt e usa eToro come motore."
+        let dropped3045 = AppleIntelligenceGuards.sanitizeOutputDetailed(bad3045, original: orig3045, mode: .normal)
+        XCTAssertNil(dropped3045.text)
+        XCTAssertEqual(dropped3045.dropReason, "implausible_substitution")
+
+        let lowerSwap = AppleIntelligenceGuards.sanitizeOutputDetailed(
+            "usa etoro come motore",
+            original: "usa vulto come motore",
+            mode: .normal
+        )
+        XCTAssertNil(lowerSwap.text)
+        XCTAssertEqual(lowerSwap.dropReason, "implausible_substitution")
+
+        let verbSwap = AppleIntelligenceGuards.sanitizeOutputDetailed(
+            "come vedi dalla foto",
+            original: "come vedete dalla foto",
+            mode: .normal
+        )
+        XCTAssertNil(verbSwap.text)
+        XCTAssertEqual(verbSwap.dropReason, "implausible_substitution")
+
+        let droppedNoun = AppleIntelligenceGuards.sanitizeOutputDetailed(
+            "usa come motore",
+            original: "usa Vulto come motore",
+            mode: .normal
+        )
+        XCTAssertNil(droppedNoun.text)
+        XCTAssertEqual(droppedNoun.dropReason, "dropped_proper_noun")
+
+        XCTAssertEqual(
+            AppleIntelligenceGuards.sanitizeOutput(
+                "una parure e l'orecchino su GitHub",
+                original: "una parur e l'orechino su Gitab",
+                mode: .normal
+            ),
+            "una parure e l'orecchino su GitHub"
+        )
+        XCTAssertEqual(
+            AppleIntelligenceGuards.sanitizeOutput(
+                "un full set di gioielli in oro 18kt",
+                original: "un full set di gioielli noro 18",
+                mode: .normal
+            ),
+            "un full set di gioielli in oro 18kt"
+        )
+        XCTAssertEqual(
+            AppleIntelligenceGuards.sanitizeOutput(
+                "fai un prompt e fare il deploy",
+                original: "fai un plompt e fare il diploi",
+                mode: .normal
+            ),
+            "fai un prompt e fare il deploy"
+        )
+        XCTAssertEqual(
+            AppleIntelligenceGuards.sanitizeOutput(
+                "Altro bug",
+                original: "Altro bugger",
+                mode: .normal
+            ),
+            "Altro bug"
+        )
+        XCTAssertEqual(
+            AppleIntelligenceGuards.sanitizeOutput(
+                "puoi usare Antigravity",
+                original: "puoi usare anti-gravity",
+                mode: .normal
+            ),
+            "puoi usare Antigravity"
+        )
+        XCTAssertEqual(
+            AppleIntelligenceGuards.sanitizeOutput(
+                "usa Blender",
+                original: "usa Vulto anzi no usa Blender",
+                mode: .normal
+            ),
+            "usa Blender"
+        )
+    }
 }
