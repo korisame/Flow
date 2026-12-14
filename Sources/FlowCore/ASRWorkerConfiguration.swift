@@ -24,7 +24,7 @@ public struct ASRWorkerConfiguration: @unchecked Sendable {
               let id = data["selection_id"] as? String, !id.isEmpty,
               let binary = data["executable"] as? String, binary.hasPrefix("/"),
               let kind = data["worker_kind"] as? String,
-              kind == "mlx-whisper",
+              kind == "mlx-whisper" || kind == "mlx-cohere-v2",
               let parameters = data["engine_config"] as? [String: Any],
               let modelPath = parameters["model_path"] as? String, modelPath.hasPrefix("/") else {
             throw ASRWorkerError.invalidProfile
@@ -37,6 +37,10 @@ public struct ASRWorkerConfiguration: @unchecked Sendable {
         self.idleUnloadSeconds = min(900, max(1, data["idle_unload_seconds"] as? Double ?? 30))
         self.startupTimeout = min(180, max(1, data["startup_timeout_seconds"] as? Double ?? 150))
         self.requestTimeout = min(300, max(1, data["request_timeout_seconds"] as? Double ?? 180))
+    }
+
+    public var workerScriptName: String {
+        kind == "mlx-cohere-v2" ? "cohere_asr_worker" : "whisper_asr_worker"
     }
 
     public func validateInstallation() throws {

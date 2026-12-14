@@ -122,7 +122,7 @@ public final class Transcriber: @unchecked Sendable {
             selectionID = profile.selectionID
             modelID = .customProfile
             isOnDemand = true
-            backendLabel = "mlx-whisper"
+            backendLabel = profile.kind
             supportsLivePreview = false
             idleUnloadSeconds = profile.idleUnloadSeconds
 

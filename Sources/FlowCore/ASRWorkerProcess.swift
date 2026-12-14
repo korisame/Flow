@@ -53,7 +53,7 @@ final class ASRWorkerProcess: @unchecked Sendable {
             }
             try JSONSerialization.data(withJSONObject: parameters).write(to: configURL, options: .atomic)
             process.executableURL = configuration.executable
-            guard let script = Bundle.module.url(forResource: "whisper_asr_worker", withExtension: "py") else {
+            guard let script = Bundle.module.url(forResource: configuration.workerScriptName, withExtension: "py") else {
                 throw ASRWorkerError.missingRuntime
             }
             process.arguments = [script.path, configURL.path]

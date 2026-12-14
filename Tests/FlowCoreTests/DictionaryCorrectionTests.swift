@@ -249,5 +249,97 @@ final class DictionaryCorrectionTests: XCTestCase {
             "in Graziella Pontevecchio"
         )
     }
+
+    @MainActor
+    func testLast100HyphenCommaCollapseAndSafeASRRescuesWithoutRegressions() {
+        let expandedDict = terms + [
+            "Al-Haddad", "Antigravity", "Karim Saleh Jaouad", "Agent Wake", "Upwork",
+            "Riminiwood", "FreeCAD", "Colab", "Ko-fi", "Blender", "Three.js", "Safari",
+            "GT3RS", "Graziella Braccialini", "Graziella Pontevecchio", "CAPTCHA", "AI",
+            "Vulto", "PEC", "RID",
+        ]
+
+        // Hyphen exact matches + comma collapse only on explicit multi-word dictionary phrase
+        XCTAssertEqual(correctDictionaryTerms("puoi usare anti-gravity e al-Haddad", terms: expandedDict), "puoi usare Antigravity e Al-Haddad")
+        XCTAssertEqual(correctDictionaryTerms("dona su ko-fi", terms: expandedDict), "dona su Ko-fi")
+        XCTAssertEqual(correctDictionaryTerms("Allora, Karim, Saleh, Jaouad fai doppia", terms: expandedDict), "Allora, Karim Saleh Jaouad fai doppia")
+        let separateGuests = "Poi per Hanan, Serena, Corinne, Eleonora, Sara, Shaun, Giacomo, le camere sono confermate."
+        XCTAssertEqual(correctDictionaryTerms(separateGuests, terms: expandedDict), separateGuests)
+
+        // Domain and code-switch ASR rescues from last 100 audit
+        let positiveCases: [(input: String, lang: String?, mustContain: [String])] = [
+            ("Abbiamo annullato il read e mandato una pack su Safari.", "it", ["il RID", "una PEC", "su Safari"]),
+            ("Vedi quali sono gli agent way cattivi e quando è Gentwake.", "it", ["Agent Wake attivi", "Agent Wake"]),
+            ("Apri App Work che ho aperto Source Afari, poi per CAD usi free CAD.", "it", ["Upwork", "su Safari", "FreeCAD"]),
+            ("Ma Suaporg funziona come Appwork?", "it", ["su Upwork", "Upwork"]),
+            ("Metti il link al mio cofai.", "it", ["Ko-fi"]),
+            ("Nell'employment grazie al Raccialini e grazie alla Ponte Vecchio come Rimini Wood.", "it", ["Graziella Braccialini", "Graziella Pontevecchio", "Riminiwood"]),
+            ("Per i Miniwood l'immagine di Rimiwood è in manutenzione.", "it", ["Per Riminiwood", "Riminiwood"]),
+            ("Ti ricordo che ho leggi più in icon lab con Google.", "it", ["le GPU in Colab"]),
+            ("Immagini con Eye, video con EI.", "it", ["con AI"]),
+            ("Trending with blender or 3js.", "en", ["Blender", "Three.js"]),
+            ("Perfezioni la GC3RS quanto voglio che perfezioni volto per arrivare one-to-one.", "it", ["GT3RS", "Vulto"]),
+            ("Risolvi il capcha e poi AgentWake ti sveglia.", "it", ["CAPTCHA", "Agent Wake"]),
+        ]
+        for (input, lang, expectedSubstrings) in positiveCases {
+            let res = applyContextualDictionary(
+                input,
+                userTerms: expandedDict,
+                ephemeralTerms: [],
+                aliases: [:],
+                language: lang
+            )
+            for req in expectedSubstrings {
+                XCTAssertTrue(res.contains(req), "Expected '\(req)' in '\(res)' for '\(input)'")
+            }
+        }
+
+        // Strict negative guards: ordinary IT/EN phrases and proper titles stay untouched
+        let untouchedIT = [
+            "Ho visto il documentario sul safari fotografico in Africa e la parola source nel codice.",
+            "Guarda il volto della statua e la luce sul viso, sembra molto espressivo.",
+            "Grazie mille per l'aiuto, grazie alla tua pazienza e grazie al cielo abbiamo finito.",
+        ]
+        for phrase in untouchedIT {
+            let lex = FlowLexiconGuard.knownWords(in: FlowLexiconGuard.extractUniqueWords(from: phrase), primaryLanguage: "it")
+            XCTAssertEqual(
+                applyContextualDictionary(
+                    phrase,
+                    userTerms: expandedDict,
+                    ephemeralTerms: [],
+                    aliases: [:],
+                    knownWords: lex.anyLanguage,
+                    knownPrimaryWords: lex.primaryOnly,
+                    language: "it"
+                ),
+                phrase
+            )
+        }
+        let untouchedEN = [
+            "Please read the pack of documents before we send the email.",
+            "Look closely with the naked eye at the ring bezel and check the eye detail.",
+        ]
+        for phrase in untouchedEN {
+            let lex = FlowLexiconGuard.knownWords(in: FlowLexiconGuard.extractUniqueWords(from: phrase), primaryLanguage: "en")
+            XCTAssertEqual(
+                applyContextualDictionary(
+                    phrase,
+                    userTerms: expandedDict,
+                    ephemeralTerms: [],
+                    aliases: [:],
+                    knownWords: lex.anyLanguage,
+                    knownPrimaryWords: lex.primaryOnly,
+                    language: "en"
+                ),
+                phrase
+            )
+        }
+
+        // Proper English title embedded in Italian stays capitalized
+        XCTAssertEqual(
+            normalizeMidSentenceStrayCaps("Poi andremo a messaggiare The Influencer su X. Yes."),
+            "Poi andremo a messaggiare The Influencer su X. Yes."
+        )
+    }
 }
 

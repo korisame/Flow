@@ -462,7 +462,8 @@ public func applyContextualDictionary(
     knownPrimaryWords: Set<String> = [],
     wordConfidences: [String: Float] = [:],
     lowConfidenceThreshold: Float = 0.80,
-    enablePhoneticEditDist1: Bool = true
+    enablePhoneticEditDist1: Bool = true,
+    language: String? = nil
 ) -> String {
     guard !text.isEmpty else { return text }
     var mergedTerms = userTerms
@@ -472,8 +473,9 @@ public func applyContextualDictionary(
         guard !low.isEmpty, seen.insert(low).inserted else { continue }
         mergedTerms.append(term)
     }
+    let rescued = applySafeASRRescues(text, terms: mergedTerms, language: language)
     return correctDictionaryTerms(
-        text,
+        rescued,
         terms: mergedTerms,
         aliases: aliases,
         knownWords: knownWords,

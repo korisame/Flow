@@ -188,7 +188,8 @@ public enum AppleIntelligenceGuards: Sendable {
     public static func sanitizeOutputDetailed(
         _ raw: String,
         original: String,
-        mode: FlowDictationMode
+        mode: FlowDictationMode,
+        contextTerms: [String] = []
     ) -> (text: String?, dropReason: String?) {
         var out = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !out.isEmpty else { return (nil, "empty") }
@@ -272,6 +273,9 @@ public enum AppleIntelligenceGuards: Sendable {
             if !hasSelfCorrection && looksLikeUnrelatedRewrite(original: original, output: out) {
                 return (nil, "unrelated_rewrite")
             }
+            if !hasSelfCorrection && droppedConfiguredTerm(original: original, output: out, contextTerms: contextTerms) {
+                return (nil, "dropped_context_term")
+            }
             if !hasSelfCorrection, let fidelityReason = fidelityDropReason(original: original, output: out) {
                 return (nil, fidelityReason)
             }
@@ -282,6 +286,27 @@ public enum AppleIntelligenceGuards: Sendable {
         }
 
         return (out, nil)
+    }
+
+    private static func droppedConfiguredTerm(original: String, output: String, contextTerms: [String]) -> Bool {
+        guard !contextTerms.isEmpty else { return false }
+        let outLow = output.lowercased()
+        for rawTerm in contextTerms {
+            let term = rawTerm.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard term.count >= 3, term.contains(where: \.isLetter) else { continue }
+            let escaped = NSRegularExpression.escapedPattern(for: term)
+            guard let re = try? NSRegularExpression(
+                pattern: "(?<![\\p{L}\\p{N}])" + escaped + "(?![\\p{L}\\p{N}])",
+                options: [.caseInsensitive]
+            ) else { continue }
+            let origNS = original as NSString
+            if re.firstMatch(in: original, range: NSRange(location: 0, length: origNS.length)) != nil {
+                if !outLow.contains(term.lowercased()) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private static func normalizeDashes(_ text: String) -> String {
@@ -589,7 +614,7 @@ public enum AppleIntelligenceGuards: Sendable {
             styleHint = "Keep clear, natural written prose preserving the speaker's voice."
         }
         let langLine = languageHint.map {
-            "Primary language of the transcript is '\($0)'. Do not switch languages, and NEVER translate intentional English words or phrases embedded in another language (keep expressions like 'state of the art', 'go above and beyond', 'workflow', or 'dictation' verbatim)."
+            "Primary language of the transcript is '\($0)'. Do not switch languages, and NEVER translate intentional English words or phrases embedded in another language (keep expressions like 'fine details', 'The Influencer', 'Yes', 'state of the art', 'go above and beyond', 'workflow', or 'dictation' verbatim)."
         } ?? "Preserve the speaker's primary language and NEVER translate intentional English words or phrases embedded in another language."
 
         let instructions = """
@@ -743,7 +768,7 @@ public final class FlowAppleIntelligence: CleanupLLM, @unchecked Sendable {
         guard let raw = await runModel(instructions: instructions, prompt: prompt, timeout: timeout) else {
             return nil
         }
-        let sanitized = AppleIntelligenceGuards.sanitizeOutputDetailed(raw, original: trimmed, mode: .normal)
+        let sanitized = AppleIntelligenceGuards.sanitizeOutputDetailed(raw, original: trimmed, mode: .normal, contextTerms: contextTerms)
         if let reason = sanitized.dropReason {
             flowLog("[apple-ai] dropped (\(reason)) in=\(trimmed.count) raw=\(raw.count)")
             return nil

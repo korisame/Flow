@@ -592,7 +592,8 @@ final class DictationPipeline: @unchecked Sendable {
             aliases: cfg.userAliases,
             knownWords: lexicon.anyLanguage,
             knownPrimaryWords: lexicon.primaryOnly,
-            wordConfidences: wordConfidences
+            wordConfidences: wordConfidences,
+            language: language
         )
         let aiContextTerms = ScreenContextExtractor.dictionaryRescueHints(
             for: text,

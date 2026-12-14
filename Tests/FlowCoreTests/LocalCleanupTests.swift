@@ -20,6 +20,9 @@ final class LocalCleanupTests: XCTestCase {
         XCTAssertEqual(stripTrailingEcho("Vieni qui. Vieni qui."), "Vieni qui. Vieni qui.")
         XCTAssertFalse(isHallucination("Il cliente ha detto grazie", expectedLanguage: "it"))
         XCTAssertTrue(isHallucination(String(repeating: "a", count: 25), expectedLanguage: nil))
+        XCTAssertTrue(isHallucination("Эпой", expectedLanguage: "ru"))
+        XCTAssertTrue(isHallucination("Эпой", expectedLanguage: "it"))
+        XCTAssertFalse(isHallucination("Привет мир, как твои дела", expectedLanguage: "ru"))
     }
     func testLanguageDetection() {
         XCTAssertEqual(FlowLanguage.detect("Buongiorno, vorrei sapere quando arriveranno i documenti richiesti."), "it")

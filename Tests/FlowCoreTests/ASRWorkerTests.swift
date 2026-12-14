@@ -215,4 +215,16 @@ final class ASRWorkerTests: XCTestCase {
         )
         XCTAssertEqual(ASRWorkerProcess.preferredLanguageCodes(from: ["", "invalid-tag", "ES_es"]), ["es"])
     }
+
+    func testCohereWorkerProfileKindAndScriptSelection() throws {
+        let cfg = try profile(script: responding, extra: ["worker_kind": "mlx-cohere-v2"])
+        XCTAssertEqual(cfg.kind, "mlx-cohere-v2")
+        XCTAssertEqual(cfg.workerScriptName, "cohere_asr_worker")
+        XCTAssertEqual(try profile(script: responding).workerScriptName, "whisper_asr_worker")
+
+        let transcriber = Transcriber(configuration: .worker(cfg))
+        XCTAssertEqual(transcriber.backendLabel, "mlx-cohere-v2")
+        XCTAssertEqual(transcriber.modelID, .customProfile)
+        XCTAssertFalse(transcriber.supportsLivePreview)
+    }
 }

@@ -86,6 +86,23 @@ public func stripTrailingEcho(_ text: String) -> String {
 }
 
 public func isHallucination(_ text: String, expectedLanguage: String?) -> Bool {
-    let compact = text.filter { !$0.isWhitespace }
-    return compact.count >= 20 && Set(compact).count <= 2
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return false }
+    let compact = trimmed.filter { !$0.isWhitespace }
+    if compact.count >= 20 && Set(compact).count <= 2 {
+        return true
+    }
+
+    // Catch isolated single-token Cyrillic hallucinations (e.g. "Эпой") emitted on Latin dictations.
+    let latinLangs: Set<String> = ["it", "en", "es", "fr", "de", "pt", "nl", "pl"]
+    let lang = expectedLanguage?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let allowedLang = (lang == nil || lang == "ru" || latinLangs.contains(lang ?? ""))
+    let words = trimmed.split(whereSeparator: { $0.isWhitespace })
+    if allowedLang, words.count == 1, compact.unicodeScalars.count <= 8 {
+        let letters = compact.unicodeScalars.filter { CharacterSet.letters.contains($0) }
+        if !letters.isEmpty && letters.allSatisfy({ (0x0400...0x052F).contains($0.value) }) {
+            return true
+        }
+    }
+    return false
 }

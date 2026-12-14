@@ -15,6 +15,7 @@ let package = Package(
             ],
             resources: [
                 .copy("Resources/whisper_asr_worker.py"),
+                .copy("Resources/cohere_asr_worker.py"),
                 .copy("Resources/flow_whisper_runtime.py"),
                 .copy("Resources/flow_whisper_transcription.py"),
                 .copy("Resources/punctuation_worker.py"),
@@ -37,6 +38,7 @@ let package = Package(
             exclude: [
                 "test_whisper_runtime.py",
                 "test_whisper_transcription.py",
+                "test_cohere_asr_worker.py",
                 "test_punctuation_worker.py",
             ],
             swiftSettings: [.swiftLanguageMode(.v6)]

@@ -678,5 +678,14 @@ final class FlowV3FeaturesTests: XCTestCase {
             ),
             "usa Blender"
         )
+
+        let droppedConfigured = AppleIntelligenceGuards.sanitizeOutputDetailed(
+            "usa eToro come motore",
+            original: "usa Vulto come motore",
+            mode: .normal,
+            contextTerms: ["Vulto", "eToro"]
+        )
+        XCTAssertNil(droppedConfigured.text)
+        XCTAssertEqual(droppedConfigured.dropReason, "dropped_context_term")
     }
 }

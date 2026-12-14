@@ -81,7 +81,7 @@ private enum FlowTextRegex {
         options: [.caseInsensitive]
     )
     static let midSentenceStrayCap = try! NSRegularExpression(
-        pattern: "\\b([\(lowerUnicode)][\(lowerUnicode)']*,?) ([A-Z][\(lowerUnicode)]{2,10})\\b"
+        pattern: "\\b([\(lowerUnicode)][\(lowerUnicode)']*,?) ([A-Z][\(lowerUnicode)]{2,10})\\b(?![ \\t]+[A-Z])"
     )
     static let midSentenceStrayShortWord = try! NSRegularExpression(
         pattern: "\\b([\(lowerUnicode)][\(lowerUnicode)']*,?) (A|An|Un|Il|La|Le|Lo|Di|Da|In|To|Of|Or|Ma|Se)(?= [\(lowerUnicode)]{2,})"
@@ -122,6 +122,7 @@ private let FUZZY_BLOCKLIST: Set<String> = [
 ]
 
 private let AMBIGUOUS_LOWERCASE: Set<String> = ["subito", "photon", "carrelli"]
+private let SAFARI_BROWSER_PREPOSITIONS: Set<String> = ["su", "apri", "browser", "via"]
 private let AIR_ENGLISH_CONTEXT_WORDS: Set<String> = [
     "the", "a", "an", "in", "of", "by", "on", "fresh", "open", "clean",
     "cold", "hot", "warm", "thin", "mid", "night", "mountain", "sea",
@@ -253,11 +254,16 @@ public func correctDictionaryTerms(
     var canonicalTermKeys: Set<String> = []
     var maxWords = 1
     var hasLongSingleTerm = false
+    func splitTermComponents(_ s: String) -> [String] {
+        s.split(whereSeparator: { $0.isWhitespace || $0 == "-" }).map(String.init)
+    }
+
     for t0 in terms {
         let t = t0.trimmingCharacters(in: .whitespaces)
         if t.isEmpty { continue }
-        let words = t.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let words = splitTermComponents(t)
         let key = words.joined().lowercased()
+        guard !key.isEmpty else { continue }
         canon[key] = t
         canonNWords[key] = words.count
         canonWords[key] = words
@@ -267,9 +273,9 @@ public func correctDictionaryTerms(
         maxWords = max(maxWords, words.count)
     }
     for (alias, canonical) in DICT_ALIASES {
-        let words = alias.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let words = splitTermComponents(alias)
         let k = words.joined().lowercased()
-        if canon[k] == nil {
+        if !k.isEmpty && canon[k] == nil {
             canon[k] = canonical
             canonNWords[k] = words.count
             canonWords[k] = words
@@ -281,8 +287,9 @@ public func correctDictionaryTerms(
         let cleanAlias = alias.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanCanonical = canonical.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanAlias.isEmpty, !cleanCanonical.isEmpty else { continue }
-        let words = cleanAlias.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let words = splitTermComponents(cleanAlias)
         let k = words.joined().lowercased()
+        guard !k.isEmpty else { continue }
         canon[k] = cleanCanonical
         canonNWords[k] = words.count
         canonWords[k] = words
@@ -481,6 +488,11 @@ public func correctDictionaryTerms(
                 if AMBIGUOUS_LOWERCASE.contains(low) {
                     return nil
                 }
+                if low == "safari" {
+                    guard let prev = previousWord, SAFARI_BROWSER_PREPOSITIONS.contains(prev) else {
+                        return nil
+                    }
+                }
                 if low == "air", let prev = previousWord, AIR_ENGLISH_CONTEXT_WORDS.contains(prev) {
                     return nil
                 }
@@ -534,14 +546,38 @@ public func correctDictionaryTerms(
 
     let widx = parts.indices.filter { !parts[$0].isEmpty && parts[$0].first!.isLetter }
 
-    func contiguousWords(_ indices: [Int]) -> Bool {
-        guard indices.count > 1 else { return true }
+    enum WindowSeparatorKind {
+        case whitespace
+        case hyphen
+        case commaMultiWord
+    }
+
+    func classifySeparators(_ indices: [Int]) -> WindowSeparatorKind? {
+        guard indices.count > 1 else { return .whitespace }
+        var hasHyphen = false
+        var hasComma = false
         for pair in zip(indices, indices.dropFirst()) {
             let separator = parts[(pair.0 + 1)..<pair.1].joined()
-            guard !separator.isEmpty,
-                  separator.allSatisfy({ $0 == " " || $0 == "\t" }) else { return false }
+            guard !separator.isEmpty else { return nil }
+            var commaCount = 0
+            for ch in separator {
+                if ch == " " || ch == "\t" {
+                    continue
+                } else if ch == "-" {
+                    hasHyphen = true
+                } else if ch == "," {
+                    commaCount += 1
+                    hasComma = true
+                } else {
+                    return nil
+                }
+            }
+            if commaCount > 1 { return nil }
         }
-        return true
+        if hasHyphen && hasComma { return nil }
+        if hasComma { return .commaMultiWord }
+        if hasHyphen { return .hyphen }
+        return .whitespace
     }
 
     var spans: [(Int, Int, String)] = []
@@ -551,7 +587,7 @@ public func correctDictionaryTerms(
         var run = [i0]
         var k = j + 1
         while parts[i0].count == 1 && k < widx.count && parts[widx[k]].count == 1,
-              contiguousWords([run.last!, widx[k]]) {
+              classifySeparators([run.last!, widx[k]]) == .whitespace {
             run.append(widx[k]); k += 1
         }
         if parts[i0].count == 1 && run.count >= 3 {
@@ -577,10 +613,24 @@ public func correctDictionaryTerms(
         let prevWord = j > 0 ? parts[widx[j - 1]].lowercased() : nil
         while n > 0 {
             let window = Array(widx[j..<(j + n)])
-            guard contiguousWords(window) else { n -= 1; continue }
+            guard let sepKind = classifySeparators(window) else { n -= 1; continue }
             let rawWindow = window.map { parts[$0] }
             let joined = rawWindow.joined()
-            if let hit = lookup(joined, rawWords: rawWindow, nwords: n, previousWord: prevWord) {
+            let joinedLow = joined.lowercased()
+            let hit: String?
+            switch sepKind {
+            case .whitespace:
+                hit = lookup(joined, rawWords: rawWindow, nwords: n, previousWord: prevWord)
+            case .hyphen:
+                hit = lookup(joined, rawWords: rawWindow, fuzzy: false, nwords: n, previousWord: prevWord)
+            case .commaMultiWord:
+                if n >= 2, canonicalTermKeys.contains(joinedLow), canonNWords[joinedLow] == n {
+                    hit = lookup(joined, rawWords: rawWindow, fuzzy: false, nwords: n, previousWord: prevWord)
+                } else {
+                    hit = nil
+                }
+            }
+            if let hit {
                 spans.append((window[0], window[window.count - 1], hit))
                 j += n
                 matched = true
@@ -606,6 +656,187 @@ public func correctDictionaryTerms(
         }
     }
     return out.joined()
+}
+
+private enum SafeASRRescueRegex {
+    static let itCues = try! NSRegularExpression(
+        pattern: "\\b(?:il|lo|la|le|gli|un|una|uno|del|della|dei|delle|sul|sulla|che|non|abbiamo|ho|hai|sono|annullato|annulliamo|mandato|mandiamo|indirizzo|guarda|metti|leggi|apri|usa|perfezioni|realizzazione|ricordo|grazie|ponte)\\b",
+        options: [.caseInsensitive]
+    )
+    static let itBankingCues = try! NSRegularExpression(
+        pattern: "\\b(?:annull\\w*|revoc\\w*|addebit\\w*|contabilizz\\w*|scadenz\\w*|fineco|banca|bonific\\w*|pec|pack)\\b",
+        options: [.caseInsensitive]
+    )
+    static let colabCues = try! NSRegularExpression(
+        pattern: "\\b(?:google|gpu|render\\w*|notebook|mac)\\b",
+        options: [.caseInsensitive]
+    )
+    static let vulto3DCues = try! NSRegularExpression(
+        pattern: "\\b(?:motore|3d|cad|render\\w*|modello|modellazione|perfezion\\w*|svilupp\\w*|gt3rs|gc3rs|blender|freecad|gioiell\\w*|mesh)\\b",
+        options: [.caseInsensitive]
+    )
+    static let itPecPack = try! NSRegularExpression(
+        pattern: "\\b(la|una|della|alla|nella|questa|quella|mandare|mandato|mandiamo|inviare|inviato|indirizzo)\\s+(?:pack|pac)\\b",
+        options: [.caseInsensitive]
+    )
+    static let itPecBack = try! NSRegularExpression(
+        pattern: "\\b(mandare|mandato|mandiamo|inviare|inviato)\\s+back\\b",
+        options: [.caseInsensitive]
+    )
+    static let itRidRead = try! NSRegularExpression(
+        pattern: "\\b(il|un|lo|del|al|sul)\\s+read\\b",
+        options: [.caseInsensitive]
+    )
+    static let agentWakeAttivi = try! NSRegularExpression(
+        pattern: "\\bagent\\s+way\\s+cattivi\\b",
+        options: [.caseInsensitive]
+    )
+    static let agentWake = try! NSRegularExpression(
+        pattern: "(?:\\bè\\s+gent\\s*wake\\b|\\bgent\\s*wake\\b|\\bagent\\s+way\\b)",
+        options: [.caseInsensitive]
+    )
+    static let graziellaBraccialini = try! NSRegularExpression(
+        pattern: "\\bgrazie\\s+al\\s+b?raccialini\\b",
+        options: [.caseInsensitive]
+    )
+    static let graziellaPontevecchio = try! NSRegularExpression(
+        pattern: "\\bgrazie\\s+alla\\s+ponte\\s*vecchio\\b",
+        options: [.caseInsensitive]
+    )
+    static let suUpwork = try! NSRegularExpression(
+        pattern: "\\bsuaporg\\b",
+        options: [.caseInsensitive]
+    )
+    static let appWork = try! NSRegularExpression(
+        pattern: "\\bapp\\s*work\\b",
+        options: [.caseInsensitive]
+    )
+    static let sourceAfari = try! NSRegularExpression(
+        pattern: "\\bsource\\s+afari\\b",
+        options: [.caseInsensitive]
+    )
+    static let freeCadAll = try! NSRegularExpression(
+        pattern: "\\bfree\\s+cad\\b",
+        options: [.caseInsensitive]
+    )
+    static let freeCadGuardedEN = try! NSRegularExpression(
+        pattern: "\\bfree\\s+cad\\b(?!(?:\\s+(?:software|program|tool|viewer|app|model)))",
+        options: [.caseInsensitive]
+    )
+    static let riminiwood = try! NSRegularExpression(
+        pattern: "\\b(?:rimini\\s+wood|rimi\\s*wood|i\\s+mini\\s*wood)\\b",
+        options: [.caseInsensitive]
+    )
+    static let kofi = try! NSRegularExpression(
+        pattern: "\\bcofai\\b",
+        options: [.caseInsensitive]
+    )
+    static let gpuInColab = try! NSRegularExpression(
+        pattern: "\\bleggi\\s+più\\s+in\\s+icon\\s+lab\\b",
+        options: [.caseInsensitive]
+    )
+    static let iconLab = try! NSRegularExpression(
+        pattern: "\\bicon\\s+lab\\b",
+        options: [.caseInsensitive]
+    )
+    static let threeJs = try! NSRegularExpression(
+        pattern: "\\b3\\s*js\\b",
+        options: [.caseInsensitive]
+    )
+    static let gt3rs = try! NSRegularExpression(
+        pattern: "\\bgc\\s*3\\s*rs\\b",
+        options: [.caseInsensitive]
+    )
+    static let captcha = try! NSRegularExpression(
+        pattern: "\\bcapcha\\b",
+        options: [.caseInsensitive]
+    )
+    static let itConAI = try! NSRegularExpression(
+        pattern: "\\b(con|dell['’]|nell['’]|all['’]|dall['’]|per\\s+l['’]|usando|tramite|via)\\s+(?:eye|ei)\\b",
+        options: [.caseInsensitive]
+    )
+    static let volto3D = try! NSRegularExpression(
+        pattern: "\\bvolto\\b",
+        options: [.caseInsensitive]
+    )
+}
+
+/// Applies strictly guarded multi-word and domain ASR rescues gated by configured terms and language cues.
+public func applySafeASRRescues(_ text: String, terms: [String], language: String? = nil) -> String {
+    guard !text.isEmpty, !terms.isEmpty else { return text }
+    let termSet = Set(terms.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+    func hasTerm(_ key: String) -> Bool { termSet.contains(key) }
+    func hasMatch(_ re: NSRegularExpression, in s: String) -> Bool {
+        let ns = s as NSString
+        return re.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) != nil
+    }
+
+    let resolvedLang = (language ?? FlowLanguage.detect(text))?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
+    let hasIT = hasMatch(SafeASRRescueRegex.itCues, in: text)
+    let isItalian = (resolvedLang == "it") || hasIT
+    let isEnglishPrimary = (resolvedLang == "en") && !hasIT
+
+    var out = text
+
+    if hasTerm("pec") && !isEnglishPrimary && isItalian {
+        out = regexReplace(out, re: SafeASRRescueRegex.itPecPack, with: "$1 PEC")
+        out = regexReplace(out, re: SafeASRRescueRegex.itPecBack, with: "$1 PEC")
+    }
+    if hasTerm("rid") && isItalian && hasMatch(SafeASRRescueRegex.itBankingCues, in: out) {
+        out = regexReplace(out, re: SafeASRRescueRegex.itRidRead, with: "$1 RID")
+    }
+    if hasTerm("agent wake") {
+        out = regexReplace(out, re: SafeASRRescueRegex.agentWakeAttivi, with: "Agent Wake attivi")
+        out = regexReplace(out, re: SafeASRRescueRegex.agentWake, with: "Agent Wake")
+    }
+    if hasTerm("graziella braccialini") || (hasTerm("graziella") && hasTerm("braccialini")) {
+        out = regexReplace(out, re: SafeASRRescueRegex.graziellaBraccialini, with: "Graziella Braccialini")
+    }
+    if hasTerm("graziella pontevecchio") || (hasTerm("graziella") && hasTerm("pontevecchio")) {
+        out = regexReplace(out, re: SafeASRRescueRegex.graziellaPontevecchio, with: "Graziella Pontevecchio")
+    }
+    if hasTerm("upwork") {
+        out = regexReplace(out, re: SafeASRRescueRegex.suUpwork, with: "su Upwork")
+        out = regexReplace(out, re: SafeASRRescueRegex.appWork, with: "Upwork")
+    }
+    if hasTerm("safari") {
+        out = regexReplace(out, re: SafeASRRescueRegex.sourceAfari, with: "su Safari")
+    }
+    if hasTerm("freecad") {
+        let re = isEnglishPrimary ? SafeASRRescueRegex.freeCadGuardedEN : SafeASRRescueRegex.freeCadAll
+        out = regexReplace(out, re: re, with: "FreeCAD")
+    }
+    if hasTerm("riminiwood") {
+        out = regexReplace(out, re: SafeASRRescueRegex.riminiwood, with: "Riminiwood")
+    }
+    if hasTerm("ko-fi") || hasTerm("kofi") {
+        out = regexReplace(out, re: SafeASRRescueRegex.kofi, with: "Ko-fi")
+    }
+    if hasTerm("colab") {
+        out = regexReplace(out, re: SafeASRRescueRegex.gpuInColab, with: "le GPU in Colab")
+        if hasMatch(SafeASRRescueRegex.colabCues, in: out) {
+            out = regexReplace(out, re: SafeASRRescueRegex.iconLab, with: "in Colab")
+        }
+    }
+    if hasTerm("three.js") {
+        out = regexReplace(out, re: SafeASRRescueRegex.threeJs, with: "Three.js")
+    }
+    if hasTerm("gt3rs") {
+        out = regexReplace(out, re: SafeASRRescueRegex.gt3rs, with: "GT3RS")
+    }
+    if hasTerm("captcha") {
+        out = regexReplace(out, re: SafeASRRescueRegex.captcha, with: "CAPTCHA")
+    }
+    if hasTerm("ai") && !isEnglishPrimary && isItalian {
+        out = regexReplace(out, re: SafeASRRescueRegex.itConAI, with: "$1 AI")
+    }
+    if hasTerm("vulto") && hasMatch(SafeASRRescueRegex.vulto3DCues, in: out) {
+        out = regexReplace(out, re: SafeASRRescueRegex.volto3D, with: "Vulto")
+    }
+
+    return out
 }
 
 // MARK: - Fillers and verbal commands
