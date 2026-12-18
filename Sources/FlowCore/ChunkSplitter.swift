@@ -8,10 +8,17 @@ public enum ChunkSplitter {
     public static let maxChunkSeconds: Double = 28.0
     public static let minPauseSeconds: Double = 0.35
 
-    /// Find a split sample index inside `[startSample + 22s, startSample + 28s]`,
-    /// or nil when the buffered tail is shorter than `targetChunkSeconds` (25s)
+    /// Find a split sample index inside `[startSample + minChunkSeconds, startSample + maxChunkSeconds]`,
+    /// or nil when the buffered tail is shorter than `targetChunkSeconds`
     /// or still actively speaking before `maxChunkSeconds`.
-    public static func findSplitSample(in samples: [Float], from startSample: Int) -> Int? {
+    public static func findSplitSample(
+        in samples: [Float],
+        from startSample: Int,
+        minChunkSeconds: Double = ChunkSplitter.minChunkSeconds,
+        targetChunkSeconds: Double = ChunkSplitter.targetChunkSeconds,
+        maxChunkSeconds: Double = ChunkSplitter.maxChunkSeconds,
+        minPauseSeconds: Double = ChunkSplitter.minPauseSeconds
+    ) -> Int? {
         let base = max(0, startSample)
         let available = samples.count - base
         let targetSamples = Int(targetChunkSeconds * Double(sampleRate))

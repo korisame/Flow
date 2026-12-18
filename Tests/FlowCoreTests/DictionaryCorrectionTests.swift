@@ -341,5 +341,58 @@ final class DictionaryCorrectionTests: XCTestCase {
             "Poi andremo a messaggiare The Influencer su X. Yes."
         )
     }
+
+    @MainActor
+    func testDec18MicroFixesPhononFlowHananMantheyHeyGearsAndGuards() {
+        let dict = terms + ["Hanan", "Manthey", "HeyGears", "HeyGears G1X", "Flow", "Photon"]
+
+        // Phonon must never rewrite to Photon despite distance 1
+        XCTAssertEqual(
+            correctDictionaryTerms("incluso anche Phonon in Uzbekistan", terms: dict),
+            "incluso anche Phonon in Uzbekistan"
+        )
+
+        // Positive rescues
+        let positive: [(input: String, lang: String?, mustContain: [String])] = [
+            ("Allora, con Floor il modello di trascrizione è più lento.", "it", ["con Flow"]),
+            ("Allora, Anana ha risposto su WhatsApp.", "it", ["Hanan ha risposto"]),
+            ("Hai fatto un ottimo lavoro sull'esterno della Mantei, ma il volante Porsche GT3 RS va rivisto.", "it", ["Manthey"]),
+            ("Lo stamperò con la Hey Gears G1X in dettaglio.", "it", ["HeyGears G1X"]),
+        ]
+        for (input, lang, expectedSubstrings) in positive {
+            let res = applyContextualDictionary(
+                input,
+                userTerms: dict,
+                ephemeralTerms: [],
+                aliases: [:],
+                language: lang
+            )
+            for req in expectedSubstrings {
+                XCTAssertTrue(res.contains(req), "Expected '\(req)' in '\(res)' for '\(input)'")
+            }
+        }
+
+        // Strict negative guards
+        XCTAssertEqual(
+            applyContextualDictionary("Leave the box on the floor today.", userTerms: dict, ephemeralTerms: [], aliases: [:], language: "en"),
+            "Leave the box on the floor today."
+        )
+        XCTAssertEqual(
+            applyContextualDictionary("Guarda sul floor della stanza.", userTerms: dict, ephemeralTerms: [], aliases: [:], language: "it"),
+            "Guarda sul floor della stanza."
+        )
+        XCTAssertEqual(
+            applyContextualDictionary("Oggi mangio un ananas fresco.", userTerms: dict, ephemeralTerms: [], aliases: [:], language: "it"),
+            "Oggi mangio un ananas fresco."
+        )
+        XCTAssertEqual(
+            applyContextualDictionary("Ho parlato con Matteo in ufficio ieri.", userTerms: dict, ephemeralTerms: [], aliases: [:], language: "it"),
+            "Ho parlato con Matteo in ufficio ieri."
+        )
+        XCTAssertEqual(
+            applyContextualDictionary("Indossa il mantello nero oggi.", userTerms: dict, ephemeralTerms: [], aliases: [:], language: "it"),
+            "Indossa il mantello nero oggi."
+        )
+    }
 }
 

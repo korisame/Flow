@@ -77,9 +77,12 @@ class CohereWorkerProtocolTests(unittest.TestCase):
                         raise RuntimeError("boom_fr")
                     return _FakeResult("Test Cohere ok.", language=kwargs.get("language", "auto"))
 
+            clear_calls = []
+            cache_limits = []
             fake_mx = types.SimpleNamespace(
                 eval=lambda *_args, **_kwargs: None,
-                clear_cache=lambda: None,
+                set_cache_limit=lambda limit: cache_limits.append(limit),
+                clear_cache=lambda: clear_calls.append(1),
                 get_active_memory=lambda: 1234,
             )
             fake_mlx = types.ModuleType("mlx")
@@ -112,6 +115,7 @@ class CohereWorkerProtocolTests(unittest.TestCase):
             pin = io.StringIO(
                 "\n".join(
                     [
+                        json.dumps({"operation": "warmup"}),
                         json.dumps({"audio_path": str(wav_path), "hotwords": ["IGNORED"]}),
                         json.dumps({"audio_path": str(wav_path), "language": "fr"}),
                         json.dumps({"audio_path": str(wav_path), "language": "it-IT"}),
@@ -127,15 +131,21 @@ class CohereWorkerProtocolTests(unittest.TestCase):
 
             self.assertEqual(rc, 0)
             self.assertEqual(os.environ.get("HF_HUB_OFFLINE"), "1")
+            self.assertEqual(cache_limits, [64 * 1024 * 1024])
             lines = [json.loads(line) for line in pout.getvalue().strip().splitlines()]
             self.assertTrue(lines[0]["ready"])
-            self.assertEqual(lines[1]["text"], "Test Cohere ok.")
-            self.assertIsNone(lines[1]["language"])
-            self.assertEqual(lines[2]["error"], "boom_fr")
-            self.assertEqual(lines[3]["language"], "it")
-            self.assertTrue(lines[4]["unloaded"])
+            self.assertTrue(lines[1]["warmed"])
+            self.assertEqual(lines[2]["text"], "Test Cohere ok.")
+            self.assertIsNone(lines[2]["language"])
+            self.assertEqual(lines[2]["timing"]["first_request"], 1)
+            self.assertEqual(lines[3]["error"], "boom_fr")
+            self.assertEqual(lines[4]["language"], "it")
+            self.assertEqual(lines[4]["timing"]["first_request"], 0)
+            self.assertTrue(lines[5]["unloaded"])
+            self.assertEqual(len(calls), 3)
             self.assertEqual(calls[0]["transcript_mode"], "clean")
             self.assertNotIn("hotwords", calls[0])
+            self.assertGreaterEqual(len(clear_calls), 5)
 
 
 if __name__ == "__main__":

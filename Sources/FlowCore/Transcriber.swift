@@ -194,6 +194,17 @@ public final class Transcriber: @unchecked Sendable {
 
     public func ensureLoaded() async throws { try await load() }
 
+    /// Sends a lightweight warmup ping to an already-running idle MLX worker so paged weights
+    /// fault back into RAM/Metal while the user is still dictating.
+    public func warmUpIfIdle(minIdleSeconds: Double = 15.0) async {
+        guard isLoaded, isOnDemand else { return }
+        _ = try? await session.withResource { resource in
+            if case .worker(let worker) = resource {
+                await worker.warmUp(ifIdleFor: minIdleSeconds)
+            }
+        }
+    }
+
     public struct Result: Sendable {
         public let text: String
         public let detectedLanguage: String?

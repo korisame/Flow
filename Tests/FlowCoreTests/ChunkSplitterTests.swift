@@ -75,4 +75,25 @@ final class ChunkSplitterTests: XCTestCase {
             "Primo pezzo. Secondo pezzo!"
         )
     }
+
+    func testCustomMediumWindowSplitsAtPauseAfterNineSeconds() throws {
+        var samples = tone(seconds: 10.2, amplitude: 0.25)
+        samples += tone(seconds: 0.6, amplitude: 0.001)
+        samples += tone(seconds: 1.5, amplitude: 0.25)
+
+        // Default 22/25/28s window ignores 12.3s audio, while medium 9/11/16s catches the pause.
+        XCTAssertNil(ChunkSplitter.findSplitSample(in: samples, from: 0))
+        let split = try XCTUnwrap(
+            ChunkSplitter.findSplitSample(
+                in: samples,
+                from: 0,
+                minChunkSeconds: 9.0,
+                targetChunkSeconds: 11.0,
+                maxChunkSeconds: 16.0,
+                minPauseSeconds: 0.35
+            )
+        )
+        XCTAssertGreaterThanOrEqual(split, Int(10.2 * Double(sr)))
+        XCTAssertLessThanOrEqual(split, Int(10.8 * Double(sr)))
+    }
 }

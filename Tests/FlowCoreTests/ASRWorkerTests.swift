@@ -227,4 +227,40 @@ final class ASRWorkerTests: XCTestCase {
         XCTAssertEqual(transcriber.modelID, .customProfile)
         XCTAssertFalse(transcriber.supportsLivePreview)
     }
+
+    func testWarmUpRunsOnlyForIdleCohereWorkersAndIsNoOpForWhisper() async throws {
+        let script = """
+        printf '%s\\n' '{"ready":true}'
+        while IFS= read -r request; do
+          printf '%s\\n' "$request" >> "$FLOW_MOCK_REQUESTS"
+          case "$request" in
+            *unload*) printf '%s\\n' '{"unloaded":true}'; exit 0 ;;
+            *warmup*) printf '%s\\n' '{"warmed":true,"wall_s":0.01}';;
+            *) printf '%s\\n' '{"text":"Ok"}' ;;
+          esac
+        done
+        """
+        let reqURL = directory.appendingPathComponent("requests.jsonl")
+        let whisperProfile = try profile(script: script, extra: ["worker_kind": "mlx-whisper"])
+        let whisperTranscriber = Transcriber(configuration: .worker(whisperProfile))
+        try await whisperTranscriber.load()
+        await whisperTranscriber.warmUpIfIdle(minIdleSeconds: 0)
+        await whisperTranscriber.unload()
+        let whisperLog = (try? String(contentsOf: reqURL, encoding: .utf8)) ?? ""
+        XCTAssertFalse(whisperLog.contains("warmup"))
+
+        try? FileManager.default.removeItem(at: reqURL)
+        let cohereProfile = try profile(script: script, extra: ["worker_kind": "mlx-cohere-v2"])
+        let cohereTranscriber = Transcriber(configuration: .worker(cohereProfile))
+        try await cohereTranscriber.load()
+        // Skips when recently active (< minIdleSeconds)
+        await cohereTranscriber.warmUpIfIdle(minIdleSeconds: 60)
+        let skippedLog = (try? String(contentsOf: reqURL, encoding: .utf8)) ?? ""
+        XCTAssertFalse(skippedLog.contains("warmup"))
+        // Sends warmup when idle duration threshold is satisfied
+        await cohereTranscriber.warmUpIfIdle(minIdleSeconds: 0)
+        await cohereTranscriber.unload()
+        let warmedLog = try String(contentsOf: reqURL, encoding: .utf8)
+        XCTAssertTrue(warmedLog.contains("warmup"))
+    }
 }

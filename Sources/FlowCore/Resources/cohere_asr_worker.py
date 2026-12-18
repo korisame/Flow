@@ -50,6 +50,124 @@ def _emit(proto_out: Any, payload: dict[str, Any]) -> None:
     proto_out.flush()
 
 
+def _supports_fast_path(model: Any) -> bool:
+    model_dict = getattr(model, "model", None)
+    return (
+        isinstance(model_dict, dict)
+        and "encoder" in model_dict
+        and "decoder" in model_dict
+        and hasattr(model, "_frontend")
+        and hasattr(model, "_tokenizer")
+        and hasattr(model, "prompt_tokens")
+        and hasattr(model, "make_cache")
+        and hasattr(model, "decode")
+        and hasattr(model, "config")
+    )
+
+
+def _clear_mlx_cache(mx: Any) -> None:
+    try:
+        mx.eval([])
+    except Exception:
+        pass
+    try:
+        if hasattr(mx, "clear_cache"):
+            mx.clear_cache()
+    except Exception:
+        pass
+
+
+def transcribe_fast(
+    model: Any,
+    mx: Any,
+    audio: Any,
+    *,
+    language: str,
+    transcript_mode: str,
+    max_tokens: int,
+) -> str:
+    """Transcribe mono float32 waveform without 48 per-layer encoder evals and with async decoder pipelining."""
+    if not _supports_fast_path(model):
+        res = model.generate(
+            audio,
+            language=language,
+            transcript_mode=transcript_mode,
+            max_tokens=max_tokens,
+            verbose=False,
+        )
+        mx.eval([])
+        return (getattr(res, "text", None) or "").strip()
+
+    waveform = mx.array(audio, dtype=mx.float32)
+    waveform = model._frontend._normalize_waveform(waveform)
+    if waveform.size == 0:
+        return ""
+
+    prompt = model.prompt_tokens(language or "auto", transcript_mode)
+    max_pos = int(model.config.decoder_config.get("max_position_embeddings", 4096))
+    budget = min(int(max_tokens), max(1, max_pos - len(prompt)))
+
+    sr = int(getattr(model, "sample_rate", 16000))
+    chunk_size = 35 * sr
+    search_size = 5 * sr
+    window = 1600
+    n_samples = int(waveform.shape[0])
+
+    enc = model.model["encoder"]
+    dec = model.model["decoder"]
+    dtype = enc.subsampler.layers[0].weight.dtype
+    eos_id = int(model.config.eos_token_id)
+
+    segments_text: list[str] = []
+    position = 0
+    while position < n_samples:
+        end = min(position + chunk_size, n_samples)
+        if end < n_samples:
+            start = max(position, end - search_size)
+            if start < end - window:
+                candidates = range(start, end - window, window)
+                end = min(
+                    candidates,
+                    key=lambda i: float(mx.mean(waveform[i : i + window] ** 2).item()),
+                )
+
+        features, lengths = model._frontend([waveform[position:end]])
+        features = features.astype(dtype)
+        x, lengths = enc.subsampler(features, lengths)
+        valid = mx.arange(x.shape[1])[None, :] < lengths[:, None]
+        for layer in enc.layers:
+            x = layer(x, valid)
+        encoded = enc.out_norm(x)
+        memory = dec.proj(encoded)
+
+        cache = model.make_cache()
+        logits = model.decode(mx.array([prompt]), memory, valid, cache)
+        next_tok = mx.argmax(logits[:, -1], axis=-1)
+        mx.async_eval(next_tok)
+
+        tokens: list[int] = []
+        for _ in range(budget):
+            cur = next_tok
+            logits = model.decode(cur[:, None], memory, valid, cache)
+            next_tok = mx.argmax(logits[:, -1], axis=-1)
+            mx.async_eval(next_tok)
+            token = int(cur.item())
+            if token == eos_id:
+                break
+            tokens.append(token)
+        mx.eval(next_tok)
+
+        seg_text = model._tokenizer.decode(tokens, skip_special_tokens=True).strip()
+        segments_text.append(seg_text)
+        position = end
+
+    joined = "".join(segments_text)
+    has_cjk = any("\u3040" <= ch <= "\u30ff" or "\u4e00" <= ch <= "\u9fff" for ch in joined)
+    no_space = language in ("ja", "zh") or (language in (None, "auto") and has_cjk)
+    separator = "" if no_space else " "
+    return separator.join(segments_text).strip()
+
+
 def serve(config_path: str, proto_in: Any = None, proto_out: Any = None) -> int:
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
@@ -77,6 +195,9 @@ def serve(config_path: str, proto_in: Any = None, proto_out: Any = None) -> int:
         t_imp0 = time.perf_counter()
         import mlx.core as mx
         from mlx_audio.stt.utils import load_model
+
+        if hasattr(mx, "set_cache_limit"):
+            mx.set_cache_limit(64 * 1024 * 1024)
 
         imports_s = time.perf_counter() - t_imp0
         t_mod0 = time.perf_counter()
@@ -115,17 +236,43 @@ def serve(config_path: str, proto_in: Any = None, proto_out: Any = None) -> int:
             _emit(pout, {"error": f"invalid_json: {exc}"})
             continue
 
-        if req.get("operation") == "unload":
+        op = req.get("operation")
+        if op == "unload":
             model = None
             gc.collect()
             try:
-                if hasattr(mx, "clear_cache"):
-                    mx.clear_cache()
+                _clear_mlx_cache(mx)
                 active_bytes = int(mx.get_active_memory()) if hasattr(mx, "get_active_memory") else 0
             except Exception:
                 active_bytes = 0
             _emit(pout, {"unloaded": True, "active_mlx_bytes": active_bytes})
             return 0
+
+        if op == "warmup":
+            try:
+                t_w0 = time.perf_counter()
+                with contextlib.redirect_stdout(sys.stderr):
+                    if _supports_fast_path(model):
+                        import numpy as np
+
+                        silence = np.zeros(4000, dtype=np.float32)
+                        _ = transcribe_fast(
+                            model,
+                            mx,
+                            silence,
+                            language="auto",
+                            transcript_mode=transcript_mode,
+                            max_tokens=1,
+                        )
+                    elif hasattr(model, "parameters"):
+                        mx.eval(model.parameters())
+                wall_s = time.perf_counter() - t_w0
+                _emit(pout, {"warmed": True, "wall_s": round(wall_s, 4)})
+            except Exception as exc:
+                _emit(pout, {"warmed": False, "error": str(exc)})
+            finally:
+                _clear_mlx_cache(mx)
+            continue
 
         audio_path = req.get("audio_path")
         if not isinstance(audio_path, str) or not audio_path.strip():
@@ -137,16 +284,15 @@ def serve(config_path: str, proto_in: Any = None, proto_out: Any = None) -> int:
             audio = read_audio_mono_float32(audio_path.strip())
             req_lang = normalize_language_arg(req.get("language"))
             with contextlib.redirect_stdout(sys.stderr):
-                res = model.generate(
+                text = transcribe_fast(
+                    model,
+                    mx,
                     audio,
                     language=req_lang,
                     transcript_mode=transcript_mode,
                     max_tokens=max_tokens,
-                    verbose=False,
                 )
-                mx.eval([])
             wall_s = time.perf_counter() - t_req0
-            text = (getattr(res, "text", None) or "").strip()
             out_lang = None if req_lang == "auto" else req_lang
             _emit(
                 pout,
@@ -164,6 +310,8 @@ def serve(config_path: str, proto_in: Any = None, proto_out: Any = None) -> int:
         except Exception as exc:
             _emit(pout, {"error": str(exc)})
             first_request = 0
+        finally:
+            _clear_mlx_cache(mx)
 
     return 0
 

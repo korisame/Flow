@@ -91,14 +91,21 @@ final class DictationPipeline: @unchecked Sendable {
         func start() {
             loopTask = Task.detached(priority: .utility) { [weak self] in
                 while let self {
-                    do { try await Task.sleep(nanoseconds: 1_000_000_000) }
+                    do { try await Task.sleep(nanoseconds: 500_000_000) }
                     catch { break }
 
                     let flags = self.stateLock.withLock { ($0.stopping, $0.cancelled, $0.hadError, $0.committedOffset, $0.lockedLanguage) }
                     if flags.0 || flags.1 || flags.2 || !self.recorder.isRecording { break }
 
                     let snapshot = self.recorder.audioSnapshot(fromSample: 0)
-                    guard let splitAt = ChunkSplitter.findSplitSample(in: snapshot, from: flags.3),
+                    guard let splitAt = ChunkSplitter.findSplitSample(
+                        in: snapshot,
+                        from: flags.3,
+                        minChunkSeconds: 9.0,
+                        targetChunkSeconds: 11.0,
+                        maxChunkSeconds: 16.0,
+                        minPauseSeconds: 0.35
+                    ),
                           splitAt > flags.3,
                           splitAt <= snapshot.count else {
                         continue

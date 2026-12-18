@@ -584,6 +584,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task.detached { [weak self] in
             do {
                 try await transcriber.ensureLoaded()
+                await transcriber.warmUpIfIdle(minIdleSeconds: 15.0)
                 guard let self else { return }
                 if !self.recorder.isRecording && !(self.runtime.pipeline?.isBusy ?? false) {
                     self.runtime.memoryManager?.scheduleAsrIdleUnload()

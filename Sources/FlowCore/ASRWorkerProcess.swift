@@ -22,6 +22,7 @@ final class ASRWorkerProcess: @unchecked Sendable {
     private var log: FileHandle?
     private(set) var startupTiming: [String: Double] = [:]
     private(set) var recognitionTiming: [String: Double] = [:]
+    private var lastActivityAt: Date = .distantPast
     var isRunning: Bool { process.isRunning }
     var pid: Int? { process.isRunning ? Int(process.processIdentifier) : nil }
 
@@ -88,6 +89,7 @@ final class ASRWorkerProcess: @unchecked Sendable {
             let ready = try receive(deadline: Date().addingTimeInterval(configuration.startupTimeout))
             guard ready["ready"] as? Bool == true else { throw responseError(ready) }
             startupTiming = Self.timing(ready["timing"])
+            lastActivityAt = Date()
             started = true
         }
     }
@@ -114,6 +116,7 @@ final class ASRWorkerProcess: @unchecked Sendable {
                 }
                 guard let text = response["text"] as? String else { throw ASRWorkerError.invalidResponse }
                 recognitionTiming = Self.timing(response["timing"])
+                lastActivityAt = Date()
                 let detectedLang = (response["language"] as? String)?
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                     .lowercased()
@@ -151,6 +154,24 @@ final class ASRWorkerProcess: @unchecked Sendable {
     /// need a duration-proportional allowance, not a fixed three-minute cap.
     static func requestBudget(base: Double, audioSeconds: Double) -> Double {
         base + max(0, audioSeconds - 30) * 1.5
+    }
+
+    func warmUp(ifIdleFor minIdleSeconds: Double = 15.0) async {
+        guard configuration.kind == "mlx-cohere-v2" else { return }
+        _ = try? await perform { [self] in
+            guard isRunning else { return }
+            guard Date().timeIntervalSince(lastActivityAt) >= minIdleSeconds else { return }
+            let deadline = Date().addingTimeInterval(min(15.0, configuration.requestTimeout))
+            do {
+                try send(["operation": "warmup"], deadline: deadline)
+                let response = try receive(deadline: deadline)
+                if response["warmed"] as? Bool == true {
+                    lastActivityAt = Date()
+                }
+            } catch {
+                stopNow()
+            }
+        }
     }
 
     func shutdown() async {

@@ -119,6 +119,7 @@ private let FUZZY_BLOCKLIST: Set<String> = [
     "quello", "quella", "sara", "sarà", "scelta", "senso", "serio", "sopra",
     "stato", "stessa", "swift", "tempo", "testo", "tutto", "vero", "vista",
     "python", "claude", "codex", "codes", "coded", "flora", "clara", "chiara", "grazie",
+    "phonon",
 ]
 
 private let AMBIGUOUS_LOWERCASE: Set<String> = ["subito", "photon", "carrelli"]
@@ -759,6 +760,22 @@ private enum SafeASRRescueRegex {
         pattern: "\\bvolto\\b",
         options: [.caseInsensitive]
     )
+    static let itFlowDictationCues = try! NSRegularExpression(
+        pattern: "\\b(?:modell[oi]|trascrizion\\w*|dettat\\w*|whisper|parakeet|cohere|velocizz\\w*|lento|error[ei]|app)\\b",
+        options: [.caseInsensitive]
+    )
+    static let itFloorToFlow = try! NSRegularExpression(
+        pattern: "\\b(con|su|di|in)\\s+floor\\b",
+        options: [.caseInsensitive]
+    )
+    static let ananaToHanan = try! NSRegularExpression(
+        pattern: "\\banana\\b",
+        options: [.caseInsensitive]
+    )
+    static let heyGears = try! NSRegularExpression(
+        pattern: "\\bhey\\s+gears\\b",
+        options: [.caseInsensitive]
+    )
 }
 
 /// Applies strictly guarded multi-word and domain ASR rescues gated by configured terms and language cues.
@@ -834,6 +851,15 @@ public func applySafeASRRescues(_ text: String, terms: [String], language: Strin
     }
     if hasTerm("vulto") && hasMatch(SafeASRRescueRegex.vulto3DCues, in: out) {
         out = regexReplace(out, re: SafeASRRescueRegex.volto3D, with: "Vulto")
+    }
+    if hasTerm("flow") && !isEnglishPrimary && isItalian && hasMatch(SafeASRRescueRegex.itFlowDictationCues, in: out) {
+        out = regexReplace(out, re: SafeASRRescueRegex.itFloorToFlow, with: "$1 Flow")
+    }
+    if hasTerm("hanan") {
+        out = regexReplace(out, re: SafeASRRescueRegex.ananaToHanan, with: "Hanan")
+    }
+    if hasTerm("heygears") || hasTerm("heygears g1x") {
+        out = regexReplace(out, re: SafeASRRescueRegex.heyGears, with: "HeyGears")
     }
 
     return out
