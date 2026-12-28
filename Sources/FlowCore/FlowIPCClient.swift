@@ -76,21 +76,39 @@ public enum FlowIPCClient: Sendable {
 
         var buf = Data()
         var chunk = [UInt8](repeating: 0, count: 4096)
-        while !buf.contains(0x0A) {
-            let n = Darwin.read(fd, &chunk, chunk.count)
-            if n > 0 {
-                buf.append(contentsOf: chunk.prefix(n))
-                if buf.count > FlowIPCProtocol.maximumLineBytes { throw ClientError.malformedResponse }
-            } else if n < 0 && errno == EINTR {
-                continue
-            } else {
-                break
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        let maxSkippedEvents = 64
+        var skippedEvents = 0
+        let decoder = JSONDecoder()
+
+        while skippedEvents <= maxSkippedEvents {
+            while !buf.contains(0x0A) {
+                if Date() >= deadline { throw ClientError.malformedResponse }
+                let n = Darwin.read(fd, &chunk, chunk.count)
+                if n > 0 {
+                    buf.append(contentsOf: chunk.prefix(n))
+                    if buf.count > FlowIPCProtocol.maximumLineBytes { throw ClientError.malformedResponse }
+                } else if n < 0 && errno == EINTR {
+                    continue
+                } else {
+                    break
+                }
             }
+            guard let newline = buf.firstIndex(of: 0x0A) else { throw ClientError.malformedResponse }
+            let line = Data(buf[..<newline])
+            buf.removeSubrange(...newline)
+            if line.isEmpty { continue }
+            if let resp = try? decoder.decode(FlowIPCResponse.self, from: line),
+               resp.id == req.id || resp.id.isEmpty {
+                if let err = resp.error { throw ClientError.serverError(err) }
+                return resp
+            }
+            if (try? decoder.decode(FlowIPCEventEnvelope.self, from: line)) != nil {
+                skippedEvents += 1
+                continue
+            }
+            throw ClientError.malformedResponse
         }
-        guard let newline = buf.firstIndex(of: 0x0A) else { throw ClientError.malformedResponse }
-        let line = Data(buf[..<newline])
-        let resp = try JSONDecoder().decode(FlowIPCResponse.self, from: line)
-        if let err = resp.error { throw ClientError.serverError(err) }
-        return resp
+        throw ClientError.malformedResponse
     }
 }

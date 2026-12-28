@@ -111,4 +111,92 @@ final class FlowIPCServerTests: XCTestCase {
         send(try FlowIPCCodec.encode(FlowIPCRequest(id: "first", method: .health)), to: fd)
         XCTAssertNotNil(response(from: fd))
     }
+
+    func testEmitInsideHandlerOrdersResponseBeforeEventAndClientSucceeds() throws {
+        final class ServerBox: @unchecked Sendable {
+            var server: FlowIPCServer?
+        }
+        let directory = URL(fileURLWithPath: "/tmp/flow-ipc-" + UUID().uuidString.prefix(8))
+        let url = directory.appendingPathComponent("socket")
+        let box = ServerBox()
+        let server = FlowIPCServer(socketURL: url) { request in
+            box.server?.emit(.init(type: .status, correlationId: request.id, state: "recording"))
+            return .success(id: request.id, ["state": .string("recording")])
+        }
+        box.server = server
+        try server.start()
+        defer { server.stop(); try? FileManager.default.removeItem(at: directory) }
+
+        let clientReply = try FlowIPCClient.send(method: .start, socketURL: url)
+        XCTAssertEqual(clientReply.result?["state"], .string("recording"))
+
+        let fd = try connect(url.path)
+        defer { Darwin.close(fd) }
+        send(try FlowIPCCodec.encode(FlowIPCRequest(id: "order-check", method: .start)), to: fd)
+        var received = Data()
+        var lines: [Data] = []
+        while lines.count < 2, let chunk = response(from: fd) {
+            received.append(chunk)
+            while let newline = received.firstIndex(of: 0x0A) {
+                lines.append(Data(received[..<newline]))
+                received.removeSubrange(...newline)
+            }
+        }
+        XCTAssertEqual(lines.count, 2)
+        let firstLine = try JSONDecoder().decode(FlowIPCResponse.self, from: lines[0])
+        XCTAssertEqual(firstLine.id, "order-check")
+        XCTAssertEqual(firstLine.result?["state"], .string("recording"))
+        let secondLine = try JSONDecoder().decode(FlowIPCEventEnvelope.self, from: lines[1])
+        XCTAssertEqual(secondLine.event.correlationId, "order-check")
+        XCTAssertEqual(secondLine.event.state, "recording")
+    }
+
+    func testClientSkipsInterleavedEventBeforeMatchingResponse() throws {
+        let directory = URL(fileURLWithPath: "/tmp/flow-ipc-" + UUID().uuidString.prefix(8))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent("mock.sock")
+        let listenFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(listenFD, 0)
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = url.path.utf8CString
+        withUnsafeMutableBytes(of: &address.sun_path) { raw in
+            raw.initializeMemory(as: UInt8.self, repeating: 0)
+            for idx in pathBytes.indices { raw[idx] = UInt8(bitPattern: pathBytes[idx]) }
+        }
+        let len = MemoryLayout.offset(of: \sockaddr_un.sun_path)! + pathBytes.count
+        address.sun_len = UInt8(len)
+        let bound = withUnsafePointer(to: &address) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(listenFD, $0, socklen_t(len))
+            }
+        }
+        XCTAssertEqual(bound, 0)
+        XCTAssertEqual(Darwin.listen(listenFD, 1), 0)
+        defer {
+            Darwin.close(listenFD)
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            defer { done.signal() }
+            let conn = Darwin.accept(listenFD, nil, nil)
+            guard conn >= 0 else { return }
+            defer { Darwin.close(conn) }
+            var reqBuf = [UInt8](repeating: 0, count: 4096)
+            let n = Darwin.read(conn, &reqBuf, reqBuf.count)
+            guard n > 0, let req = try? FlowIPCCodec.decodeRequest(Data(reqBuf.prefix(n))) else { return }
+            let ev = FlowIPCEventEnvelope(event: .init(type: .status, correlationId: req.id, state: "recording"))
+            let resp = FlowIPCResponse.success(id: req.id, ["state": .string("recording")])
+            if let evData = try? FlowIPCCodec.encode(ev), let respData = try? FlowIPCCodec.encode(resp) {
+                evData.withUnsafeBytes { _ = Darwin.send(conn, $0.baseAddress, $0.count, 0) }
+                respData.withUnsafeBytes { _ = Darwin.send(conn, $0.baseAddress, $0.count, 0) }
+            }
+        }
+
+        let reply = try FlowIPCClient.send(method: .start, socketURL: url)
+        XCTAssertEqual(reply.result?["state"], .string("recording"))
+        XCTAssertEqual(done.wait(timeout: .now() + 2), .success)
+    }
 }

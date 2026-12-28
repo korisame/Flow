@@ -76,9 +76,7 @@ public final class FlowIPCServer: @unchecked Sendable {
     }
 
     public func emit(_ event: FlowIPCEvent) {
-        let work: @Sendable () -> Void = { [weak self] in self?.emitLocked(event) }
-        if DispatchQueue.getSpecific(key: queueKey) != nil { work() }
-        else { queue.async(execute: work) }
+        queue.async { [weak self] in self?.emitLocked(event) }
     }
 
     private func startLocked() throws {
