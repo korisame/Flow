@@ -1,6 +1,43 @@
 # Local speech profiles
 
-Flow keeps the built-in pinned Ultra model as its default. To select an existing local Whisper MLX installation, save `~/.flow/asr-profile.json` and restart Flow. Paths belong to this machine; they are never committed. This file is trusted local configuration and selects an executable with your user permissions. Flow does not download a runtime or weights for this optional mode.
+Flow keeps the built-in pinned Ultra model as its default. To select an existing local speech worker (native Rust Metal or legacy MLX Whisper/Cohere), save `~/.flow/asr-profile.json` and restart Flow. Paths belong to this machine; they are never committed. This file is trusted local configuration and selects an executable with your user permissions. Flow does not download a runtime or weights for this optional mode.
+
+## Native Rust Metal worker (`native-cohere-v2`, recommended)
+
+Build the standalone binary (zero Python runtime, links only Apple system frameworks):
+
+```sh
+cd engines/flow-speech-worker
+CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build --release
+```
+
+Install `target/release/FlowSpeechWorker` and point `~/.flow/asr-profile.json` to a `cohere-transcribe-2.0` GGUF model (such as `cohere-transcribe-2.0-Q5_K_M.gguf`):
+
+```json
+{
+  "version": 1,
+  "display_name": "Cohere Transcribe 2.0 (Q5_K_M Rust Metal)",
+  "model_label": "cohere-transcribe-2.0-q5_k_m-rust",
+  "selection_id": "cohere-transcribe-2.0-q5_k_m-rust",
+  "executable": "/absolute/path/to/FlowSpeechWorker",
+  "worker_kind": "native-cohere-v2",
+  "use_dictionary": false,
+  "idle_unload_seconds": 180,
+  "startup_timeout_seconds": 30,
+  "request_timeout_seconds": 90,
+  "engine_config": {
+    "model_path": "/absolute/path/to/cohere-transcribe-2.0-Q5_K_M.gguf",
+    "transcript_mode": "clean",
+    "backend": "metal",
+    "no_mmap": false,
+    "n_threads": 4
+  }
+}
+```
+
+Weights are memory-mapped read-only (`no_mmap: false`) so macOS can reclaim clean pages under memory pressure without swapping. Flow streams sanitized little-endian Float32 PCM inline over `stdin` (`pcm_f32_bytes` + `sample_rate`) with zero temporary WAV files on disk, warms pages asynchronously via `madvise(MADV_WILLNEED)`, supports cooperative cancellation over `SIGUSR1`, and exits cleanly when `FLOW_SPEECH_PARENT_PID` terminates.
+
+## Legacy Python MLX profile (`mlx-whisper` / `mlx-cohere-v2`)
 
 Example, with placeholders to replace:
 

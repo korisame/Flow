@@ -101,10 +101,10 @@ final class DictationPipeline: @unchecked Sendable {
                     guard let splitAt = ChunkSplitter.findSplitSample(
                         in: snapshot,
                         from: flags.3,
-                        minChunkSeconds: 6.0,
-                        targetChunkSeconds: 8.0,
-                        maxChunkSeconds: 11.0,
-                        minPauseSeconds: 0.25
+                        minChunkSeconds: 10.0,
+                        targetChunkSeconds: 14.0,
+                        maxChunkSeconds: 18.0,
+                        minPauseSeconds: 0.30
                     ),
                           splitAt > flags.3,
                           splitAt <= snapshot.count else {
@@ -218,13 +218,15 @@ final class DictationPipeline: @unchecked Sendable {
         session.start()
     }
 
-    func cancelIncrementalOnly() {
+    @discardableResult
+    func cancelIncrementalOnly() -> Bool {
         let session = incrementalLock.withLock { current -> IncrementalSession? in
             let old = current
             current = nil
             return old
         }
         session?.cancelImmediately()
+        return session != nil
     }
 
     func enqueue(
@@ -342,11 +344,13 @@ final class DictationPipeline: @unchecked Sendable {
             $0?.cancel()
             $0 = nil
         }
-        cancelIncrementalOnly()
+        let hadIncremental = cancelIncrementalOnly()
         for task in toCancel {
             task.cancel()
         }
-        hooks.currentTranscriber().stopExternalWorker()
+        if !toCancel.isEmpty || hadIncremental {
+            hooks.currentTranscriber().cancelActiveWork()
+        }
     }
 
     private var currentGeneration: UInt64 {

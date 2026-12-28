@@ -49,7 +49,7 @@ Verifies the SHA-256 checksum, installs `/Applications/FlowSwift.app`, clears ma
 
 ### Option 3: Direct DMG Download
 
-Download **`Flow-3.1.0-arm64.dmg`** from [GitHub Releases](https://github.com/korisame/Flow/releases/latest), drag `FlowSwift.app` into `Applications`, and clear macOS quarantine once (this open-source release is ad-hoc signed without a paid Apple Developer ID certificate):
+Download **`Flow-3.2.0-arm64.dmg`** from [GitHub Releases](https://github.com/korisame/Flow/releases/latest), drag `FlowSwift.app` into `Applications`, and clear macOS quarantine once (this open-source release is ad-hoc signed without a paid Apple Developer ID certificate):
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/FlowSwift.app
@@ -118,7 +118,8 @@ No Python or terminal setup needed. Flow downloads CoreML models natively from H
 | **Parakeet v2 (English)** | ~425 MB | 8 GB+ | English only | Fastest CoreML accuracy for English-only workflows |
 | **Canary 1B v2** *(beta)* | ~1.1 GB | 16 GB+ | 25 European langs | Optional 1B encoder-decoder model for deeper EU fidelity |
 | **SenseVoice Small** | ~250 MB | 8 GB+ | 50+ (EU & Asia) | Compact multilingual model covering Chinese + European/Asian languages |
-| **Custom Local MLX Profile** *(power users)* | custom | 16 GB+ | 99 languages | Run local MLX Whisper (e.g. Large v3 6-bit) via `asr-profile.json` |
+| **Custom Rust Metal Worker (`native-cohere-v2`)** *(power users)* | ~1.5 GB | 16 GB+ | 14 languages | Cohere Transcribe 2.0 `Q5_K_M` via `mmap` (~146-170 MB dirty RAM, zero Python, inline PCM) |
+| **Custom Local MLX Profile** *(legacy)* | custom | 16 GB+ | 99 languages | Run local MLX Whisper (e.g. Large v3 6-bit) via `asr-profile.json` |
 
 ---
 
@@ -161,17 +162,26 @@ To build a public ad-hoc signed `.dmg` with `SHA256SUMS.txt`:
 
 Advanced users running external MLX Whisper workers can see [local speech profiles](docs/local-speech-profiles.md) and [RECOVERY.md](RECOVERY.md).
 
-## Validation Summary (`3.1.0`)
+## Validation Summary (`3.2.0`)
 
-- Compiles all four targets (`FlowCore`, `FlowCLI`, `FlowApp`, `FlowCoreTests`) cleanly under `.swiftLanguageMode(.v6)` with `FluidAudio 0.18.5` in both debug and release builds, with `plutil -lint` verified on `Info.plist` and all 6 `.lproj/InfoPlist.strings` bundles, and `FlowCLI` bundled and signed inside `FlowSwift.app/Contents/MacOS/`.
-- `swift test`: **166 Swift unit tests passed**, 0 failures (`1` env-gated integration test `TranscriberLifecycleIntegrationTests` skipped unless `FLOW_ASR_QA_AUDIO` is provided; `167` total executed).
-- Python unit tests: **18 tests executed, 0 failures** (`8` optional MLX/`mlx_audio`/soundfile integration cases skipped on stock Python; `7/7` passed in the live MLX speech runtime).
+- Compiles all four Swift targets (`FlowCore`, `FlowCLI`, `FlowApp`, `FlowCoreTests`) cleanly under `.swiftLanguageMode(.v6)` with `FluidAudio 0.18.5` in debug and release builds, plus the native Rust Metal worker (`engines/flow-speech-worker`, `transcribe-cpp 0.6.0`).
+- `swift test`: **169 Swift unit tests passed**, 0 failures (`1` env-gated integration test `TranscriberLifecycleIntegrationTests` skipped unless `FLOW_ASR_QA_AUDIO` is provided; `170` total executed).
+- `cargo test` (`engines/flow-speech-worker`): **9 Rust unit tests passed**, 0 failures.
+- Python unit tests: **18 tests executed, 0 failures** (`8` optional MLX/`mlx_audio`/soundfile integration cases skipped on stock Python).
+- `plutil -lint` verified on `Info.plist` and all 6 `.lproj/InfoPlist.strings` bundles; `FlowCLI` bundled and signed inside `FlowSwift.app/Contents/MacOS/`.
 - Note: UI screenshots above and animated `demo.gif` were rendered directly from Flow's SwiftUI views with sample data; physical microphone capture and foreground Accessibility paste are exercised in interactive desktop sessions.
 
 ---
 
 <details>
-<summary><strong>Release History (v3.1.0 to v2.5.2)</strong></summary>
+<summary><strong>Release History (v3.2.0 to v2.5.2)</strong></summary>
+
+### 3.2.0
+- Added native **Rust + Metal** speech worker (`engines/flow-speech-worker`, `worker_kind: "native-cohere-v2"`) powered by `transcribe-cpp 0.6.0` with read-only `mmap` GGUF weights (`cohere-transcribe-2.0-Q5_K_M.gguf`), eliminating the Python/MLX runtime and cutting dirty memory footprint from ~2.56 GB to ~146-170 MB on Apple M4.
+- Added zero-WAV inline little-endian Float32 PCM streaming over `stdin`, cooperative `SIGUSR1` cancellation wired to `transcribe-cpp` `CancelToken`, non-blocking `madvise(MADV_WILLNEED)` page warming, and a `FLOW_SPEECH_PARENT_PID` watchdog.
+- Tuned incremental chunking thresholds to `10/14/18 s` (`0.30 s` pause) to match Rust Metal throughput (~25-29x realtime) with fewer mid-sentence chunk boundaries.
+- Fixed IPC framing (`FlowIPCServer` orders event emission after JSON-RPC responses; `FlowIPCClient` skips interleaved `FlowIPCEventEnvelope` lines) so `FlowCLI dictate start` and `cancel` behave reliably, and eliminated spurious `[asr] preload failed: exited` logs on immediate cancellation.
+- Added a `rust-worker-test` job to `.github/workflows/ci.yml` and updated `README.md` and `docs/local-speech-profiles.md`.
 
 ### 3.1.0
 - Added optional offline **Cohere Transcribe 2.0 (6-bit MLX)** speech worker (`mlx-cohere-v2`) with optimized decode path (no per-layer encoder eval, async decoder pipelining, interactive QoS + important disk I/O, active-only wired memory limit, 64 MB cache cap, and swap-eviction detection/recycling on hotkey press).

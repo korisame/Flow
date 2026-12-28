@@ -91,6 +91,10 @@ pub struct WorkerRequest {
     #[serde(default)]
     pub audio_path: Option<String>,
     #[serde(default)]
+    pub pcm_f32_bytes: Option<usize>,
+    #[serde(default)]
+    pub sample_rate: Option<u32>,
+    #[serde(default)]
     pub language: Option<String>,
 }
 
@@ -178,5 +182,15 @@ mod tests {
         assert_eq!(v["text"], "Ciao mondo.");
         assert_eq!(v["language"], "it");
         assert_eq!(v["timing"]["first_request"], 1.0);
+    }
+
+    #[test]
+    fn parses_inline_pcm_request() {
+        let raw = r#"{"pcm_f32_bytes":16,"sample_rate":16000,"language":"it"}"#;
+        let req: WorkerRequest = serde_json::from_str(raw).unwrap();
+        assert_eq!(req.pcm_f32_bytes, Some(16));
+        assert_eq!(req.sample_rate, Some(16000));
+        assert_eq!(req.language.as_deref(), Some("it"));
+        assert!(req.audio_path.is_none());
     }
 }

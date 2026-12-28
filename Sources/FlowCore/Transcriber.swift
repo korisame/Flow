@@ -175,6 +175,7 @@ public final class Transcriber: @unchecked Sendable {
     public var isLoaded: Bool { session.isLoaded && (!isOnDemand || workerState.current?.isRunning == true) }
     public var workerPID: Int? { workerState.current?.pid }
     public func stopExternalWorker() { workerState.current?.stopNow() }
+    public func cancelActiveWork() { workerState.current?.cancelActiveRequest() }
 
     public func validateInstallation() throws {
         switch configuration {

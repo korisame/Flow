@@ -13,25 +13,227 @@ use std::env;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 use transcribe_cpp::{
-    disable_logging, Error as TranscribeError, Model, ModelOptions, RunOptions, Session,
-    SessionOptions, Task, TimestampKind, TranscriptStyle,
+    disable_logging, CancelToken, Error as TranscribeError, Model, ModelOptions, RunOptions,
+    Session, SessionOptions, Task, TimestampKind, TranscriptStyle,
 };
 
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
+const MAX_PCM_BYTES: usize = 64 * 1024 * 1024;
 const MIN_SAMPLES_20MS: usize = 320;
+#[cfg(target_os = "macos")]
+const MADVISE_CHUNK_BYTES: usize = 16 * 1024 * 1024;
+
+#[cfg(unix)]
+static CANCEL_PIPE_WRITE_FD: AtomicI32 = AtomicI32::new(-1);
+
+#[cfg(unix)]
+mod sys_unix {
+    use std::ffi::c_void;
+
+    #[cfg(target_os = "macos")]
+    pub const SIGUSR1: i32 = 30;
+    #[cfg(not(target_os = "macos"))]
+    pub const SIGUSR1: i32 = 10;
+
+    pub const ESRCH: i32 = 3;
+    pub const F_GETFL: i32 = 3;
+    pub const F_SETFL: i32 = 4;
+    #[cfg(target_os = "macos")]
+    pub const O_NONBLOCK: i32 = 4;
+    #[cfg(not(target_os = "macos"))]
+    pub const O_NONBLOCK: i32 = 0o4000;
+
+    #[cfg(target_os = "macos")]
+    pub const PROT_READ: i32 = 1;
+    #[cfg(target_os = "macos")]
+    pub const MAP_PRIVATE: i32 = 2;
+    #[cfg(target_os = "macos")]
+    pub const MADV_WILLNEED: i32 = 3;
+
+    extern "C" {
+        pub fn pipe(fds: *mut i32) -> i32;
+        pub fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+        pub fn read(fd: i32, buf: *mut c_void, count: usize) -> isize;
+        pub fn write(fd: i32, buf: *const c_void, count: usize) -> isize;
+        pub fn close(fd: i32) -> i32;
+        pub fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
+        pub fn kill(pid: i32, sig: i32) -> i32;
+        #[cfg(target_os = "macos")]
+        pub fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32;
+        #[cfg(target_os = "macos")]
+        pub fn setiopolicy_np(iotype: i32, scope: i32, policy: i32) -> i32;
+        #[cfg(target_os = "macos")]
+        pub fn mmap(
+            addr: *mut c_void,
+            len: usize,
+            prot: i32,
+            flags: i32,
+            fd: i32,
+            offset: i64,
+        ) -> *mut c_void;
+        #[cfg(target_os = "macos")]
+        pub fn madvise(addr: *mut c_void, len: usize, advice: i32) -> i32;
+        #[cfg(target_os = "macos")]
+        pub fn munmap(addr: *mut c_void, len: usize) -> i32;
+    }
+}
+
+#[cfg(unix)]
+extern "C" fn handle_sigusr1(_sig: i32) {
+    let fd = CANCEL_PIPE_WRITE_FD.load(Ordering::Acquire);
+    if fd >= 0 {
+        let byte: u8 = 1;
+        unsafe {
+            let _ = sys_unix::write(fd, &byte as *const u8 as *const _, 1);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn install_cancel_signal_watcher(active_cancel: Arc<Mutex<Option<CancelToken>>>) {
+    let mut fds = [0i32; 2];
+    if unsafe { sys_unix::pipe(fds.as_mut_ptr()) } != 0 {
+        return;
+    }
+    let read_fd = fds[0];
+    let write_fd = fds[1];
+    unsafe {
+        let flags = sys_unix::fcntl(write_fd, sys_unix::F_GETFL);
+        if flags >= 0 {
+            let _ = sys_unix::fcntl(write_fd, sys_unix::F_SETFL, flags | sys_unix::O_NONBLOCK);
+        }
+    }
+    CANCEL_PIPE_WRITE_FD.store(write_fd, Ordering::Release);
+    unsafe {
+        let _ = sys_unix::signal(sys_unix::SIGUSR1, handle_sigusr1);
+    }
+
+    thread::spawn(move || {
+        let mut buf = [0u8; 64];
+        loop {
+            let n = unsafe { sys_unix::read(read_fd, buf.as_mut_ptr() as *mut _, buf.len()) };
+            if n > 0 {
+                if let Ok(guard) = active_cancel.lock() {
+                    if let Some(token) = guard.as_ref() {
+                        token.cancel();
+                    }
+                }
+            } else if n == 0 {
+                break;
+            } else {
+                let err = io::Error::last_os_error().raw_os_error();
+                if err == Some(4) {
+                    continue; // EINTR
+                }
+                break;
+            }
+        }
+        unsafe {
+            let _ = sys_unix::close(read_fd);
+        }
+    });
+}
+
+#[cfg(not(unix))]
+fn install_cancel_signal_watcher(_active_cancel: Arc<Mutex<Option<CancelToken>>>) {}
+
+#[cfg(unix)]
+fn spawn_parent_watchdog(active_cancel: Arc<Mutex<Option<CancelToken>>>) {
+    let Ok(raw) = env::var("FLOW_SPEECH_PARENT_PID") else {
+        return;
+    };
+    let Ok(ppid) = raw.trim().parse::<i32>() else {
+        return;
+    };
+    if ppid <= 1 {
+        return;
+    }
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_secs(1));
+        let rc = unsafe { sys_unix::kill(ppid, 0) };
+        if rc == -1 && io::Error::last_os_error().raw_os_error() == Some(sys_unix::ESRCH) {
+            if let Ok(guard) = active_cancel.lock() {
+                if let Some(token) = guard.as_ref() {
+                    token.cancel();
+                }
+            }
+            std::process::exit(0);
+        }
+    });
+}
+
+#[cfg(not(unix))]
+fn spawn_parent_watchdog(_active_cancel: Arc<Mutex<Option<CancelToken>>>) {}
+
+#[cfg(target_os = "macos")]
+fn spawn_madvise_willneed(model_path: String, warming: Arc<AtomicBool>) {
+    if warming
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    thread::spawn(move || {
+        use std::os::unix::io::AsRawFd;
+        struct ResetGuard(Arc<AtomicBool>);
+        impl Drop for ResetGuard {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
+        let _guard = ResetGuard(warming);
+
+        let Ok(file) = fs::File::open(&model_path) else {
+            return;
+        };
+        let Ok(meta) = file.metadata() else {
+            return;
+        };
+        let len = meta.len() as usize;
+        if len == 0 {
+            return;
+        }
+        let ptr = unsafe {
+            sys_unix::mmap(
+                std::ptr::null_mut(),
+                len,
+                sys_unix::PROT_READ,
+                sys_unix::MAP_PRIVATE,
+                file.as_raw_fd(),
+                0,
+            )
+        };
+        if ptr as isize == -1 {
+            return;
+        }
+        let mut offset = 0usize;
+        while offset < len {
+            let chunk = MADVISE_CHUNK_BYTES.min(len - offset);
+            unsafe {
+                let _ = sys_unix::madvise(ptr.add(offset), chunk, sys_unix::MADV_WILLNEED);
+            }
+            offset += chunk;
+        }
+        unsafe {
+            let _ = sys_unix::munmap(ptr, len);
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn spawn_madvise_willneed(_model_path: String, _warming: Arc<AtomicBool>) {}
 
 #[cfg(target_os = "macos")]
 fn boost_process_priority() {
-    extern "C" {
-        fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32;
-        fn setiopolicy_np(iotype: i32, scope: i32, policy: i32) -> i32;
-    }
     // QOS_CLASS_USER_INTERACTIVE = 0x21; IOPOL_TYPE_DISK = 0, SCOPE_PROCESS = 0, IOPOL_IMPORTANT = 1
     unsafe {
-        let _ = pthread_set_qos_class_self_np(0x21, 0);
-        let _ = setiopolicy_np(0, 0, 1);
+        let _ = sys_unix::pthread_set_qos_class_self_np(0x21, 0);
+        let _ = sys_unix::setiopolicy_np(0, 0, 1);
     }
 }
 
@@ -69,6 +271,7 @@ fn run_transcribe(
     style: TranscriptStyle,
     language: Option<String>,
     spec_k_drafts: i32,
+    active_cancel: Option<&Arc<Mutex<Option<CancelToken>>>>,
 ) -> Result<(String, Option<String>), String> {
     if pcm.len() < MIN_SAMPLES_20MS {
         return Ok((String::new(), None));
@@ -81,8 +284,31 @@ fn run_transcribe(
         spec_k_drafts,
         ..Default::default()
     };
-    match session.run(pcm, &opts) {
+
+    let token = if let Some(slot) = active_cancel {
+        let t = CancelToken::new();
+        session.set_cancel_token(&t);
+        if let Ok(mut guard) = slot.lock() {
+            *guard = Some(t.clone());
+        }
+        Some(t)
+    } else {
+        None
+    };
+
+    let outcome = session.run(pcm, &opts);
+
+    if let Some(slot) = active_cancel {
+        if let Ok(mut guard) = slot.lock() {
+            *guard = None;
+        }
+        session.clear_cancel_token();
+    }
+    drop(token);
+
+    match outcome {
         Ok(transcript) => Ok((transcript.text.trim().to_string(), transcript.language)),
+        Err(TranscribeError::Aborted { .. }) => Err("cancelled".into()),
         Err(TranscribeError::OutputTruncated { message, partial }) => {
             if let Some(p) = partial {
                 let text = p.text.trim().to_string();
@@ -108,6 +334,11 @@ fn run_transcribe(
 }
 
 fn serve(config_path: &str) -> i32 {
+    let active_cancel: Arc<Mutex<Option<CancelToken>>> = Arc::new(Mutex::new(None));
+    let warming = Arc::new(AtomicBool::new(false));
+    spawn_parent_watchdog(Arc::clone(&active_cancel));
+    install_cancel_signal_watcher(Arc::clone(&active_cancel));
+
     let stdout = io::stdout();
     let mut out = stdout.lock();
     let t0 = Instant::now();
@@ -170,6 +401,9 @@ fn serve(config_path: &str) -> i32 {
             return 1;
         }
     };
+    if !cfg.no_mmap {
+        spawn_madvise_willneed(cfg.model_path.clone(), Arc::clone(&warming));
+    }
 
     let sess_opts = SessionOptions {
         n_threads: cfg.n_threads.max(1),
@@ -216,6 +450,7 @@ fn serve(config_path: &str) -> i32 {
     let stdin = io::stdin();
     let mut reader = BufReader::new(stdin.lock());
     let mut line_buf = Vec::with_capacity(4096);
+    let mut pcm_buf: Vec<u8> = Vec::new();
     let mut first_request = 1.0f64;
 
     loop {
@@ -268,6 +503,9 @@ fn serve(config_path: &str) -> i32 {
                 return 0;
             }
             if op == "warmup" {
+                if !cfg.no_mmap {
+                    spawn_madvise_willneed(cfg.model_path.clone(), Arc::clone(&warming));
+                }
                 let _ = emit(
                     &mut out,
                     &WarmupResponse {
@@ -279,31 +517,70 @@ fn serve(config_path: &str) -> i32 {
             }
         }
 
-        let audio_path = match req.audio_path.as_deref().map(str::trim) {
-            Some(p) if !p.is_empty() => p,
-            _ => {
-                let _ = emit(
-                    &mut out,
-                    &ErrorResponse {
-                        error: "missing audio_path".into(),
-                    },
-                );
-                continue;
-            }
-        };
-
         let t_req = Instant::now();
-        let pcm = match wav::load_wav_mono_16k(Path::new(audio_path)) {
-            Ok(p) => p,
-            Err(err) => {
+        let pcm = if let Some(n_bytes) = req.pcm_f32_bytes {
+            if n_bytes > MAX_PCM_BYTES || n_bytes % 4 != 0 {
                 let _ = emit(
                     &mut out,
                     &ErrorResponse {
-                        error: format!("wav_error: {err}"),
+                        error: format!("invalid pcm_f32_bytes: {n_bytes}"),
                     },
                 );
-                first_request = 0.0;
-                continue;
+                break;
+            }
+            if pcm_buf.len() < n_bytes {
+                pcm_buf.resize(n_bytes, 0);
+            }
+            if n_bytes > 0 {
+                if let Err(err) = reader.read_exact(&mut pcm_buf[..n_bytes]) {
+                    let _ = emit(
+                        &mut out,
+                        &ErrorResponse {
+                            error: format!("pcm_read_error: {err}"),
+                        },
+                    );
+                    break;
+                }
+            }
+            let sr = req.sample_rate.unwrap_or(wav::TARGET_SAMPLE_RATE);
+            match wav::pcm_from_le_f32_bytes(&pcm_buf[..n_bytes], sr) {
+                Ok(p) => p,
+                Err(err) => {
+                    let _ = emit(
+                        &mut out,
+                        &ErrorResponse {
+                            error: format!("pcm_error: {err}"),
+                        },
+                    );
+                    first_request = 0.0;
+                    continue;
+                }
+            }
+        } else {
+            let audio_path = match req.audio_path.as_deref().map(str::trim) {
+                Some(p) if !p.is_empty() => p,
+                _ => {
+                    let _ = emit(
+                        &mut out,
+                        &ErrorResponse {
+                            error: "missing audio_path or pcm_f32_bytes".into(),
+                        },
+                    );
+                    continue;
+                }
+            };
+            match wav::load_wav_mono_16k(Path::new(audio_path)) {
+                Ok(p) => p,
+                Err(err) => {
+                    let _ = emit(
+                        &mut out,
+                        &ErrorResponse {
+                            error: format!("wav_error: {err}"),
+                        },
+                    );
+                    first_request = 0.0;
+                    continue;
+                }
             }
         };
 
@@ -314,6 +591,7 @@ fn serve(config_path: &str) -> i32 {
             style,
             req_lang.clone(),
             cfg.spec_k_drafts,
+            Some(&active_cancel),
         ) {
             Ok((text, detected_lang)) => {
                 let wall_s = t_req.elapsed().as_secs_f64();
@@ -336,7 +614,9 @@ fn serve(config_path: &str) -> i32 {
                 }
             }
             Err(err) => {
-                let _ = emit(&mut out, &ErrorResponse { error: err });
+                if emit(&mut out, &ErrorResponse { error: err }).is_err() {
+                    break;
+                }
             }
         }
         first_request = 0.0;
@@ -436,7 +716,7 @@ fn run_bench(model_path: &str, manifest_path: &str, out_path: &str, engine_name:
     };
     let load_s = t0.elapsed().as_secs_f64();
     eprintln!(
-        "[{engine_name}] loaded {} clips in {load_s:.3}s backend={:?}",
+        "[{engine_name}] loaded {} clips in {load_s:.3}s backend={}",
         loaded.len(),
         model.backend()
     );
@@ -444,7 +724,7 @@ fn run_bench(model_path: &str, manifest_path: &str, out_path: &str, engine_name:
     let mut results = Vec::with_capacity(loaded.len() + 1);
     for (idx, (clip, pcm, dur)) in loaded.iter().enumerate() {
         let t1 = Instant::now();
-        let text = match run_transcribe(&mut session, pcm, TranscriptStyle::Clean, None, -1) {
+        let text = match run_transcribe(&mut session, pcm, TranscriptStyle::Clean, None, -1, None) {
             Ok((t, _)) => t,
             Err(e) => {
                 eprintln!("[{engine_name}] clip {} failed: {e}", clip.id);
@@ -454,7 +734,10 @@ fn run_bench(model_path: &str, manifest_path: &str, out_path: &str, engine_name:
         let dt = t1.elapsed().as_secs_f64();
         let mode = if idx == 0 { "cold_auto" } else { "warm_auto" };
         let rtfx = dur / dt.max(1e-6);
-        eprintln!("[{engine_name}][{mode}] {} ({dur:.1}s): {dt:.3}s (rtfx={rtfx:.1}x) -> {text}", clip.id);
+        eprintln!(
+            "[{engine_name}][{mode}] {} ({dur:.1}s): {dt:.3}s (rtfx={rtfx:.1}x) -> {text}",
+            clip.id
+        );
         results.push(BenchResultOut {
             id: clip.id.clone(),
             expected_lang: clip.expected_lang.clone(),
@@ -467,10 +750,9 @@ fn run_bench(model_path: &str, manifest_path: &str, out_path: &str, engine_name:
         });
     }
 
-    // Warm repeat of clip 0
     if let Some((clip, pcm, dur)) = loaded.first() {
         let t1 = Instant::now();
-        match run_transcribe(&mut session, pcm, TranscriptStyle::Clean, None, -1) {
+        match run_transcribe(&mut session, pcm, TranscriptStyle::Clean, None, -1, None) {
             Ok((text, _)) => {
                 let dt = t1.elapsed().as_secs_f64();
                 let rtfx = dur / dt.max(1e-6);

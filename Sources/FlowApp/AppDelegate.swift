@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 import FlowCore
 
 let APP_NAME = "Flow"
-let APP_VERSION = "3.1.0"
+let APP_VERSION = "3.2.0"
 let KOFI_URL = "https://ko-fi.com/shaungori"
 
 @MainActor
@@ -69,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         initialState: (state: "loading", modelReady: false, statusKind: StatusKind.loading)
     )
     private let pendingJobContextLock = OSAllocatedUnfairLock<DictationPipeline.DictationJobContext>(initialState: .standard)
+    private let preloadTaskLock = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
     private let runtime = FlowRuntime()
 
     private var hud: HudPanel?
@@ -558,6 +559,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private nonisolated func cancelActive(trigger: String) {
         stopLivePreview()
+        let preload = preloadTaskLock.withLock { task -> Task<Void, Never>? in
+            let old = task
+            task = nil
+            return old
+        }
+        preload?.cancel()
         pendingJobContextLock.withLock { $0 = .standard }
         _ = recorder.stop(skipTail: true)
         audioDucker.restore()
@@ -581,20 +588,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 cleanupModel.warmUp()
             }
         }
-        Task.detached { [weak self] in
+        let task = Task.detached { [weak self] in
             do {
                 let recycled = await transcriber.recycleIfSwappedOut()
+                guard !Task.isCancelled else { return }
                 if recycled || !transcriber.isLoaded {
                     try await transcriber.ensureLoaded()
                 }
-                guard let self else { return }
+                guard let self, !Task.isCancelled else { return }
                 if !self.recorder.isRecording && !(self.runtime.pipeline?.isBusy ?? false) {
                     self.runtime.memoryManager?.scheduleAsrIdleUnload()
                 }
             } catch {
+                if Task.isCancelled || error is CancellationError {
+                    return
+                }
                 flowLog("[asr] preload failed: \(error)")
             }
         }
+        let previous = preloadTaskLock.withLock { current -> Task<Void, Never>? in
+            let old = current
+            current = task
+            return old
+        }
+        previous?.cancel()
     }
 
     // MARK: - Live preview

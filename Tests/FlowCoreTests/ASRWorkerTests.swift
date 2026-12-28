@@ -134,27 +134,80 @@ final class ASRWorkerTests: XCTestCase {
 
     func testNativeWorkerKindLaunchesExecutableDirectly() async throws {
         let argsFile = directory.appendingPathComponent("native_args.txt")
+        let pcmFile = directory.appendingPathComponent("native_pcm.bin")
+        let sigFile = directory.appendingPathComponent("native_sig.txt")
         let script = """
-        printf '%s\\n' "$@" > "\(argsFile.path)"
-        printf '%s\\n' '{"ready":true,"backend":"metal"}'
-        while IFS= read -r request; do
-          printf '%s\\n' "$request" >> "$FLOW_MOCK_REQUESTS"
-          case "$request" in
-            *unload*) printf '%s\\n' '{"unloaded":true}'; exit 0 ;;
-            *) printf '%s\\n' '{"text":"Ciao da Rust","language":"it"}' ;;
-          esac
-        done
+        import json, os, signal, sys
+        with open("\(argsFile.path)", "w") as f:
+            f.write("\\n".join(sys.argv[1:]) + "\\n")
+        def on_usr1(_s, _f):
+            with open("\(sigFile.path)", "w") as f:
+                f.write("SIGUSR1\\n")
+        signal.signal(signal.SIGUSR1, on_usr1)
+        sys.stdout.write('{"ready":true,"backend":"mtl0"}\\n')
+        sys.stdout.flush()
+        while True:
+            line = sys.stdin.buffer.readline()
+            if not line:
+                break
+            req = json.loads(line.decode("utf-8"))
+            with open("\(pcmFile.path).json", "a") as f:
+                f.write(json.dumps(req) + "\\n")
+            if req.get("operation") == "unload":
+                sys.stdout.write('{"unloaded":true}\\n')
+                sys.stdout.flush()
+                break
+            if req.get("operation") == "warmup":
+                sys.stdout.write('{"warmed":true,"wall_s":0.0}\\n')
+                sys.stdout.flush()
+                continue
+            n = int(req.get("pcm_f32_bytes", 0))
+            raw = sys.stdin.buffer.read(n) if n > 0 else b""
+            with open("\(pcmFile.path)", "wb") as f:
+                f.write(raw)
+            sys.stdout.write('{"text":"Ciao da Rust","language":"it"}\\n')
+            sys.stdout.flush()
         """
-        let nativeProfile = try profile(script: script, extra: ["worker_kind": "native-cohere-v2", "use_dictionary": false])
+        let binary = directory.appendingPathComponent("FlowMockNative")
+        try ("#!/usr/bin/env python3\n" + script).write(to: binary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary.path)
+        let profileURL = directory.appendingPathComponent("native_profile.json")
+        let profileObj: [String: Any] = [
+            "version": 1, "display_name": "Mock native", "model_label": "native-fixture", "selection_id": "mock-native",
+            "executable": binary.path, "worker_kind": "native-cohere-v2", "use_dictionary": false,
+            "startup_timeout_seconds": 2, "request_timeout_seconds": 2,
+            "engine_config": ["model_path": directory.path],
+        ]
+        try JSONSerialization.data(withJSONObject: profileObj).write(to: profileURL)
+        let nativeProfile = try ASRWorkerConfiguration(url: profileURL)
         XCTAssertTrue(nativeProfile.isNativeWorker)
         let transcriber = Transcriber(configuration: .worker(nativeProfile))
-        let res = try await transcriber.transcribe([0, 0.25, -0.25], language: "it")
+        let samples: [Float] = [0.0, 0.25, .nan]
+        let res = try await transcriber.transcribe(samples, language: "it")
         XCTAssertEqual(res.text, "Ciao da Rust")
         XCTAssertEqual(res.detectedLanguage, "it")
         let argsText = try String(contentsOf: argsFile, encoding: .utf8)
             .split(separator: "\n").map(String.init)
         XCTAssertEqual(argsText.count, 1, "Native worker must receive only [configURL.path], not a .py script")
         XCTAssertTrue(argsText[0].hasSuffix("engine.json"))
+        let reqLog = try String(contentsOfFile: pcmFile.path + ".json", encoding: .utf8)
+        let reqObj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(reqLog.trimmingCharacters(in: .whitespacesAndNewlines).utf8)) as? [String: Any]
+        )
+        XCTAssertEqual(reqObj["pcm_f32_bytes"] as? Int, 12)
+        XCTAssertEqual(reqObj["sample_rate"] as? Int, 16000)
+        XCTAssertNil(reqObj["audio_path"])
+        let rawPCM = try Data(contentsOf: pcmFile)
+        XCTAssertEqual(rawPCM.count, 12)
+        let expectedBytes = ASRWorkerProcess.encodeLittleEndianFloat32([0.0, 0.25, 0.0])
+        XCTAssertEqual(rawPCM, expectedBytes)
+        let keptPID = try XCTUnwrap(transcriber.workerPID)
+        transcriber.cancelActiveWork()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(transcriber.isLoaded, "SIGUSR1 cancel must keep warm native worker alive")
+        XCTAssertEqual(transcriber.workerPID, keptPID)
+        let sig = try String(contentsOf: sigFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(sig, "SIGUSR1")
         await transcriber.unload()
         XCTAssertFalse(transcriber.isLoaded)
     }

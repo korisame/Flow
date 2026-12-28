@@ -167,6 +167,27 @@ pub fn parse_wav_mono_16k(bytes: &[u8]) -> Result<Vec<f32>, WavError> {
     Ok(resample_linear(&mono, sample_rate, TARGET_SAMPLE_RATE))
 }
 
+/// Decode raw little-endian IEEE 754 float32 mono PCM bytes, sanitizing non-finite
+/// samples and resampling to 16 kHz when `sample_rate != TARGET_SAMPLE_RATE`.
+pub fn pcm_from_le_f32_bytes(bytes: &[u8], sample_rate: u32) -> Result<Vec<f32>, WavError> {
+    if bytes.len() % 4 != 0 {
+        return Err(WavError("pcm_f32_bytes must be a multiple of 4".into()));
+    }
+    if sample_rate == 0 {
+        return Err(WavError("invalid sample rate".into()));
+    }
+    let count = bytes.len() / 4;
+    let mut mono = Vec::with_capacity(count);
+    for chunk in bytes.chunks_exact(4) {
+        let sample = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        mono.push(sanitize_sample(sample));
+    }
+    if sample_rate == TARGET_SAMPLE_RATE || mono.is_empty() {
+        return Ok(mono);
+    }
+    Ok(resample_linear(&mono, sample_rate, TARGET_SAMPLE_RATE))
+}
+
 fn resample_linear(input: &[f32], src_sr: u32, dst_sr: u32) -> Vec<f32> {
     if input.is_empty() || src_sr == dst_sr {
         return input.to_vec();
@@ -288,5 +309,20 @@ mod tests {
     fn rejects_invalid_header() {
         assert!(parse_wav_mono_16k(b"NOPE").is_err());
         assert!(parse_wav_mono_16k(b"RIFF\x04\x00\x00\x00WAVE").is_err());
+    }
+
+    #[test]
+    fn decodes_inline_le_f32_pcm_and_resamples() {
+        let samples = [0.0f32, 0.5, -0.5, f32::NAN, f32::INFINITY, 1.5];
+        let mut bytes = Vec::with_capacity(samples.len() * 4);
+        for s in samples {
+            bytes.extend_from_slice(&s.to_le_bytes());
+        }
+        let decoded = pcm_from_le_f32_bytes(&bytes, 16_000).unwrap();
+        assert_eq!(decoded, vec![0.0, 0.5, -0.5, 0.0, 0.0, 1.0]);
+
+        let half = pcm_from_le_f32_bytes(&bytes, 32_000).unwrap();
+        assert_eq!(half.len(), 3);
+        assert!(pcm_from_le_f32_bytes(&[0u8; 3], 16_000).is_err());
     }
 }

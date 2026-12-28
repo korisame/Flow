@@ -128,18 +128,37 @@ final class ASRWorkerProcess: @unchecked Sendable {
     func transcribe(_ samples: [Float], dictionary: [String], language: String?) async throws -> ASRWorkerTranscript {
         try await perform { [self] in
             guard isRunning else { throw ASRWorkerError.exited }
-            let audio = directory.appendingPathComponent("\(UUID().uuidString).wav")
-            defer { try? FileManager.default.removeItem(at: audio) }
-            try Self.writeWAV(samples, to: audio, pcm16: false)
-            var request: [String: Any] = ["audio_path": audio.path]
+            let deadline = Date().addingTimeInterval(Self.requestBudget(
+                base: configuration.requestTimeout, audioSeconds: Double(samples.count) / 16000))
+            let tempAudioURL: URL?
+            let pcmPayload: Data?
+            var request: [String: Any] = [:]
+            if configuration.isNativeWorker {
+                let pcmData = Self.encodeLittleEndianFloat32(samples)
+                guard pcmData.count <= 64 * 1024 * 1024 else { throw ASRWorkerError.excessiveResponse }
+                tempAudioURL = nil
+                pcmPayload = pcmData
+                request["pcm_f32_bytes"] = pcmData.count
+                request["sample_rate"] = 16000
+            } else {
+                let audio = directory.appendingPathComponent("\(UUID().uuidString).wav")
+                try Self.writeWAV(samples, to: audio, pcm16: false)
+                tempAudioURL = audio
+                pcmPayload = nil
+                request["audio_path"] = audio.path
+            }
+            defer {
+                if let tempAudioURL { try? FileManager.default.removeItem(at: tempAudioURL) }
+            }
             if configuration.useDictionary { request["hotwords"] = dictionary }
             if let language { request["language"] = language }
             let preferred = Self.preferredLanguageCodes()
             if !preferred.isEmpty { request["preferred_languages"] = preferred }
-            let deadline = Date().addingTimeInterval(Self.requestBudget(
-                base: configuration.requestTimeout, audioSeconds: Double(samples.count) / 16000))
             do {
                 try send(request, deadline: deadline)
+                if let pcmPayload, !pcmPayload.isEmpty {
+                    try writeAll(pcmPayload, deadline: deadline)
+                }
                 let response = try receive(deadline: deadline)
                 if response["error"] != nil {
                     // Application-level error over a healthy JSONL pipe: keep the warm worker alive.
@@ -188,7 +207,7 @@ final class ASRWorkerProcess: @unchecked Sendable {
     }
 
     func warmUp(ifIdleFor minIdleSeconds: Double = 15.0) async {
-        guard configuration.kind == "mlx-cohere-v2", !Task.isCancelled else { return }
+        guard configuration.kind == "mlx-cohere-v2" || configuration.isNativeWorker, !Task.isCancelled else { return }
         _ = try? await perform { [self] in
             guard isRunning else { return }
             guard Date().timeIntervalSince(lastActivityAt) >= minIdleSeconds else { return }
@@ -202,6 +221,19 @@ final class ASRWorkerProcess: @unchecked Sendable {
             } catch {
                 stopNow()
             }
+        }
+    }
+
+    func cancelActiveRequest() {
+        guard configuration.isNativeWorker else {
+            stopNow()
+            return
+        }
+        terminationLock.lock()
+        let pidToSignal = (launched && process.isRunning) ? process.processIdentifier : nil
+        terminationLock.unlock()
+        if let pidToSignal {
+            _ = Darwin.kill(pidToSignal, SIGUSR1)
         }
     }
 
@@ -282,20 +314,51 @@ final class ASRWorkerProcess: @unchecked Sendable {
         throw ASRWorkerError.timeout
     }
 
-    private func send(_ value: [String: Any], deadline: Date) throws {
-        var data = try JSONSerialization.data(withJSONObject: value); data.append(10)
-        guard data.count <= 65536 else { throw ASRWorkerError.excessiveResponse }
+    private func writeAll(_ data: Data, deadline: Date) throws {
         let fd = input.fileHandleForWriting.fileDescriptor
         try data.withUnsafeBytes { bytes in
+            guard let base = bytes.baseAddress else { return }
             var offset = 0
             while offset < bytes.count {
                 try wait(fd, events: Int16(POLLOUT), deadline: deadline)
-                let count = Darwin.write(fd, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+                let count = Darwin.write(fd, base.advanced(by: offset), bytes.count - offset)
                 if count > 0 { offset += count }
                 else if count < 0 && [EINTR, EAGAIN].contains(errno) { continue }
                 else { throw ASRWorkerError.exited }
             }
         }
+    }
+
+    private func send(_ value: [String: Any], deadline: Date) throws {
+        var data = try JSONSerialization.data(withJSONObject: value); data.append(10)
+        guard data.count <= 65536 else { throw ASRWorkerError.excessiveResponse }
+        try writeAll(data, deadline: deadline)
+    }
+
+    static func encodeLittleEndianFloat32(_ samples: [Float]) -> Data {
+        var data = Data(capacity: samples.count * 4)
+        #if _endian(little)
+        if samples.contains(where: { !$0.isFinite }) {
+            let sanitized = samples.map { $0.isFinite ? $0 : Float(0) }
+            sanitized.withUnsafeBytes { raw in
+                if let base = raw.baseAddress, !raw.isEmpty {
+                    data.append(base.assumingMemoryBound(to: UInt8.self), count: raw.count)
+                }
+            }
+        } else {
+            samples.withUnsafeBytes { raw in
+                if let base = raw.baseAddress, !raw.isEmpty {
+                    data.append(base.assumingMemoryBound(to: UInt8.self), count: raw.count)
+                }
+            }
+        }
+        #else
+        for sample in samples {
+            var bits = (sample.isFinite ? sample : Float(0)).bitPattern.littleEndian
+            withUnsafeBytes(of: &bits) { data.append(contentsOf: $0) }
+        }
+        #endif
+        return data
     }
 
     private func receive(deadline: Date) throws -> [String: Any] {
