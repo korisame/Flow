@@ -3,7 +3,7 @@ import FlowCore
 
 private func usage() {
     print("""
-    Flow CLI v3.2.0
+    Flow CLI v3.2.1
     Usage:
       FlowCLI status
       FlowCLI last [--json]
@@ -34,7 +34,7 @@ case "-h", "--help", "help":
     usage()
 
 case "version":
-    print("3.2.0")
+    print("3.2.1")
 
 case "status":
     do {

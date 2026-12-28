@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 import FlowCore
 
 let APP_NAME = "Flow"
-let APP_VERSION = "3.2.0"
+let APP_VERSION = "3.2.1"
 let KOFI_URL = "https://ko-fi.com/shaungori"
 
 @MainActor

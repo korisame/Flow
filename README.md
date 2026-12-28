@@ -49,7 +49,7 @@ Verifies the SHA-256 checksum, installs `/Applications/FlowSwift.app`, clears ma
 
 ### Option 3: Direct DMG Download
 
-Download **`Flow-3.2.0-arm64.dmg`** from [GitHub Releases](https://github.com/korisame/Flow/releases/latest), drag `FlowSwift.app` into `Applications`, and clear macOS quarantine once (this open-source release is ad-hoc signed without a paid Apple Developer ID certificate):
+Download **`Flow-3.2.1-arm64.dmg`** from [GitHub Releases](https://github.com/korisame/Flow/releases/latest), drag `FlowSwift.app` into `Applications`, and clear macOS quarantine once (this open-source release is ad-hoc signed without a paid Apple Developer ID certificate):
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/FlowSwift.app
@@ -162,10 +162,10 @@ To build a public ad-hoc signed `.dmg` with `SHA256SUMS.txt`:
 
 Advanced users running external MLX Whisper workers can see [local speech profiles](docs/local-speech-profiles.md) and [RECOVERY.md](RECOVERY.md).
 
-## Validation Summary (`3.2.0`)
+## Validation Summary (`3.2.1`)
 
 - Compiles all four Swift targets (`FlowCore`, `FlowCLI`, `FlowApp`, `FlowCoreTests`) cleanly under `.swiftLanguageMode(.v6)` with `FluidAudio 0.18.5` in debug and release builds, plus the native Rust Metal worker (`engines/flow-speech-worker`, `transcribe-cpp 0.6.0`).
-- `swift test`: **169 Swift unit tests passed**, 0 failures (`1` env-gated integration test `TranscriberLifecycleIntegrationTests` skipped unless `FLOW_ASR_QA_AUDIO` is provided; `170` total executed).
+- `swift test`: **169 Swift unit tests executed, 0 failures** (`1` env-gated integration test `TranscriberLifecycleIntegrationTests` skipped unless `FLOW_ASR_QA_AUDIO` is provided).
 - `cargo test` (`engines/flow-speech-worker`): **9 Rust unit tests passed**, 0 failures.
 - Python unit tests: **18 tests executed, 0 failures** (`8` optional MLX/`mlx_audio`/soundfile integration cases skipped on stock Python).
 - `plutil -lint` verified on `Info.plist` and all 6 `.lproj/InfoPlist.strings` bundles; `FlowCLI` bundled and signed inside `FlowSwift.app/Contents/MacOS/`.
@@ -174,7 +174,11 @@ Advanced users running external MLX Whisper workers can see [local speech profil
 ---
 
 <details>
-<summary><strong>Release History (v3.2.0 to v2.5.2)</strong></summary>
+<summary><strong>Release History (v3.2.1 to v2.5.2)</strong></summary>
+
+### 3.2.1
+- Stabilized short-phrase `FlowLanguage` confidence and detection checks across macOS `NaturalLanguage` versions (`isConfidentlyEnglish` now accepts explicit `detectedLanguage: "en"` when no other language dominates below `0.70`, and short-phrase test expectations tolerate ambiguous bilingual input).
+- Consolidated CI into a single `build-and-test` job on `macos-26` (with `concurrency: cancel-in-progress: true` and Rust worker tests appended) and migrated Release workflow to `macos-26`.
 
 ### 3.2.0
 - Added native **Rust + Metal** speech worker (`engines/flow-speech-worker`, `worker_kind: "native-cohere-v2"`) powered by `transcribe-cpp 0.6.0` with read-only `mmap` GGUF weights (`cohere-transcribe-2.0-Q5_K_M.gguf`), eliminating the Python/MLX runtime and cutting dirty memory footprint from ~2.56 GB to ~146-170 MB on Apple M4.
