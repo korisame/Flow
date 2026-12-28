@@ -182,4 +182,28 @@ final class TextProcessingTests: XCTestCase {
             "Beauty And The Beast e iPad With Pencil"
         )
     }
+
+    func testCapitalizationProtectsEllipsisCamelCaseAndDomainsAndFixesFreshStarts() {
+        XCTAssertEqual(
+            processText("molto iOS. iOS", verbalCommands: true, removeFillers: true),
+            "molto iOS. iOS"
+        )
+        XCTAssertEqual(
+            processText("Exhibitor. rxglobal.com", verbalCommands: true, removeFillers: true),
+            "Exhibitor. rxglobal.com"
+        )
+        XCTAssertEqual(
+            processText("qualcuno... o ascolta", verbalCommands: true, removeFillers: true),
+            "qualcuno... o ascolta"
+        )
+        XCTAssertEqual(
+            processText("risolvere. e vediamo", verbalCommands: true, removeFillers: true),
+            "risolvere. E vediamo"
+        )
+        XCTAssertEqual(capitalizeLeadingSentenceIfSafe("e poi voglio"), "E poi voglio")
+        XCTAssertEqual(capitalizeLeadingSentenceIfSafe("\"ciao mondo\""), "\"Ciao mondo\"")
+        XCTAssertEqual(capitalizeLeadingSentenceIfSafe("iOS 19"), "iOS 19")
+        XCTAssertEqual(capitalizeLeadingSentenceIfSafe("rxglobal.com"), "rxglobal.com")
+        XCTAssertEqual(capitalizeLeadingSentenceIfSafe("https://example.com"), "https://example.com")
+    }
 }

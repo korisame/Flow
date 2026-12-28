@@ -421,7 +421,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         var effectiveMode: FlowDictationMode = requestedMode
         var selectedSnap: SelectedTextSnapshot? = nil
-        if requestedMode == .normal && !isIPC && cfg.voiceCommandMode && FlowAppleIntelligence.isAvailable {
+        if requestedMode == .normal && !isIPC && cfg.voiceCommandMode && ai.isEnabled() && FlowAppleIntelligence.isAvailable {
             if let snap = paster.readSelectedText() {
                 effectiveMode = .command
                 selectedSnap = snap
@@ -583,8 +583,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Task.detached { [weak self] in
             do {
-                try await transcriber.ensureLoaded()
-                await transcriber.warmUpIfIdle(minIdleSeconds: 15.0)
+                if !transcriber.isLoaded {
+                    try await transcriber.ensureLoaded()
+                }
                 guard let self else { return }
                 if !self.recorder.isRecording && !(self.runtime.pipeline?.isBusy ?? false) {
                     self.runtime.memoryManager?.scheduleAsrIdleUnload()

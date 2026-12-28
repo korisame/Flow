@@ -122,7 +122,7 @@ final class DictationPipeline: @unchecked Sendable {
                     }
 
                     do {
-                        let r = try await self.transcriber.transcribe(chunk, language: flags.4)
+                        let r = try await self.transcriber.transcribe(normalizeQuietAudio(chunk), language: flags.4)
                         let previewSnippet: String? = self.stateLock.withLock { state in
                             guard !state.cancelled else { return nil }
                             if state.lockedLanguage == nil {
@@ -279,10 +279,12 @@ final class DictationPipeline: @unchecked Sendable {
 
                 if remaining <= 0 && !self.hooks.recorder().isRecording {
                     let cfg = self.hooks.currentConfig()
-                    if cfg.bool("keep_cleanup_warm", default: true) {
-                        self.hooks.memory()?.scheduleCleanupIdleUnload()
-                    } else {
-                        self.hooks.memory()?.unloadCleanupImmediately()
+                    if self.hooks.ai().isEnabled() {
+                        if cfg.bool("keep_cleanup_warm", default: true) {
+                            self.hooks.memory()?.scheduleCleanupIdleUnload()
+                        } else {
+                            self.hooks.memory()?.unloadCleanupImmediately()
+                        }
                     }
                     self.hooks.memory()?.scheduleAsrIdleUnload()
                     self.hooks.onStateChange("idle")
@@ -426,7 +428,7 @@ final class DictationPipeline: @unchecked Sendable {
                 let tailTrimmed = trimTrailingSilence(tailSlice)
                 let tailActivity = voiceActivity(in: tailTrimmed)
                 if tailActivity.hasVoice {
-                    let tailRes = try await transcriber.transcribe(tailTrimmed, language: incremental.lockedLanguage)
+                    let tailRes = try await transcriber.transcribe(normalizeQuietAudio(tailTrimmed), language: incremental.lockedLanguage)
                     let combined = ChunkSplitter.stitchTranscripts(incremental.committedTexts + [tailRes.text])
                     result = Transcriber.Result(
                         text: combined,
@@ -461,7 +463,6 @@ final class DictationPipeline: @unchecked Sendable {
             } else {
                 var fullRes = try await transcriber.transcribe(audioForASR, language: nil)
                 let rawASR = fullRes.text
-                flowLog("[transcribe] raw: \(rawASR)")
                 let preLang = fullRes.detectedLanguage ?? FlowLanguage.detect(rawASR)
 
                 if cfg.acousticVocabBoost,
@@ -531,8 +532,12 @@ final class DictationPipeline: @unchecked Sendable {
         if showsProgress { hooks.onStateChange("proc") }
         if isCancelled(generation: generation, correlationID: correlationID) { return }
 
-        if incremental != nil {
+        let logTranscripts = cfg.bool("log_transcripts", default: false)
+            || ProcessInfo.processInfo.environment["FLOW_LOG_TRANSCRIPTS"] == "1"
+        if logTranscripts {
             flowLog("[transcribe] raw: \(raw)")
+        } else {
+            flowLog("[transcribe] raw chars=\(raw.count)")
         }
         if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             hooks.onNotify(
@@ -565,7 +570,7 @@ final class DictationPipeline: @unchecked Sendable {
                     ? FlowLocalization.string(.unreliableTranscriptionBody)
                     : FlowLocalization.string(.unreliableTranscriptionSavedBody)
             )
-            flowLog("[worker] hallucination discarded: \(text)")
+            flowLog(logTranscripts ? "[worker] hallucination discarded: \(text)" : "[worker] hallucination discarded chars=\(text.count)")
             if let correlationID {
                 hooks.onIPCEvent(.init(type: .error, correlationId: correlationID, message: "hallucination_discarded"))
             }
@@ -587,11 +592,18 @@ final class DictationPipeline: @unchecked Sendable {
             return
         }
 
+        let ai = hooks.ai()
+        let aiEnabled = ai.isEnabled()
         let uniqueWords = FlowLexiconGuard.extractUniqueWords(from: text)
-        let lexicon = await FlowLexiconGuard.knownWords(in: uniqueWords, primaryLanguage: language)
-
         let ephemeralAll = cfg.screenContextGrounding ? context.ephemeralTerms : []
         let ephemeral = ScreenContextExtractor.relevantTerms(ephemeralAll, for: text)
+        let spellTargets = aiEnabled
+            ? uniqueWords
+            : FlowLexiconGuard.candidateWordsNeedingSpellCheck(from: uniqueWords, terms: cfg.userDictionary + ephemeral)
+        let lexicon = spellTargets.isEmpty
+            ? FlowLexiconGuard.LexiconResult(anyLanguage: [], primaryOnly: [])
+            : await FlowLexiconGuard.knownWords(in: spellTargets, primaryLanguage: language)
+
         text = applyContextualDictionary(
             text,
             userTerms: cfg.userDictionary,
@@ -600,21 +612,22 @@ final class DictationPipeline: @unchecked Sendable {
             knownWords: lexicon.anyLanguage,
             knownPrimaryWords: lexicon.primaryOnly,
             wordConfidences: wordConfidences,
-            language: language
+            language: language,
+            customRescues: cfg.customASRRescues
         )
-        let aiContextTerms = ScreenContextExtractor.dictionaryRescueHints(
-            for: text,
-            userTerms: cfg.userDictionary,
-            ephemeralTerms: ephemeral,
-            knownWords: lexicon.anyLanguage,
-            knownPrimaryWords: lexicon.primaryOnly,
-            wordConfidences: wordConfidences
-        )
+        let aiContextTerms = aiEnabled
+            ? ScreenContextExtractor.dictionaryRescueHints(
+                for: text,
+                userTerms: cfg.userDictionary,
+                ephemeralTerms: ephemeral,
+                knownWords: lexicon.anyLanguage,
+                knownPrimaryWords: lexicon.primaryOnly,
+                wordConfidences: wordConfidences
+            )
+            : []
         if context.mode != .command {
             text = applySmartITN(text, language: language, enabled: cfg.smartITN)
         }
-
-        let ai = hooks.ai()
 
         // Voice Command Mode: rewrite selected text using spoken instruction.
         if context.mode == .command,
@@ -662,7 +675,9 @@ final class DictationPipeline: @unchecked Sendable {
                 hooks.store()?.insert(rec)
                 hooks.onHistoryChanged()
                 hooks.onNotify(L10n.s(.voiceCommandFailedTitle), L10n.s(.voiceCommandFailedMessage))
-                flowLog("[command] skipped/no-rewrite instruction='\(instructionText)' chars=\(selection.text.count)")
+                flowLog(logTranscripts
+                    ? "[command] skipped/no-rewrite instruction='\(instructionText)' chars=\(selection.text.count)"
+                    : "[command] skipped/no-rewrite instructionChars=\(instructionText.count) chars=\(selection.text.count)")
                 return
             }
 
@@ -714,7 +729,9 @@ final class DictationPipeline: @unchecked Sendable {
                 )
             )
             hooks.onDeliveryFeedback(landedPaste ? "pasted" : "copied")
-            flowLog("[command] instruction='\(instructionText)' rewritten=true chars=\(selection.text.count)->\(rewritten.count)")
+            flowLog(logTranscripts
+                ? "[command] instruction='\(instructionText)' rewritten=true chars=\(selection.text.count)->\(rewritten.count)"
+                : "[command] instructionChars=\(instructionText.count) rewritten=true chars=\(selection.text.count)->\(rewritten.count)")
             return
         }
 
@@ -741,6 +758,9 @@ final class DictationPipeline: @unchecked Sendable {
         let hadFirstFragment = stateLock.withLock { $0.firstFragmentPasted }
         let prefix = (continuing || hadFirstFragment) ? " " : ""
         let priorInField = continuing ? (burstLock.withLock { $0?.textInField } ?? "") : ""
+        if !continuing && !hadFirstFragment && Self.isFreshSentenceContext(ctx.focusedText) {
+            text = capitalizeLeadingSentenceIfSafe(text)
+        }
         let cleanupInput = priorInField.isEmpty ? text : priorInField + " " + text
 
         let hasBurstPrior = !priorInField.isEmpty
@@ -988,6 +1008,13 @@ final class DictationPipeline: @unchecked Sendable {
         burstLock.withLock { $0 = BurstState(pid: pid, textInField: text, lastActivity: Date()) }
     }
 
+    static func isFreshSentenceContext(_ focusedText: String?) -> Bool {
+        guard let focusedText, !focusedText.isEmpty else { return true }
+        let trimmedEnd = focusedText.reversed().drop(while: { $0.isWhitespace })
+        guard let lastNonWS = trimmedEnd.first else { return true }
+        return ".!?:;\n".contains(lastNonWS)
+    }
+
     static func tailContribution(of cleaned: String, after priorLength: Int, fallback: String) -> String {
         guard priorLength > 0, priorLength < cleaned.count else { return fallback }
         var idx = cleaned.index(cleaned.startIndex, offsetBy: priorLength)
@@ -1047,10 +1074,12 @@ final class DictationPipeline: @unchecked Sendable {
 
         csvQueue.async {
             let csvPath = FlowConfig.flowDir.appendingPathComponent("timings.csv")
+            let fm = FileManager.default
             let header = "timestamp,audio_s,transcribe_s,cleanup_s,paste_s,total_s,chars_in,chars_out,language,backend,model,ai_backend,ai_used,ai_kept\n"
-            if !FileManager.default.fileExists(atPath: csvPath.path) {
+            if !fm.fileExists(atPath: csvPath.path) {
                 try? header.write(to: csvPath, atomically: true, encoding: .utf8)
             }
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: csvPath.path)
             if let fh = try? FileHandle(forWritingTo: csvPath) {
                 defer { try? fh.close() }
                 _ = try? fh.seekToEnd()

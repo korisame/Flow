@@ -463,7 +463,8 @@ public func applyContextualDictionary(
     wordConfidences: [String: Float] = [:],
     lowConfidenceThreshold: Float = 0.80,
     enablePhoneticEditDist1: Bool = true,
-    language: String? = nil
+    language: String? = nil,
+    customRescues: [FlowCustomRescueRule] = []
 ) -> String {
     guard !text.isEmpty else { return text }
     var mergedTerms = userTerms
@@ -474,8 +475,9 @@ public func applyContextualDictionary(
         mergedTerms.append(term)
     }
     let rescued = applySafeASRRescues(text, terms: mergedTerms, language: language)
+    let customRescued = applyCustomASRRescues(rescued, rules: customRescues, terms: mergedTerms, language: language)
     return correctDictionaryTerms(
-        rescued,
+        customRescued,
         terms: mergedTerms,
         aliases: aliases,
         knownWords: knownWords,

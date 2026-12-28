@@ -157,11 +157,11 @@ final class ASRWorkerProcess: @unchecked Sendable {
     }
 
     func warmUp(ifIdleFor minIdleSeconds: Double = 15.0) async {
-        guard configuration.kind == "mlx-cohere-v2" else { return }
+        guard configuration.kind == "mlx-cohere-v2", !Task.isCancelled else { return }
         _ = try? await perform { [self] in
             guard isRunning else { return }
             guard Date().timeIntervalSince(lastActivityAt) >= minIdleSeconds else { return }
-            let deadline = Date().addingTimeInterval(min(15.0, configuration.requestTimeout))
+            let deadline = Date().addingTimeInterval(min(3.0, configuration.requestTimeout))
             do {
                 try send(["operation": "warmup"], deadline: deadline)
                 let response = try receive(deadline: deadline)

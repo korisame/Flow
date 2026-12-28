@@ -126,6 +126,7 @@ public enum FlowLexiconGuard: Sendable {
         "which", "while", "who", "why", "will", "with", "would", "you", "your",
     ]
 
+    private static let maxCacheEntries = 4096
     @MainActor private static var lookupCache: [String: Bool] = [:]
     @MainActor private static var availableLangSet: Set<String>? = nil
 
@@ -142,13 +143,16 @@ public enum FlowLexiconGuard: Sendable {
     }
 
     @MainActor
-    private static func isSpellKnown(_ word: String, language: String) -> Bool {
+    private static func isSpellKnown(_ word: String, language: String, deadline: TimeInterval) -> Bool {
         let low = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard low.count >= 2 else { return false }
         let lang = language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let key = "\(low)|\(lang)"
         if let cached = lookupCache[key] {
             return cached
+        }
+        guard ProcessInfo.processInfo.systemUptime < deadline else {
+            return false
         }
 
         var known = false
@@ -164,7 +168,7 @@ public enum FlowLexiconGuard: Sendable {
             )
             if range.location == NSNotFound {
                 known = true
-            } else if low != word, word.count == ns.length {
+            } else if low != word, word.count == ns.length, ProcessInfo.processInfo.systemUptime < deadline {
                 let casedRange = NSSpellChecker.shared.checkSpelling(
                     of: word,
                     startingAt: 0,
@@ -176,12 +180,20 @@ public enum FlowLexiconGuard: Sendable {
                 known = (casedRange.location == NSNotFound)
             }
         }
+        if lookupCache.count >= maxCacheEntries {
+            lookupCache.removeAll(keepingCapacity: true)
+        }
         lookupCache[key] = known
         return known
     }
 
     @MainActor
-    public static func knownWords(in words: [String], languages: [String] = ["it", "en"]) -> Set<String> {
+    public static func knownWords(
+        in words: [String],
+        languages: [String] = ["it", "en"],
+        maxBudgetSeconds: Double = 0.12
+    ) -> Set<String> {
+        let deadline = ProcessInfo.processInfo.systemUptime + max(0.0, maxBudgetSeconds)
         var out: Set<String> = []
         for raw in words {
             let trimmed = raw.trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
@@ -192,7 +204,7 @@ public enum FlowLexiconGuard: Sendable {
                 continue
             }
             for lang in languages {
-                if isSpellKnown(trimmed, language: lang) {
+                if isSpellKnown(trimmed, language: lang, deadline: deadline) {
                     out.insert(low)
                     break
                 }
@@ -202,19 +214,27 @@ public enum FlowLexiconGuard: Sendable {
     }
 
     @MainActor
-    public static func knownWords(in words: [String], primaryLanguage: String?) -> LexiconResult {
+    public static func knownWords(
+        in words: [String],
+        primaryLanguage: String?,
+        maxBudgetSeconds: Double = 0.12
+    ) -> LexiconResult {
+        let deadline = ProcessInfo.processInfo.systemUptime + max(0.0, maxBudgetSeconds)
         let primary = primaryLanguage?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let validPrimary = (primary == "it" || primary == "en") ? primary : nil
-        let anySet = knownWords(in: words, languages: ["it", "en"])
+        let remainingBudget = max(0.0, deadline - ProcessInfo.processInfo.systemUptime)
+        let anySet = knownWords(in: words, languages: ["it", "en"], maxBudgetSeconds: remainingBudget)
         var primarySet: Set<String> = []
         if let validPrimary {
             for raw in words {
                 let trimmed = raw.trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
                 guard !trimmed.isEmpty else { continue }
                 let low = trimmed.lowercased()
-                if isSpellKnown(trimmed, language: validPrimary) {
+                if isSpellKnown(trimmed, language: validPrimary, deadline: deadline) {
                     primarySet.insert(low)
-                } else if validPrimary == "it", commonWordsITEN.contains(low), !isSpellKnown(trimmed, language: "en") {
+                } else if validPrimary == "it",
+                          commonWordsITEN.contains(low),
+                          !isSpellKnown(trimmed, language: "en", deadline: deadline) {
                     primarySet.insert(low)
                 }
             }
@@ -222,6 +242,131 @@ public enum FlowLexiconGuard: Sendable {
             primarySet = anySet
         }
         return LexiconResult(anyLanguage: anySet, primaryOnly: primarySet)
+    }
+
+    private static func boundedEditDistance(_ a: String, _ b: String, maxd: Int) -> Int {
+        let ca = Array(a), cb = Array(b)
+        let la = ca.count, lb = cb.count
+        if abs(la - lb) > maxd { return maxd + 1 }
+        if la == 0 { return lb }
+        if lb == 0 { return la }
+        var prev = Array(0...lb)
+        for i in 1...la {
+            var cur = [Int](repeating: 0, count: lb + 1)
+            cur[0] = i
+            var rowBest = cur[0]
+            let ai = ca[i - 1]
+            for k in 1...lb {
+                let cost = ai == cb[k - 1] ? 0 : 1
+                cur[k] = min(prev[k] + 1, cur[k - 1] + 1, prev[k - 1] + cost)
+                if cur[k] < rowBest { rowBest = cur[k] }
+            }
+            if rowBest > maxd { return maxd + 1 }
+            prev = cur
+        }
+        return prev[lb]
+    }
+
+    /// Filters unique words down to tokens that could plausibly be evaluated against configured
+    /// dictionary/ephemeral terms, avoiding unnecessary NSSpellChecker IPC on unrelated words.
+    public static func candidateWordsNeedingSpellCheck(from words: [String], terms: [String]) -> [String] {
+        guard !words.isEmpty, !terms.isEmpty else { return [] }
+        var singleKeys: [String] = []
+        var singlePKs: [String] = []
+        var multiComponents: Set<String> = []
+        var multiComponentPKs: [String] = []
+        var longSingleKeys: [(key: String, pk: String)] = []
+
+        for rawTerm in terms {
+            let trimmed = rawTerm.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let parts = trimmed.split(whereSeparator: { $0.isWhitespace || $0 == "-" }).map { $0.lowercased() }
+            guard !parts.isEmpty else { continue }
+            if parts.count == 1 {
+                let key = parts[0]
+                guard key.count >= 5 else { continue }
+                let pk = phoneticKeyITEN(key)
+                singleKeys.append(key)
+                if !pk.isEmpty { singlePKs.append(pk) }
+                if key.count >= 6 && !pk.isEmpty {
+                    longSingleKeys.append((key, pk))
+                }
+            } else {
+                let joinedTerm = parts.joined()
+                let joinedPK = phoneticKeyITEN(joinedTerm)
+                if joinedTerm.count >= 6 && !joinedPK.isEmpty {
+                    longSingleKeys.append((joinedTerm, joinedPK))
+                }
+                for p in parts where p.count >= 3 {
+                    multiComponents.insert(p)
+                    let pk = phoneticKeyITEN(p)
+                    if !pk.isEmpty { multiComponentPKs.append(pk) }
+                }
+            }
+        }
+
+        if singleKeys.isEmpty && multiComponents.isEmpty { return [] }
+
+        var out: [String] = []
+        let lows = words.map { $0.lowercased() }
+        for (idx, word) in words.enumerated() {
+            let low = lows[idx]
+            guard low.count >= 2, !commonWordsITEN.contains(low) else { continue }
+            var needed = false
+
+            if low.count >= 4 {
+                if let first = low.first {
+                    for key in singleKeys where key.first == first && abs(key.count - low.count) <= 2 {
+                        if boundedEditDistance(low, key, maxd: 2) <= 2 {
+                            needed = true
+                            break
+                        }
+                    }
+                }
+                let pkLow = needed ? "" : phoneticKeyITEN(low)
+                if !needed && pkLow.count >= 4 {
+                    for pk in singlePKs where abs(pk.count - pkLow.count) <= 1 {
+                        if pk == pkLow || boundedEditDistance(pkLow, pk, maxd: 1) <= 1 {
+                            needed = true
+                            break
+                        }
+                    }
+                }
+                if !needed && multiComponents.contains(low) {
+                    needed = true
+                }
+                if !needed && pkLow.count >= 4 {
+                    for pk in multiComponentPKs where abs(pk.count - pkLow.count) <= 1 {
+                        if pk == pkLow || boundedEditDistance(pkLow, pk, maxd: 1) <= 1 {
+                            needed = true
+                            break
+                        }
+                    }
+                }
+            }
+
+            if !needed && !longSingleKeys.isEmpty {
+                let neighbors: [String] = [
+                    idx > 0 ? lows[idx - 1] + low : "",
+                    idx + 1 < lows.count ? low + lows[idx + 1] : "",
+                ]
+                for joined in neighbors where joined.count >= 6 {
+                    let pkJoined = phoneticKeyITEN(joined)
+                    guard pkJoined.count >= 5 else { continue }
+                    if longSingleKeys.contains(where: {
+                        abs($0.pk.count - pkJoined.count) <= 1 && boundedEditDistance(pkJoined, $0.pk, maxd: 1) <= 1
+                    }) {
+                        needed = true
+                        break
+                    }
+                }
+            }
+
+            if needed {
+                out.append(word)
+            }
+        }
+        return out
     }
 
     /// Extracts unique alphabetic tokens from raw text in order of appearance.

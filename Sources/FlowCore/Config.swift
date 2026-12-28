@@ -31,6 +31,7 @@ public final class FlowConfig: @unchecked Sendable {
     private let configURL: URL
     private var data: [String: Any]
     private let queue = DispatchQueue(label: "flow.config")
+    private var customRescuesCache: (mtime: Date?, size: Int?, rules: [FlowCustomRescueRule])? = nil
 
     public static var defaults: [String: Any] {
         [
@@ -219,13 +220,41 @@ public final class FlowConfig: @unchecked Sendable {
         return FlowModelID.customProfile.rawValue
     }
 
+    public var customASRRescues: [FlowCustomRescueRule] {
+        let rescuesURL = configURL.deletingLastPathComponent().appendingPathComponent("asr-rescues.json")
+        return queue.sync {
+            guard FileManager.default.fileExists(atPath: rescuesURL.path) else {
+                customRescuesCache = nil
+                return []
+            }
+            let values = try? rescuesURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            let mtime = values?.contentModificationDate
+            let size = values?.fileSize
+            if let cached = customRescuesCache, cached.mtime == mtime, cached.size == size {
+                return cached.rules
+            }
+            guard let raw = try? Data(contentsOf: rescuesURL),
+                  let rules = try? JSONDecoder().decode([FlowCustomRescueRule].self, from: raw) else {
+                customRescuesCache = (mtime, size, [])
+                return []
+            }
+            customRescuesCache = (mtime, size, rules)
+            return rules
+        }
+    }
+
     public func save() {
         queue.sync {
             guard let raw = try? JSONSerialization.data(
                 withJSONObject: data, options: [.prettyPrinted, .sortedKeys]) else { return }
-            try? FileManager.default.createDirectory(at: configURL.deletingLastPathComponent(),
-                                                     withIntermediateDirectories: true)
+            let dir = configURL.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(
+                at: dir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
             try? raw.write(to: configURL, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configURL.path)
         }
     }
 }

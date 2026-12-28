@@ -25,7 +25,7 @@ final class DictionarySuggestTests: XCTestCase {
         XCTAssertFalse(suggestDictionaryTerms(from: transcripts, existing: []).isEmpty)
         XCTAssertTrue(suggestDictionaryTerms(from: transcripts, existing: ["Pontevecchio"]).isEmpty)
         // Terms covered by a built-in alias count as known too.
-        let known = Array(repeating: "Ok, scrivi a Graziella del preventivo.", count: 5)
+        let known = Array(repeating: "Ok, scrivi a Parakeet del preventivo.", count: 5)
         XCTAssertTrue(suggestDictionaryTerms(from: known, existing: []).isEmpty)
     }
 

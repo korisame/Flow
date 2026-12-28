@@ -7,14 +7,7 @@ public let DICT_ALIASES: [String: String] = [
     "parakit": "Parakeet",
     "parakeet": "Parakeet",
     "parachit": "Parakeet",
-    "ermes": "Hermes",
-    "razziella": "Graziella",
-    "shoom": "showroom",
-    "polce": "Porsche",
-    "etoro": "eToro",
-    "suetoro": "su eToro",
     "gbt": "GPT",
-    "toielleria": "gioielleria",
     "addevito": "addebito",
     "z dl": "ZTL",
 ]
@@ -67,7 +60,7 @@ private enum FlowTextRegex {
     static let spaceBeforePunct = try! NSRegularExpression(pattern: "\\s+([,.;:!?])")
     static let spaceAfterOpenParen = try! NSRegularExpression(pattern: "([(\\[])\\s+")
     static let spaceBeforeCloseParen = try! NSRegularExpression(pattern: "\\s+([)\\]])")
-    static let capitalizeAfterSentence = try! NSRegularExpression(pattern: "(?<=[.!?]\\s)([\(lowerUnicode)])")
+    static let capitalizeAfterSentence = try! NSRegularExpression(pattern: "(?<!\\.\\.)([.!?]\\s+)([\(lowerUnicode)][^\\s]*)")
     static let abortedFalseStart = try! NSRegularExpression(
         pattern: "\\b([A-Za-zÀ-ÿ]+(?:\\s+[A-Za-zÀ-ÿ]+){1,2})\\s+([A-Za-zÀ-ÿ]{1,4})\\s+\\1\\b(?=\\s+[A-Za-zÀ-ÿ]{2,})",
         options: [.caseInsensitive]
@@ -672,10 +665,6 @@ private enum SafeASRRescueRegex {
         pattern: "\\b(?:google|gpu|render\\w*|notebook|mac)\\b",
         options: [.caseInsensitive]
     )
-    static let vulto3DCues = try! NSRegularExpression(
-        pattern: "\\b(?:motore|3d|cad|render\\w*|modello|modellazione|perfezion\\w*|svilupp\\w*|gt3rs|gc3rs|blender|freecad|gioiell\\w*|mesh)\\b",
-        options: [.caseInsensitive]
-    )
     static let itPecPack = try! NSRegularExpression(
         pattern: "\\b(la|una|della|alla|nella|questa|quella|mandare|mandato|mandiamo|inviare|inviato|indirizzo)\\s+(?:pack|pac)\\b",
         options: [.caseInsensitive]
@@ -686,22 +675,6 @@ private enum SafeASRRescueRegex {
     )
     static let itRidRead = try! NSRegularExpression(
         pattern: "\\b(il|un|lo|del|al|sul)\\s+read\\b",
-        options: [.caseInsensitive]
-    )
-    static let agentWakeAttivi = try! NSRegularExpression(
-        pattern: "\\bagent\\s+way\\s+cattivi\\b",
-        options: [.caseInsensitive]
-    )
-    static let agentWake = try! NSRegularExpression(
-        pattern: "(?:\\bè\\s+gent\\s*wake\\b|\\bgent\\s*wake\\b|\\bagent\\s+way\\b)",
-        options: [.caseInsensitive]
-    )
-    static let graziellaBraccialini = try! NSRegularExpression(
-        pattern: "\\bgrazie\\s+al\\s+b?raccialini\\b",
-        options: [.caseInsensitive]
-    )
-    static let graziellaPontevecchio = try! NSRegularExpression(
-        pattern: "\\bgrazie\\s+alla\\s+ponte\\s*vecchio\\b",
         options: [.caseInsensitive]
     )
     static let suUpwork = try! NSRegularExpression(
@@ -724,10 +697,6 @@ private enum SafeASRRescueRegex {
         pattern: "\\bfree\\s+cad\\b(?!(?:\\s+(?:software|program|tool|viewer|app|model)))",
         options: [.caseInsensitive]
     )
-    static let riminiwood = try! NSRegularExpression(
-        pattern: "\\b(?:rimini\\s+wood|rimi\\s*wood|i\\s+mini\\s*wood)\\b",
-        options: [.caseInsensitive]
-    )
     static let kofi = try! NSRegularExpression(
         pattern: "\\bcofai\\b",
         options: [.caseInsensitive]
@@ -744,20 +713,12 @@ private enum SafeASRRescueRegex {
         pattern: "\\b3\\s*js\\b",
         options: [.caseInsensitive]
     )
-    static let gt3rs = try! NSRegularExpression(
-        pattern: "\\bgc\\s*3\\s*rs\\b",
-        options: [.caseInsensitive]
-    )
     static let captcha = try! NSRegularExpression(
         pattern: "\\bcapcha\\b",
         options: [.caseInsensitive]
     )
     static let itConAI = try! NSRegularExpression(
         pattern: "\\b(con|dell['’]|nell['’]|all['’]|dall['’]|per\\s+l['’]|usando|tramite|via)\\s+(?:eye|ei)\\b",
-        options: [.caseInsensitive]
-    )
-    static let volto3D = try! NSRegularExpression(
-        pattern: "\\bvolto\\b",
         options: [.caseInsensitive]
     )
     static let itFlowDictationCues = try! NSRegularExpression(
@@ -768,14 +729,71 @@ private enum SafeASRRescueRegex {
         pattern: "\\b(con|su|di|in)\\s+floor\\b",
         options: [.caseInsensitive]
     )
-    static let ananaToHanan = try! NSRegularExpression(
-        pattern: "\\banana\\b",
-        options: [.caseInsensitive]
-    )
-    static let heyGears = try! NSRegularExpression(
-        pattern: "\\bhey\\s+gears\\b",
-        options: [.caseInsensitive]
-    )
+}
+
+/// User-defined regex rescue rule loaded from private `~/.flow/asr-rescues.json`.
+public struct FlowCustomRescueRule: Codable, Sendable, Equatable {
+    public let pattern: String
+    public let replacement: String
+    public let requiredTerms: [String]?
+    public let requiredCuesPattern: String?
+    public let language: String?
+
+    public init(
+        pattern: String,
+        replacement: String,
+        requiredTerms: [String]? = nil,
+        requiredCuesPattern: String? = nil,
+        language: String? = nil
+    ) {
+        self.pattern = pattern
+        self.replacement = replacement
+        self.requiredTerms = requiredTerms
+        self.requiredCuesPattern = requiredCuesPattern
+        self.language = language
+    }
+}
+
+/// Applies private user-defined regex rescue rules loaded from local configuration.
+public func applyCustomASRRescues(
+    _ text: String,
+    rules: [FlowCustomRescueRule],
+    terms: [String],
+    language: String? = nil
+) -> String {
+    guard !text.isEmpty, !rules.isEmpty else { return text }
+    let termSet = Set(terms.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+    let resolvedLang = (language ?? FlowLanguage.detect(text))?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
+    var out = text
+    for rule in rules {
+        if let requiredLang = rule.language?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !requiredLang.isEmpty,
+           resolvedLang != requiredLang {
+            continue
+        }
+        if let requiredTerms = rule.requiredTerms, !requiredTerms.isEmpty {
+            let matchesAny = requiredTerms.contains {
+                termSet.contains($0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+            }
+            if !matchesAny { continue }
+        }
+        if let cuesPattern = rule.requiredCuesPattern, !cuesPattern.isEmpty {
+            guard let cuesRe = try? NSRegularExpression(pattern: cuesPattern, options: [.caseInsensitive]) else {
+                continue
+            }
+            let ns = out as NSString
+            if cuesRe.firstMatch(in: out, range: NSRange(location: 0, length: ns.length)) == nil {
+                continue
+            }
+        }
+        guard let re = try? NSRegularExpression(pattern: rule.pattern, options: [.caseInsensitive]) else {
+            continue
+        }
+        out = regexReplace(out, re: re, with: rule.replacement)
+    }
+    return out
 }
 
 /// Applies strictly guarded multi-word and domain ASR rescues gated by configured terms and language cues.
@@ -804,16 +822,6 @@ public func applySafeASRRescues(_ text: String, terms: [String], language: Strin
     if hasTerm("rid") && isItalian && hasMatch(SafeASRRescueRegex.itBankingCues, in: out) {
         out = regexReplace(out, re: SafeASRRescueRegex.itRidRead, with: "$1 RID")
     }
-    if hasTerm("agent wake") {
-        out = regexReplace(out, re: SafeASRRescueRegex.agentWakeAttivi, with: "Agent Wake attivi")
-        out = regexReplace(out, re: SafeASRRescueRegex.agentWake, with: "Agent Wake")
-    }
-    if hasTerm("graziella braccialini") || (hasTerm("graziella") && hasTerm("braccialini")) {
-        out = regexReplace(out, re: SafeASRRescueRegex.graziellaBraccialini, with: "Graziella Braccialini")
-    }
-    if hasTerm("graziella pontevecchio") || (hasTerm("graziella") && hasTerm("pontevecchio")) {
-        out = regexReplace(out, re: SafeASRRescueRegex.graziellaPontevecchio, with: "Graziella Pontevecchio")
-    }
     if hasTerm("upwork") {
         out = regexReplace(out, re: SafeASRRescueRegex.suUpwork, with: "su Upwork")
         out = regexReplace(out, re: SafeASRRescueRegex.appWork, with: "Upwork")
@@ -824,9 +832,6 @@ public func applySafeASRRescues(_ text: String, terms: [String], language: Strin
     if hasTerm("freecad") {
         let re = isEnglishPrimary ? SafeASRRescueRegex.freeCadGuardedEN : SafeASRRescueRegex.freeCadAll
         out = regexReplace(out, re: re, with: "FreeCAD")
-    }
-    if hasTerm("riminiwood") {
-        out = regexReplace(out, re: SafeASRRescueRegex.riminiwood, with: "Riminiwood")
     }
     if hasTerm("ko-fi") || hasTerm("kofi") {
         out = regexReplace(out, re: SafeASRRescueRegex.kofi, with: "Ko-fi")
@@ -840,26 +845,14 @@ public func applySafeASRRescues(_ text: String, terms: [String], language: Strin
     if hasTerm("three.js") {
         out = regexReplace(out, re: SafeASRRescueRegex.threeJs, with: "Three.js")
     }
-    if hasTerm("gt3rs") {
-        out = regexReplace(out, re: SafeASRRescueRegex.gt3rs, with: "GT3RS")
-    }
     if hasTerm("captcha") {
         out = regexReplace(out, re: SafeASRRescueRegex.captcha, with: "CAPTCHA")
     }
     if hasTerm("ai") && !isEnglishPrimary && isItalian {
         out = regexReplace(out, re: SafeASRRescueRegex.itConAI, with: "$1 AI")
     }
-    if hasTerm("vulto") && hasMatch(SafeASRRescueRegex.vulto3DCues, in: out) {
-        out = regexReplace(out, re: SafeASRRescueRegex.volto3D, with: "Vulto")
-    }
     if hasTerm("flow") && !isEnglishPrimary && isItalian && hasMatch(SafeASRRescueRegex.itFlowDictationCues, in: out) {
         out = regexReplace(out, re: SafeASRRescueRegex.itFloorToFlow, with: "$1 Flow")
-    }
-    if hasTerm("hanan") {
-        out = regexReplace(out, re: SafeASRRescueRegex.ananaToHanan, with: "Hanan")
-    }
-    if hasTerm("heygears") || hasTerm("heygears g1x") {
-        out = regexReplace(out, re: SafeASRRescueRegex.heyGears, with: "HeyGears")
     }
 
     return out
@@ -1013,6 +1006,49 @@ public func stripSpeechStutters(_ input: String) -> String {
     return out
 }
 
+private func shouldCapitalizeToken(_ word: String) -> Bool {
+    guard let first = word.first, first.isLetter, first.isLowercase else { return false }
+    if word.contains("://") || word.contains("@") || word.contains("/") {
+        return false
+    }
+    let chars = Array(word)
+    if chars.count >= 2 {
+        for i in 1..<chars.count {
+            if chars[i].isUppercase {
+                return false
+            }
+            if chars[i] == "." && i + 1 < chars.count && chars[i + 1].isLetter {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+/// Safely capitalizes the leading sentence token (preserving leading whitespace and opening quotes)
+/// without altering camelCase brands (`iOS`), domains (`example.com`), URLs, or handles.
+public func capitalizeLeadingSentenceIfSafe(_ text: String) -> String {
+    guard !text.isEmpty else { return text }
+    var idx = text.startIndex
+    while idx < text.endIndex {
+        let ch = text[idx]
+        if ch.isWhitespace || ch == "\"" || ch == "'" || ch == "(" || ch == "[" || ch == "\u{201C}" || ch == "\u{00AB}" {
+            idx = text.index(after: idx)
+        } else {
+            break
+        }
+    }
+    guard idx < text.endIndex else { return text }
+    var endIdx = idx
+    while endIdx < text.endIndex && !text[endIdx].isWhitespace {
+        endIdx = text.index(after: endIdx)
+    }
+    let token = String(text[idx..<endIdx])
+    guard shouldCapitalizeToken(token) else { return text }
+    let nextIdx = text.index(after: idx)
+    return String(text[..<idx]) + String(text[idx]).uppercased() + String(text[nextIdx...])
+}
+
 // MARK: - Main text pipeline
 
 public func processText(_ input: String, verbalCommands: Bool, removeFillers: Bool) -> String {
@@ -1078,7 +1114,12 @@ public func processText(_ input: String, verbalCommands: Bool, removeFillers: Bo
 
     // 4. Capitalize after sentence-ending punctuation and fix stray mid-sentence caps
     text = regexReplace(text, re: FlowTextRegex.capitalizeAfterSentence) { m, ns in
-        ns.substring(with: m.range).uppercased()
+        let sep = ns.substring(with: m.range(at: 1))
+        let token = ns.substring(with: m.range(at: 2))
+        guard shouldCapitalizeToken(token), let first = token.first else {
+            return sep + token
+        }
+        return sep + String(first).uppercased() + token.dropFirst()
     }
     text = normalizeMidSentenceStrayCaps(text)
 

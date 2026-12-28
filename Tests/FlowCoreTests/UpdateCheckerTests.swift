@@ -68,4 +68,37 @@ final class UpdateCheckerAndAudioTests: XCTestCase {
         }
         XCTAssertNil(FlowAudioDevices.deviceID(forUID: FlowAudioDevices.systemDefaultUID))
     }
+
+    func testDownloadAndVerifyDMGRequiresHTTPSSHA256Checksums() async {
+        let missingSums = FlowUpdateInfo(
+            version: "9.9.9",
+            releaseURL: URL(string: "https://github.com/korisame/Flow/releases/tag/v9.9.9")!,
+            dmgDownloadURL: URL(string: "https://github.com/korisame/Flow/releases/download/v9.9.9/Flow-9.9.9-arm64.dmg")!,
+            checksumsURL: nil
+        )
+        do {
+            _ = try await FlowUpdateChecker.downloadAndVerifyDMG(missingSums, destinationDir: tempDir)
+            XCTFail("Expected missing SHA256SUMS.txt to be rejected")
+        } catch let error as NSError {
+            XCTAssertEqual(error.code, 422)
+        }
+
+        let insecureDMG = FlowUpdateInfo(
+            version: "9.9.9",
+            releaseURL: URL(string: "https://github.com/korisame/Flow/releases/tag/v9.9.9")!,
+            dmgDownloadURL: URL(string: "http://example.com/Flow-9.9.9-arm64.dmg")!,
+            checksumsURL: URL(string: "https://example.com/SHA256SUMS.txt")!
+        )
+        do {
+            _ = try await FlowUpdateChecker.downloadAndVerifyDMG(insecureDMG, destinationDir: tempDir)
+            XCTFail("Expected non-HTTPS DMG URL to be rejected")
+        } catch let error as NSError {
+            XCTAssertEqual(error.code, 422)
+        }
+
+        let validHash = String(repeating: "a", count: 64)
+        let sums = "\(validHash)  Flow-9.9.9-arm64.dmg\n"
+        XCTAssertEqual(FlowUpdateChecker.parseSHA256Sums(sums, matchingFilename: "Flow-9.9.9-arm64.dmg"), validHash)
+        XCTAssertNil(FlowUpdateChecker.parseSHA256Sums(sums, matchingFilename: "other.dmg"))
+    }
 }

@@ -51,6 +51,7 @@ public final class HistoryDB: @unchecked Sendable {
             sqlite3_close(db); db = nil
             return nil
         }
+        Self.restrictPermissions(path: path)
         sqlite3_busy_timeout(db, 2000)
         let schema = """
         CREATE TABLE IF NOT EXISTS history (
@@ -129,6 +130,14 @@ public final class HistoryDB: @unchecked Sendable {
         if !hasLatency && sqlite3_exec(db, "ALTER TABLE history ADD COLUMN latency_json TEXT", nil, nil, nil) != SQLITE_OK {
             sqlite3_close(db); db = nil
             return nil
+        }
+        Self.restrictPermissions(path: path)
+    }
+
+    private static func restrictPermissions(path: String) {
+        let fm = FileManager.default
+        for candidate in [path, path + "-wal", path + "-shm"] where fm.fileExists(atPath: candidate) {
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: candidate)
         }
     }
 

@@ -18,7 +18,7 @@ private final class FlowLogSink: @unchecked Sendable {
     }()
 
     func write(_ message: String) {
-        logger.info("\(message, privacy: .public)")
+        logger.info("\(message, privacy: .private)")
 
         let env = ProcessInfo.processInfo.environment
         let shouldWriteStderr = isatty(STDERR_FILENO) != 0

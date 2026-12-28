@@ -197,7 +197,7 @@ def serve(config_path: str, proto_in: Any = None, proto_out: Any = None) -> int:
         from mlx_audio.stt.utils import load_model
 
         if hasattr(mx, "set_cache_limit"):
-            mx.set_cache_limit(64 * 1024 * 1024)
+            mx.set_cache_limit(256 * 1024 * 1024)
 
         imports_s = time.perf_counter() - t_imp0
         t_mod0 = time.perf_counter()
@@ -252,26 +252,13 @@ def serve(config_path: str, proto_in: Any = None, proto_out: Any = None) -> int:
             try:
                 t_w0 = time.perf_counter()
                 with contextlib.redirect_stdout(sys.stderr):
-                    if _supports_fast_path(model):
-                        import numpy as np
-
-                        silence = np.zeros(4000, dtype=np.float32)
-                        _ = transcribe_fast(
-                            model,
-                            mx,
-                            silence,
-                            language="auto",
-                            transcript_mode=transcript_mode,
-                            max_tokens=1,
-                        )
-                    elif hasattr(model, "parameters"):
+                    if hasattr(model, "parameters"):
                         mx.eval(model.parameters())
                 wall_s = time.perf_counter() - t_w0
                 _emit(pout, {"warmed": True, "wall_s": round(wall_s, 4)})
             except Exception as exc:
-                _emit(pout, {"warmed": False, "error": str(exc)})
-            finally:
                 _clear_mlx_cache(mx)
+                _emit(pout, {"warmed": False, "error": str(exc)})
             continue
 
         audio_path = req.get("audio_path")
@@ -308,10 +295,9 @@ def serve(config_path: str, proto_in: Any = None, proto_out: Any = None) -> int:
             )
             first_request = 0
         except Exception as exc:
+            _clear_mlx_cache(mx)
             _emit(pout, {"error": str(exc)})
             first_request = 0
-        finally:
-            _clear_mlx_cache(mx)
 
     return 0
 

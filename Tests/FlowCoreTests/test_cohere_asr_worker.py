@@ -131,7 +131,7 @@ class CohereWorkerProtocolTests(unittest.TestCase):
 
             self.assertEqual(rc, 0)
             self.assertEqual(os.environ.get("HF_HUB_OFFLINE"), "1")
-            self.assertEqual(cache_limits, [64 * 1024 * 1024])
+            self.assertEqual(cache_limits, [256 * 1024 * 1024])
             lines = [json.loads(line) for line in pout.getvalue().strip().splitlines()]
             self.assertTrue(lines[0]["ready"])
             self.assertTrue(lines[1]["warmed"])
@@ -145,7 +145,7 @@ class CohereWorkerProtocolTests(unittest.TestCase):
             self.assertEqual(len(calls), 3)
             self.assertEqual(calls[0]["transcript_mode"], "clean")
             self.assertNotIn("hotwords", calls[0])
-            self.assertGreaterEqual(len(clear_calls), 5)
+            self.assertEqual(len(clear_calls), 2)
 
 
 if __name__ == "__main__":

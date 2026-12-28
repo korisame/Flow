@@ -52,8 +52,9 @@ final class DictionaryCorrectionTests: XCTestCase {
     }
 
     func testExactAndAliasCorrectionsStillWork() {
-        XCTAssertEqual(fix("vado in shoom."), "vado in showroom.")
-        XCTAssertEqual(fix("la toielleria è chiusa"), "la gioielleria è chiusa")
+        XCTAssertEqual(fix("uso parakit oggi"), "uso Parakeet oggi")
+        XCTAssertEqual(correctDictionaryTerms("vado in shoom.", terms: terms, aliases: ["shoom": "showroom"]), "vado in showroom.")
+        XCTAssertEqual(correctDictionaryTerms("la toielleria è chiusa", terms: terms, aliases: ["toielleria": "gioielleria"]), "la gioielleria è chiusa")
         XCTAssertEqual(fix("parliamo di codex oggi"), "parliamo di Codex oggi")
     }
     func testDictionaryDoesNotConsumePunctuationNumbersOrNewlines() {
@@ -266,20 +267,16 @@ final class DictionaryCorrectionTests: XCTestCase {
         let separateGuests = "Poi per Hanan, Serena, Corinne, Eleonora, Sara, Shaun, Giacomo, le camere sono confermate."
         XCTAssertEqual(correctDictionaryTerms(separateGuests, terms: expandedDict), separateGuests)
 
-        // Domain and code-switch ASR rescues from last 100 audit
+        // Domain and code-switch ASR rescues (generic built-in rules)
         let positiveCases: [(input: String, lang: String?, mustContain: [String])] = [
             ("Abbiamo annullato il read e mandato una pack su Safari.", "it", ["il RID", "una PEC", "su Safari"]),
-            ("Vedi quali sono gli agent way cattivi e quando è Gentwake.", "it", ["Agent Wake attivi", "Agent Wake"]),
             ("Apri App Work che ho aperto Source Afari, poi per CAD usi free CAD.", "it", ["Upwork", "su Safari", "FreeCAD"]),
             ("Ma Suaporg funziona come Appwork?", "it", ["su Upwork", "Upwork"]),
             ("Metti il link al mio cofai.", "it", ["Ko-fi"]),
-            ("Nell'employment grazie al Raccialini e grazie alla Ponte Vecchio come Rimini Wood.", "it", ["Graziella Braccialini", "Graziella Pontevecchio", "Riminiwood"]),
-            ("Per i Miniwood l'immagine di Rimiwood è in manutenzione.", "it", ["Per Riminiwood", "Riminiwood"]),
             ("Ti ricordo che ho leggi più in icon lab con Google.", "it", ["le GPU in Colab"]),
             ("Immagini con Eye, video con EI.", "it", ["con AI"]),
             ("Trending with blender or 3js.", "en", ["Blender", "Three.js"]),
-            ("Perfezioni la GC3RS quanto voglio che perfezioni volto per arrivare one-to-one.", "it", ["GT3RS", "Vulto"]),
-            ("Risolvi il capcha e poi AgentWake ti sveglia.", "it", ["CAPTCHA", "Agent Wake"]),
+            ("Risolvi il capcha subito.", "it", ["CAPTCHA"]),
         ]
         for (input, lang, expectedSubstrings) in positiveCases {
             let res = applyContextualDictionary(
@@ -293,6 +290,52 @@ final class DictionaryCorrectionTests: XCTestCase {
                 XCTAssertTrue(res.contains(req), "Expected '\(req)' in '\(res)' for '\(input)'")
             }
         }
+
+        // User-defined custom rescue rules (loaded privately from ~/.flow/asr-rescues.json)
+        let customRules: [FlowCustomRescueRule] = [
+            FlowCustomRescueRule(
+                pattern: "\\bacme\\s+way\\b",
+                replacement: "AcmeWake",
+                requiredTerms: ["acmewake"]
+            ),
+            FlowCustomRescueRule(
+                pattern: "\\bvolto\\b",
+                replacement: "Ortho3D",
+                requiredTerms: ["ortho3d"],
+                requiredCuesPattern: "\\b(?:motore|3d|cad|mesh|render\\w*)\\b"
+            ),
+            FlowCustomRescueRule(
+                pattern: "\\bgdr\\s+engine\\b",
+                replacement: "Engineering Engine",
+                requiredTerms: ["engineering engine"],
+                language: "it"
+            ),
+        ]
+        let customTerms = ["AcmeWake", "Ortho3D", "Engineering Engine"]
+        XCTAssertEqual(
+            applyContextualDictionary(
+                "Vedi acme way e aggiorna gdr engine per il motore 3D volto.",
+                userTerms: customTerms,
+                ephemeralTerms: [],
+                aliases: [:],
+                language: "it",
+                customRescues: customRules
+            ),
+            "Vedi AcmeWake e aggiorna Engineering Engine per il motore 3D Ortho3D."
+        )
+        // Cue/language/term gating prevents false positives
+        XCTAssertEqual(
+            applyCustomASRRescues("Guarda il volto della statua.", rules: customRules, terms: customTerms, language: "it"),
+            "Guarda il volto della statua."
+        )
+        XCTAssertEqual(
+            applyCustomASRRescues("Update gdr engine today.", rules: customRules, terms: customTerms, language: "en"),
+            "Update gdr engine today."
+        )
+        XCTAssertEqual(
+            applyCustomASRRescues("Vedi acme way.", rules: customRules, terms: [], language: "it"),
+            "Vedi acme way."
+        )
 
         // Strict negative guards: ordinary IT/EN phrases and proper titles stay untouched
         let untouchedIT = [
@@ -352,12 +395,10 @@ final class DictionaryCorrectionTests: XCTestCase {
             "incluso anche Phonon in Uzbekistan"
         )
 
-        // Positive rescues
+        // Positive rescues (generic built-in + phonetic dictionary matching)
         let positive: [(input: String, lang: String?, mustContain: [String])] = [
             ("Allora, con Floor il modello di trascrizione è più lento.", "it", ["con Flow"]),
-            ("Allora, Anana ha risposto su WhatsApp.", "it", ["Hanan ha risposto"]),
             ("Hai fatto un ottimo lavoro sull'esterno della Mantei, ma il volante Porsche GT3 RS va rivisto.", "it", ["Manthey"]),
-            ("Lo stamperò con la Hey Gears G1X in dettaglio.", "it", ["HeyGears G1X"]),
         ]
         for (input, lang, expectedSubstrings) in positive {
             let res = applyContextualDictionary(
@@ -371,6 +412,22 @@ final class DictionaryCorrectionTests: XCTestCase {
                 XCTAssertTrue(res.contains(req), "Expected '\(req)' in '\(res)' for '\(input)'")
             }
         }
+
+        // Custom rescue fixture for brand/proper-noun overrides
+        let customRules = [
+            FlowCustomRescueRule(pattern: "\\bnora\\b", replacement: "Norah", requiredTerms: ["norah"]),
+            FlowCustomRescueRule(pattern: "\\bprint\\s+lab\\b", replacement: "PrintLab", requiredTerms: ["printlab"]),
+        ]
+        let customRes = applyContextualDictionary(
+            "Allora, Nora usa la print lab X1.",
+            userTerms: ["Norah", "PrintLab"],
+            ephemeralTerms: [],
+            aliases: [:],
+            language: "it",
+            customRescues: customRules
+        )
+        XCTAssertTrue(customRes.contains("Norah"))
+        XCTAssertTrue(customRes.contains("PrintLab"))
 
         // Strict negative guards
         XCTAssertEqual(
@@ -393,6 +450,21 @@ final class DictionaryCorrectionTests: XCTestCase {
             applyContextualDictionary("Indossa il mantello nero oggi.", userTerms: dict, ephemeralTerms: [], aliases: [:], language: "it"),
             "Indossa il mantello nero oggi."
         )
+    }
+
+    func testCandidateWordsNeedingSpellCheckPrefiltersUnrelatedWords() {
+        let dict = ["Fineco", "Beeper", "Korisame", "Sara Nocentini"]
+        let words = ["allora", "comunque", "potresti", "scrivi", "bepera", "fine", "eco", "Corisame", "Sarrano", "Centini", "domani", "finestra"]
+        let candidates = FlowLexiconGuard.candidateWordsNeedingSpellCheck(from: words, terms: dict)
+        XCTAssertTrue(candidates.contains("bepera"))
+        XCTAssertTrue(candidates.contains("fine"))
+        XCTAssertTrue(candidates.contains("eco"))
+        XCTAssertTrue(candidates.contains("Corisame"))
+        XCTAssertTrue(candidates.contains("Sarrano"))
+        XCTAssertFalse(candidates.contains("allora"))
+        XCTAssertFalse(candidates.contains("comunque"))
+        XCTAssertFalse(candidates.contains("potresti"))
+        XCTAssertFalse(candidates.contains("domani"))
     }
 }
 

@@ -111,6 +111,20 @@ public enum FlowUpdateChecker: Sendable {
                 userInfo: [NSLocalizedDescriptionKey: "No DMG asset found on release."]
             )
         }
+        guard dmgURL.scheme?.lowercased() == "https" else {
+            throw NSError(
+                domain: "FlowUpdate",
+                code: 422,
+                userInfo: [NSLocalizedDescriptionKey: "DMG URL must use HTTPS; refusing insecure download."]
+            )
+        }
+        guard let sumsURL = info.checksumsURL, sumsURL.scheme?.lowercased() == "https" else {
+            throw NSError(
+                domain: "FlowUpdate",
+                code: 422,
+                userInfo: [NSLocalizedDescriptionKey: "Release is missing HTTPS SHA256SUMS.txt; refusing unverified DMG."]
+            )
+        }
         try FileManager.default.createDirectory(at: destinationDir, withIntermediateDirectories: true)
         let targetFile = destinationDir.appendingPathComponent(dmgURL.lastPathComponent)
         if FileManager.default.fileExists(atPath: targetFile.path) {
@@ -123,30 +137,28 @@ public enum FlowUpdateChecker: Sendable {
         }
         try FileManager.default.moveItem(at: tempDMG, to: targetFile)
 
-        if let sumsURL = info.checksumsURL {
-            let (sumsData, sumsResp) = try await URLSession.shared.data(from: sumsURL)
-            if let http = sumsResp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                try? FileManager.default.removeItem(at: targetFile)
-                throw NSError(domain: "FlowUpdate", code: http.statusCode)
-            }
-            let sumsText = String(decoding: sumsData, as: UTF8.self)
-            guard let expectedHash = parseSHA256Sums(sumsText, matchingFilename: dmgURL.lastPathComponent) else {
-                try? FileManager.default.removeItem(at: targetFile)
-                throw NSError(
-                    domain: "FlowUpdate",
-                    code: 422,
-                    userInfo: [NSLocalizedDescriptionKey: "SHA-256 entry missing for \(dmgURL.lastPathComponent)."]
-                )
-            }
-            let actualHash = try sha256Hex(fileURL: targetFile)
-            guard actualHash == expectedHash else {
-                try? FileManager.default.removeItem(at: targetFile)
-                throw NSError(
-                    domain: "FlowUpdate",
-                    code: 422,
-                    userInfo: [NSLocalizedDescriptionKey: "Downloaded DMG failed SHA-256 verification."]
-                )
-            }
+        let (sumsData, sumsResp) = try await URLSession.shared.data(from: sumsURL)
+        if let http = sumsResp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            try? FileManager.default.removeItem(at: targetFile)
+            throw NSError(domain: "FlowUpdate", code: http.statusCode)
+        }
+        let sumsText = String(decoding: sumsData, as: UTF8.self)
+        guard let expectedHash = parseSHA256Sums(sumsText, matchingFilename: dmgURL.lastPathComponent) else {
+            try? FileManager.default.removeItem(at: targetFile)
+            throw NSError(
+                domain: "FlowUpdate",
+                code: 422,
+                userInfo: [NSLocalizedDescriptionKey: "SHA-256 entry missing for \(dmgURL.lastPathComponent)."]
+            )
+        }
+        let actualHash = try sha256Hex(fileURL: targetFile)
+        guard actualHash == expectedHash else {
+            try? FileManager.default.removeItem(at: targetFile)
+            throw NSError(
+                domain: "FlowUpdate",
+                code: 422,
+                userInfo: [NSLocalizedDescriptionKey: "Downloaded DMG failed SHA-256 verification."]
+            )
         }
         return targetFile
     }
