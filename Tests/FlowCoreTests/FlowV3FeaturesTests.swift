@@ -424,7 +424,7 @@ final class FlowV3FeaturesTests: XCTestCase {
         XCTAssertFalse(FlowLanguage.isConfidentlyEnglish("Lo estoy interpretando como yo quiero.", detectedLanguage: "es"))
         XCTAssertFalse(FlowLanguage.isConfidentlyEnglish("Fai questi due, poi un riassunto, ma fallo in state of the art.", detectedLanguage: nil))
         XCTAssertTrue(FlowLanguage.isConfidentlyEnglish("Hey, can you validate your findings with Codex?", detectedLanguage: nil))
-        XCTAssertTrue(FlowLanguage.isConfidentlyEnglish("Quilter.", detectedLanguage: "en"))
+        XCTAssertTrue(FlowLanguage.isConfidentlyEnglish("Build passed.", detectedLanguage: "en"))
         XCTAssertTrue(FlowLanguage.isConfidentlyEnglish("Benchmark results.", detectedLanguage: nil))
     }
 

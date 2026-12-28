@@ -117,10 +117,14 @@ public enum FlowLanguage {
 
         guard itScore < 0.15, esScore < 0.15 else { return false }
 
+        let topOther = hyps.filter { $0.key != .english }.values.max() ?? 0
+
         if words.count <= 2 {
             if enScore >= 0.60 { return true }
-            if (detectedLanguage?.lowercased() == "en" || recognizer.dominantLanguage == .english),
-               enScore >= 0.40 {
+            if detectedLanguage?.lowercased() == "en", (enScore >= 0.40 || topOther < 0.70) {
+                return true
+            }
+            if recognizer.dominantLanguage == .english, enScore >= 0.40 {
                 return true
             }
             return false
