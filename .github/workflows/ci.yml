@@ -7,9 +7,13 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -38,12 +42,6 @@ jobs:
 
       - name: Run Python unit tests
         run: python3 -B -m unittest discover -s Tests/FlowCoreTests -p "test_*.py"
-
-  rust-worker-test:
-    runs-on: macos-15
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Cache Cargo registry & target
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
