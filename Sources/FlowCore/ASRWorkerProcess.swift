@@ -28,6 +28,31 @@ final class ASRWorkerProcess: @unchecked Sendable {
     var isRunning: Bool { process.isRunning }
     var pid: Int? { process.isRunning ? Int(process.processIdentifier) : nil }
 
+    static func isSwappedOut(residentBytes: UInt64, footprintBytes: UInt64) -> Bool {
+        footprintBytes >= 800_000_000 && residentBytes < max(48_000_000, footprintBytes / 25)
+    }
+
+    func memoryStats() -> (residentBytes: UInt64, footprintBytes: UInt64)? {
+        guard process.isRunning else { return nil }
+        let targetPid = process.processIdentifier
+        var ti = proc_taskinfo()
+        let tiSize = Int32(MemoryLayout<proc_taskinfo>.stride)
+        let r1 = proc_pidinfo(targetPid, PROC_PIDTASKINFO, 0, &ti, tiSize)
+        guard r1 > 0 else { return nil }
+        var ru = rusage_info_v4()
+        let r2 = withUnsafeMutableBytes(of: &ru) { buf in
+            guard let base = buf.baseAddress else { return Int32(-1) }
+            return proc_pid_rusage(targetPid, RUSAGE_INFO_V4, base.assumingMemoryBound(to: rusage_info_t?.self))
+        }
+        guard r2 == 0 else { return nil }
+        return (ti.pti_resident_size, ru.ri_phys_footprint)
+    }
+
+    var isHeavilySwappedOut: Bool {
+        guard let stats = memoryStats() else { return false }
+        return Self.isSwappedOut(residentBytes: stats.residentBytes, footprintBytes: stats.footprintBytes)
+    }
+
     init(configuration: ASRWorkerConfiguration) { self.configuration = configuration }
     deinit { stopNow(); cleanupFiles() }
 

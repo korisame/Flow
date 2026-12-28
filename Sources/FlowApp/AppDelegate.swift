@@ -583,7 +583,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Task.detached { [weak self] in
             do {
-                if !transcriber.isLoaded {
+                let recycled = await transcriber.recycleIfSwappedOut()
+                if recycled || !transcriber.isLoaded {
                     try await transcriber.ensureLoaded()
                 }
                 guard let self else { return }

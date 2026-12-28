@@ -194,6 +194,27 @@ public final class Transcriber: @unchecked Sendable {
 
     public func ensureLoaded() async throws { try await load() }
 
+    /// Recycles an on-demand worker when macOS has compressed/swapped almost all of its
+    /// resident pages, avoiding multi-second swap-in stalls after release.
+    @discardableResult
+    public func recycleIfSwappedOut() async -> Bool {
+        guard isOnDemand, isLoaded else { return false }
+        let recycledBox = SwapRecycleFlag()
+        await session.discardResource { resource in
+            if case .worker(let worker) = resource,
+               let stats = worker.memoryStats(),
+               ASRWorkerProcess.isSwappedOut(residentBytes: stats.residentBytes, footprintBytes: stats.footprintBytes) {
+                flowLog(String(format: "[asr] recycling swapped-out worker (rss=%.1fMB foot=%.1fMB)",
+                               Double(stats.residentBytes) / 1e6,
+                               Double(stats.footprintBytes) / 1e6))
+                recycledBox.set()
+                return true
+            }
+            return false
+        }
+        return recycledBox.value
+    }
+
     /// Sends a lightweight warmup ping to an already-running idle MLX worker so paged weights
     /// fault back into RAM/Metal while the user is still dictating.
     public func warmUpIfIdle(minIdleSeconds: Double = 15.0) async {
@@ -345,4 +366,11 @@ private final class ASRWorkerState: @unchecked Sendable {
     private var worker: ASRWorkerProcess?
     var current: ASRWorkerProcess? { lock.lock(); defer { lock.unlock() }; return worker }
     func set(_ value: ASRWorkerProcess?) { lock.lock(); worker = value; lock.unlock() }
+}
+
+private final class SwapRecycleFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+    var value: Bool { lock.lock(); defer { lock.unlock() }; return flag }
+    func set() { lock.lock(); flag = true; lock.unlock() }
 }

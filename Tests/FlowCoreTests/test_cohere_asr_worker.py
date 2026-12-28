@@ -79,9 +79,12 @@ class CohereWorkerProtocolTests(unittest.TestCase):
 
             clear_calls = []
             cache_limits = []
+            wired_calls = []
             fake_mx = types.SimpleNamespace(
                 eval=lambda *_args, **_kwargs: None,
                 set_cache_limit=lambda limit: cache_limits.append(limit),
+                set_wired_limit=lambda limit: wired_calls.append(limit),
+                device_info=lambda: {"max_recommended_working_set_size": 12_000_000_000},
                 clear_cache=lambda: clear_calls.append(1),
                 get_active_memory=lambda: 1234,
             )
@@ -131,7 +134,8 @@ class CohereWorkerProtocolTests(unittest.TestCase):
 
             self.assertEqual(rc, 0)
             self.assertEqual(os.environ.get("HF_HUB_OFFLINE"), "1")
-            self.assertEqual(cache_limits, [256 * 1024 * 1024])
+            self.assertEqual(cache_limits, [64 * 1024 * 1024])
+            self.assertEqual(wired_calls, [2_400_000_000, 0, 2_400_000_000, 0, 2_400_000_000, 0])
             lines = [json.loads(line) for line in pout.getvalue().strip().splitlines()]
             self.assertTrue(lines[0]["ready"])
             self.assertTrue(lines[1]["warmed"])

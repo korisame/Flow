@@ -168,10 +168,25 @@ def transcribe_fast(
     return separator.join(segments_text).strip()
 
 
+def _boost_process_priority() -> None:
+    """Request interactive QoS and important disk I/O so dictation isn't starved."""
+    if sys.platform != "darwin":
+        return
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+        libc.pthread_set_qos_class_self_np(0x21, 0)  # QOS_CLASS_USER_INTERACTIVE
+        libc.setiopolicy_np(0, 0, 1)  # IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_IMPORTANT
+    except Exception:
+        pass
+
+
 def serve(config_path: str, proto_in: Any = None, proto_out: Any = None) -> int:
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
     os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
+    _boost_process_priority()
 
     pin = proto_in or sys.stdin
     pout = proto_out or sys.stdout
@@ -197,7 +212,16 @@ def serve(config_path: str, proto_in: Any = None, proto_out: Any = None) -> int:
         from mlx_audio.stt.utils import load_model
 
         if hasattr(mx, "set_cache_limit"):
-            mx.set_cache_limit(256 * 1024 * 1024)
+            mx.set_cache_limit(64 * 1024 * 1024)
+
+        wired_budget = 0
+        if hasattr(mx, "set_wired_limit") and hasattr(mx, "device_info"):
+            try:
+                max_ws = int(mx.device_info().get("max_recommended_working_set_size", 0))
+                if max_ws > 0:
+                    wired_budget = min(2_400_000_000, max_ws // 2)
+            except Exception:
+                wired_budget = 0
 
         imports_s = time.perf_counter() - t_imp0
         t_mod0 = time.perf_counter()
@@ -270,15 +294,27 @@ def serve(config_path: str, proto_in: Any = None, proto_out: Any = None) -> int:
             t_req0 = time.perf_counter()
             audio = read_audio_mono_float32(audio_path.strip())
             req_lang = normalize_language_arg(req.get("language"))
-            with contextlib.redirect_stdout(sys.stderr):
-                text = transcribe_fast(
-                    model,
-                    mx,
-                    audio,
-                    language=req_lang,
-                    transcript_mode=transcript_mode,
-                    max_tokens=max_tokens,
-                )
+            if wired_budget > 0:
+                try:
+                    mx.set_wired_limit(wired_budget)
+                except Exception:
+                    pass
+            try:
+                with contextlib.redirect_stdout(sys.stderr):
+                    text = transcribe_fast(
+                        model,
+                        mx,
+                        audio,
+                        language=req_lang,
+                        transcript_mode=transcript_mode,
+                        max_tokens=max_tokens,
+                    )
+            finally:
+                if wired_budget > 0:
+                    try:
+                        mx.set_wired_limit(0)
+                    except Exception:
+                        pass
             wall_s = time.perf_counter() - t_req0
             out_lang = None if req_lang == "auto" else req_lang
             _emit(

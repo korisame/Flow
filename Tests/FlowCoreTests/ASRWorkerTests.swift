@@ -263,4 +263,15 @@ final class ASRWorkerTests: XCTestCase {
         let warmedLog = try String(contentsOf: reqURL, encoding: .utf8)
         XCTAssertTrue(warmedLog.contains("warmup"))
     }
+
+    func testSwapEvictionHeuristicFlagsSeverelyCompressedWorkersOnly() {
+        // Healthy warm worker (~400 MB RSS / 1.83 GB footprint)
+        XCTAssertFalse(ASRWorkerProcess.isSwappedOut(residentBytes: 400_000_000, footprintBytes: 1_833_000_000))
+        // Severely swapped worker observed on #3314 (2.8 MB RSS / 2.47 GB footprint)
+        XCTAssertTrue(ASRWorkerProcess.isSwappedOut(residentBytes: 2_800_000, footprintBytes: 2_473_000_000))
+        // Small footprint never triggers recycling
+        XCTAssertFalse(ASRWorkerProcess.isSwappedOut(residentBytes: 10_000_000, footprintBytes: 200_000_000))
+        // Borderline resident above 48 MB floor stays alive
+        XCTAssertFalse(ASRWorkerProcess.isSwappedOut(residentBytes: 50_000_000, footprintBytes: 1_000_000_000))
+    }
 }

@@ -101,10 +101,10 @@ final class DictationPipeline: @unchecked Sendable {
                     guard let splitAt = ChunkSplitter.findSplitSample(
                         in: snapshot,
                         from: flags.3,
-                        minChunkSeconds: 9.0,
-                        targetChunkSeconds: 11.0,
-                        maxChunkSeconds: 16.0,
-                        minPauseSeconds: 0.35
+                        minChunkSeconds: 6.0,
+                        targetChunkSeconds: 8.0,
+                        maxChunkSeconds: 11.0,
+                        minPauseSeconds: 0.25
                     ),
                           splitAt > flags.3,
                           splitAt <= snapshot.count else {
