@@ -1,5 +1,6 @@
 .build/
 .swiftpm/
+engines/flow-speech-worker/target/
 __pycache__/
 *.pyc
 .DS_Store

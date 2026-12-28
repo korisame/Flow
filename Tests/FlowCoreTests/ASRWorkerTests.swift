@@ -132,6 +132,33 @@ final class ASRWorkerTests: XCTestCase {
         XCTAssertThrowsError(try missing.validateInstallation())
     }
 
+    func testNativeWorkerKindLaunchesExecutableDirectly() async throws {
+        let argsFile = directory.appendingPathComponent("native_args.txt")
+        let script = """
+        printf '%s\\n' "$@" > "\(argsFile.path)"
+        printf '%s\\n' '{"ready":true,"backend":"metal"}'
+        while IFS= read -r request; do
+          printf '%s\\n' "$request" >> "$FLOW_MOCK_REQUESTS"
+          case "$request" in
+            *unload*) printf '%s\\n' '{"unloaded":true}'; exit 0 ;;
+            *) printf '%s\\n' '{"text":"Ciao da Rust","language":"it"}' ;;
+          esac
+        done
+        """
+        let nativeProfile = try profile(script: script, extra: ["worker_kind": "native-cohere-v2", "use_dictionary": false])
+        XCTAssertTrue(nativeProfile.isNativeWorker)
+        let transcriber = Transcriber(configuration: .worker(nativeProfile))
+        let res = try await transcriber.transcribe([0, 0.25, -0.25], language: "it")
+        XCTAssertEqual(res.text, "Ciao da Rust")
+        XCTAssertEqual(res.detectedLanguage, "it")
+        let argsText = try String(contentsOf: argsFile, encoding: .utf8)
+            .split(separator: "\n").map(String.init)
+        XCTAssertEqual(argsText.count, 1, "Native worker must receive only [configURL.path], not a .py script")
+        XCTAssertTrue(argsText[0].hasSuffix("engine.json"))
+        await transcriber.unload()
+        XCTAssertFalse(transcriber.isLoaded)
+    }
+
     func testLongAudioBudgetScalesWithoutChangingShortRequestTimeout() {
         XCTAssertEqual(ASRWorkerProcess.requestBudget(base: 180, audioSeconds: 5), 180)
         XCTAssertEqual(ASRWorkerProcess.requestBudget(base: 1, audioSeconds: 0.1), 1)
