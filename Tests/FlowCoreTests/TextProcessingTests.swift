@@ -206,4 +206,49 @@ final class TextProcessingTests: XCTestCase {
         XCTAssertEqual(capitalizeLeadingSentenceIfSafe("rxglobal.com"), "rxglobal.com")
         XCTAssertEqual(capitalizeLeadingSentenceIfSafe("https://example.com"), "https://example.com")
     }
+
+    func testShortPhraseLanguageDetectionUsesPreferredLanguages() {
+        XCTAssertEqual(FlowLanguage.detect("Continuare brava.", preferredLanguages: ["it-IT", "en-US"]), "it")
+        XCTAssertEqual(FlowLanguage.detect("No, eh...", preferredLanguages: ["it-IT", "en-US"]), "it")
+        XCTAssertEqual(
+            FlowLanguage.detect("This is clearly a complete English sentence about software architecture.", preferredLanguages: ["it-IT", "en-US"]),
+            "en"
+        )
+        XCTAssertEqual(
+            FlowLanguage.detect("Bonjour tout le monde, comment allez-vous aujourd'hui?", preferredLanguages: ["it-IT", "en-US"]),
+            "fr"
+        )
+    }
+
+    func testItalianSlashITNAndGuardedMacDockRescue() {
+        XCTAssertEqual(
+            applySmartITN("E rendergli gratis la riparazione barra sostituzione.", language: "it", enabled: true),
+            "E rendergli gratis la riparazione/sostituzione."
+        )
+        XCTAssertEqual(
+            applySmartITN("Può venire fuori in un pezzo barra due.", language: "it", enabled: true),
+            "Può venire fuori in un pezzo/due."
+        )
+        XCTAssertEqual(
+            applySmartITN("Metti 10 barra 20.", language: "it", enabled: true),
+            "Metti 10/20."
+        )
+        for untouched in [
+            "la barra di ricerca",
+            "icona sulla barra in alto",
+            "premi barra spaziatrice",
+            "una barra di metallo",
+        ] {
+            XCTAssertEqual(applySmartITN(untouched, language: "it", enabled: true), untouched, untouched)
+        }
+
+        XCTAssertEqual(
+            applySafeASRRescues("il file che ce l'ho come web app nel doc, ricorda di quittare dopo.", terms: [], language: "it"),
+            "il file che ce l'ho come web app nel Dock, ricorda di quittare dopo."
+        )
+        XCTAssertEqual(
+            applySafeASRRescues("aggiungilo nel doc di progetto", terms: [], language: "it"),
+            "aggiungilo nel doc di progetto"
+        )
+    }
 }

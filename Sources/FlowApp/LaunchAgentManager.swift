@@ -4,11 +4,16 @@ import Darwin
 import FlowCore
 
 enum LaunchAgentManager {
-    static let label = "com.shaun.flow.manual"
+    static let label = "com.shaun.flowswift"
+    static let legacyLabels = ["com.shaun.flow.manual"]
 
     static var plistURL: URL {
+        plistURL(for: label)
+    }
+
+    static func plistURL(for agentLabel: String) -> URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/LaunchAgents/\(label).plist")
+            .appendingPathComponent("Library/LaunchAgents/\(agentLabel).plist")
     }
 
     static var stderrLogPath: String {
@@ -42,6 +47,10 @@ enum LaunchAgentManager {
         if enable {
             try? fm.createDirectory(at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? fm.createDirectory(at: FlowConfig.flowDir, withIntermediateDirectories: true)
+            for legacy in legacyLabels {
+                runLaunchctl(["bootout", "gui/\(getuid())/\(legacy)"])
+                try? fm.removeItem(at: plistURL(for: legacy))
+            }
             let plist: [String: Any] = [
                 "Label": label,
                 "ProgramArguments": [programExecutablePath()],
@@ -57,6 +66,10 @@ enum LaunchAgentManager {
                 runLaunchctl(["bootstrap", "gui/\(getuid())", plistURL.path])
             }
         } else {
+            for legacy in legacyLabels {
+                runLaunchctl(["bootout", "gui/\(getuid())/\(legacy)"])
+                try? fm.removeItem(at: plistURL(for: legacy))
+            }
             runLaunchctl(["bootout", "gui/\(getuid())/\(label)"])
             try? fm.removeItem(at: plistURL)
         }

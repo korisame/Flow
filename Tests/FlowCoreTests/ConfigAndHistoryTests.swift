@@ -35,6 +35,12 @@ final class ConfigAndHistoryTests: XCTestCase {
             "use_context": true,
             "ai_tone": "formal",
             "app_tone_overrides": ["com.apple.Notes": "casual"],
+            "asr_model": "ultra",
+            "codex_fast_mode": true,
+            "codex_timeout_s": 25,
+            "hybrid_quality_for_ru_ar": false,
+            "openai_extra_cleanup": false,
+            "streaming_dictation": false,
             "ai_backend": "openai",
             "backend": "parakeet-mlx",
             "model": "parakeet-tdt-0.6b-v3-coreml",
@@ -60,7 +66,11 @@ final class ConfigAndHistoryTests: XCTestCase {
         // Confirm obsolete keys were pruned on disk.
         let persistedData = try Data(contentsOf: configURL)
         let persisted = try XCTUnwrap(JSONSerialization.jsonObject(with: persistedData) as? [String: Any])
-        for obsolete in ["language", "use_context", "ai_tone", "app_tone_overrides"] {
+        for obsolete in [
+            "language", "use_context", "ai_tone", "app_tone_overrides",
+            "asr_model", "codex_fast_mode", "codex_timeout_s",
+            "hybrid_quality_for_ru_ar", "openai_extra_cleanup", "streaming_dictation",
+        ] {
             XCTAssertNil(persisted[obsolete], "Obsolete key \(obsolete) should have been removed")
         }
 
@@ -107,5 +117,15 @@ final class ConfigAndHistoryTests: XCTestCase {
         let underscoreHits = store.search(query: "test_alpha", limit: 10)
         XCTAssertEqual(underscoreHits.map(\.1), ["100% test_alpha"])
         XCTAssertEqual(store.search(query: "   ", limit: 2).count, 2)
+
+        store.checkpoint(truncate: true)
+        let attrs = try FileManager.default.attributesOfItem(atPath: dbURL.path)
+        let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(perms, 0o600)
+        let walPath = dbURL.path + "-wal"
+        if FileManager.default.fileExists(atPath: walPath) {
+            let walAttrs = try FileManager.default.attributesOfItem(atPath: walPath)
+            XCTAssertEqual((walAttrs[.size] as? NSNumber)?.int64Value ?? -1, 0)
+        }
     }
 }

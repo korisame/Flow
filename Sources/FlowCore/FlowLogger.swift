@@ -32,7 +32,11 @@ private final class FlowLogSink: @unchecked Sendable {
             }
         }
 
-        guard env["FLOW_DISABLE_FILE_LOG"] != "1" else { return }
+        let runningInTests = NSClassFromString("XCTestCase") != nil
+            || env["XCTestConfigurationFilePath"] != nil
+        let allowFileLog = env["FLOW_DISABLE_FILE_LOG"] != "1"
+            && (!runningInTests || env["FLOW_DATA_DIR"] != nil || env["FLOW_FORCE_FILE_LOG"] == "1")
+        guard allowFileLog else { return }
         let stamp = Date()
         queue.async { [self] in
             appendToFile(message, at: stamp)

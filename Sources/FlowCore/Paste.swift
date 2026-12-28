@@ -127,6 +127,7 @@ public final class Paster: @unchecked Sendable {
     private let replaceAccess: ReplaceAccess?
     private var restoreWorkItem: DispatchWorkItem? = nil
     private let restoreQueue = DispatchQueue(label: "flow.paster.restore")
+    private let workQueue = DispatchQueue(label: "flow.paster.work", qos: .userInitiated)
     private let lock = NSLock()
     private let verifyFlagLock = NSLock()
     private var _verifyPaste = true
@@ -289,10 +290,14 @@ public final class Paster: @unchecked Sendable {
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = Pipe()
+        let done = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in done.signal() }
         do { try p.run() } catch { return nil }
-        let deadline = Date().addingTimeInterval(0.35)
-        while p.isRunning && Date() < deadline { usleep(15_000) }
-        if p.isRunning { p.terminate(); return nil }
+        if done.wait(timeout: .now() + 0.35) == .timedOut {
+            if p.isRunning { p.terminate() }
+            _ = done.wait(timeout: .now() + 0.15)
+            return nil
+        }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         let s = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
         return (s?.isEmpty ?? true) ? nil : s
@@ -499,6 +504,40 @@ public final class Paster: @unchecked Sendable {
     private static let nonEditableRoles: Set<String> = [
         "AXMenuItem", "AXMenu", "AXMenuBar", "AXMenuBarItem",
     ]
+
+    public func captureBrowserURLAsync(bundleId: String?) async -> String? {
+        await withCheckedContinuation { continuation in
+            workQueue.async { [self] in
+                continuation.resume(returning: captureBrowserURL(bundleId: bundleId))
+            }
+        }
+    }
+
+    public func pasteAsync(_ text: String, contextBefore: AppContext? = nil) async -> PasteResult {
+        await withCheckedContinuation { continuation in
+            workQueue.async { [self] in
+                continuation.resume(returning: paste(text, contextBefore: contextBefore))
+            }
+        }
+    }
+
+    public func replaceDraftAsync(
+        _ draft: String,
+        with final: String,
+        expectedPid: pid_t,
+        allowBackspaces: Bool = true
+    ) async -> ReplaceOutcome {
+        await withCheckedContinuation { continuation in
+            workQueue.async { [self] in
+                continuation.resume(returning: replaceDraft(
+                    draft,
+                    with: final,
+                    expectedPid: expectedPid,
+                    allowBackspaces: allowBackspaces
+                ))
+            }
+        }
+    }
 
     public func paste(_ text: String, contextBefore: AppContext? = nil) -> PasteResult {
         let t0 = now

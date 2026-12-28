@@ -777,7 +777,7 @@ final class DictationPipeline: @unchecked Sendable {
         var draftPasted: String? = nil
         var draftResult: PasteResult? = nil
         if instantPaste {
-            draftResult = paster.paste(prefix + text, contextBefore: ctx)
+            draftResult = await paster.pasteAsync(prefix + text, contextBefore: ctx)
             if draftResult?.ok != false { stateLock.withLock { $0.firstFragmentPasted = true } }
             draftPasted = prefix + text
         }
@@ -829,7 +829,7 @@ final class DictationPipeline: @unchecked Sendable {
         if let draft = draftPasted, draftResult?.ok != false {
             let oldTail = priorInField.isEmpty ? draft : priorInField + draft
             let targetTail = priorInField.isEmpty ? prefix + finalText : burstText
-            let outcome = paster.replaceDraft(
+            let outcome = await paster.replaceDraftAsync(
                 oldTail,
                 with: targetTail,
                 expectedPid: draftResult?.targetPid ?? 0,
@@ -853,7 +853,7 @@ final class DictationPipeline: @unchecked Sendable {
             pasteResult?.pasteS = draftResult?.pasteS ?? 0
             pasteResult?.targetPid = draftResult?.targetPid ?? 0
         } else if pasteOutput {
-            pasteResult = paster.paste(prefix + finalText, contextBefore: ctx)
+            pasteResult = await paster.pasteAsync(prefix + finalText, contextBefore: ctx)
             if pasteResult?.ok != false { stateLock.withLock { $0.firstFragmentPasted = true } }
             textNowInField = priorInField.isEmpty ? finalText : priorInField + " " + finalText
         }
@@ -880,7 +880,7 @@ final class DictationPipeline: @unchecked Sendable {
 
         let pasteCompletedAt = DictationTiming.now
         if let bundle = ctx.bundleId {
-            ctx.url = paster.captureBrowserURL(bundleId: bundle)
+            ctx.url = await paster.captureBrowserURLAsync(bundleId: bundle)
         }
 
         var rec = HistoryRecord(createdAt: Self.timestamp(), text: deliveredText)
@@ -945,11 +945,20 @@ final class DictationPipeline: @unchecked Sendable {
         guard pastedText.count >= 3, pastedText.count <= 1200 else { return }
         let paster = hooks.paster()
         let task = Task.detached(priority: .utility) { [weak self] in
-            do { try await Task.sleep(nanoseconds: 4_500_000_000) }
+            // Two-stage probe: catch fast edits before users hit Enter in chat apps,
+            // then confirm/prefer settled edits at 4.5s.
+            do { try await Task.sleep(nanoseconds: 2_000_000_000) }
             catch { return }
             guard let self, !Task.isCancelled else { return }
-            guard let observed = paster.readFocusedFieldText(expectedPid: targetPid) else { return }
-            let edits = SelfLearningDiff.extractEdits(pasted: pastedText, observed: observed)
+            let earlyObserved = paster.readFocusedFieldText(expectedPid: targetPid)
+            let earlyEdits = earlyObserved.map { SelfLearningDiff.extractEdits(pasted: pastedText, observed: $0) } ?? []
+
+            do { try await Task.sleep(nanoseconds: 2_500_000_000) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            let lateObserved = paster.readFocusedFieldText(expectedPid: targetPid)
+            let lateEdits = lateObserved.map { SelfLearningDiff.extractEdits(pasted: pastedText, observed: $0) } ?? []
+            let edits = !lateEdits.isEmpty ? lateEdits : earlyEdits
             guard !edits.isEmpty, let store = self.hooks.store() else { return }
             let cfg = self.hooks.currentConfig()
             let nowStamp = Self.timestamp()

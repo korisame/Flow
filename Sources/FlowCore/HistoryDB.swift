@@ -45,14 +45,18 @@ public final class HistoryDB: @unchecked Sendable {
     private var db: OpaquePointer?
     private let queue = DispatchQueue(label: "flow.history")
     private var cachedSnippets: [Snippet]? = nil
+    private var insertsSinceCheckpoint = 0
+    private let dbPathString: String
 
     public init?(path: String = HistoryDB.dbPath) {
+        self.dbPathString = path
         guard sqlite3_open(path, &db) == SQLITE_OK else {
             sqlite3_close(db); db = nil
             return nil
         }
         Self.restrictPermissions(path: path)
         sqlite3_busy_timeout(db, 2000)
+        sqlite3_exec(db, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=200;", nil, nil, nil)
         let schema = """
         CREATE TABLE IF NOT EXISTS history (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -131,6 +135,7 @@ public final class HistoryDB: @unchecked Sendable {
             sqlite3_close(db); db = nil
             return nil
         }
+        sqlite3_exec(db, "PRAGMA wal_checkpoint(TRUNCATE);", nil, nil, nil)
         Self.restrictPermissions(path: path)
     }
 
@@ -141,7 +146,21 @@ public final class HistoryDB: @unchecked Sendable {
         }
     }
 
-    deinit { sqlite3_close(db) }
+    public func checkpoint(truncate: Bool = false) {
+        queue.sync {
+            guard let db else { return }
+            let mode = truncate ? SQLITE_CHECKPOINT_TRUNCATE : SQLITE_CHECKPOINT_PASSIVE
+            sqlite3_wal_checkpoint_v2(db, nil, mode, nil, nil)
+            Self.restrictPermissions(path: dbPathString)
+        }
+    }
+
+    deinit {
+        if let db {
+            sqlite3_wal_checkpoint_v2(db, nil, SQLITE_CHECKPOINT_TRUNCATE, nil, nil)
+            sqlite3_close(db)
+        }
+    }
 
     public func insert(_ r: HistoryRecord) {
         queue.sync {
@@ -194,6 +213,12 @@ public final class HistoryDB: @unchecked Sendable {
             bindText(25, r.pasteError)
             bindText(26, r.latency?.json)
             sqlite3_step(stmt)
+            insertsSinceCheckpoint += 1
+            if insertsSinceCheckpoint >= 25 {
+                insertsSinceCheckpoint = 0
+                sqlite3_wal_checkpoint_v2(db, nil, SQLITE_CHECKPOINT_PASSIVE, nil, nil)
+                Self.restrictPermissions(path: dbPathString)
+            }
         }
     }
 

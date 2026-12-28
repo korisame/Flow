@@ -15,6 +15,8 @@ final class ASRWorkerProcess: @unchecked Sendable {
     private let output = Pipe()
     private let queue = DispatchQueue(label: "flow.speech-worker.io")
     private let terminationLock = NSLock()
+    private let exitSemaphore = DispatchSemaphore(value: 0)
+    private var launched = false
     private var buffer = Data()
     private let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent("FlowSpeech-\(UUID().uuidString)", isDirectory: true)
@@ -187,21 +189,38 @@ final class ASRWorkerProcess: @unchecked Sendable {
 
     /// Safe on app termination too: only this owned child is signalled.
     func stopNow() {
-        terminationLock.lock(); defer { terminationLock.unlock() }
+        let shouldWait: Bool
+        let pidToKill: Int32?
+        terminationLock.lock()
         stopped = true
-        if process.isRunning { process.terminate() }
-        let deadline = Date().addingTimeInterval(2)
-        while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
-        if process.isRunning { Darwin.kill(process.processIdentifier, SIGKILL) }
-        let killDeadline = Date().addingTimeInterval(2)
-        while process.isRunning && Date() < killDeadline { Thread.sleep(forTimeInterval: 0.02) }
+        shouldWait = launched && process.isRunning
+        if shouldWait {
+            process.terminate()
+            pidToKill = process.processIdentifier
+        } else {
+            pidToKill = nil
+        }
+        terminationLock.unlock()
+
+        if shouldWait {
+            if exitSemaphore.wait(timeout: .now() + 2.0) == .timedOut,
+               process.isRunning,
+               let pidToKill {
+                Darwin.kill(pidToKill, SIGKILL)
+                _ = exitSemaphore.wait(timeout: .now() + 2.0)
+            }
+        }
         try? FileManager.default.removeItem(at: directory)
     }
 
     private func launchUnlessStopped() throws {
         terminationLock.lock(); defer { terminationLock.unlock() }
         guard !stopped else { throw ASRWorkerError.exited }
+        process.terminationHandler = { [exitSemaphore] _ in
+            exitSemaphore.signal()
+        }
         try process.run()
+        launched = true
     }
 
     private func cleanupFiles() {

@@ -104,8 +104,13 @@ public final class FlowConfig: @unchecked Sendable {
             merged["model"] = Transcriber.selectedModelLabel
             shouldPersistMigration = true
         }
-        // Full-auto language & removed tone controls: clean up obsolete keys.
-        for obsolete in ["language", "use_context", "ai_tone", "app_tone_overrides"] {
+        // Full-auto language, removed tone controls, and retired legacy keys.
+        let obsoleteKeys = [
+            "language", "use_context", "ai_tone", "app_tone_overrides",
+            "asr_model", "codex_fast_mode", "codex_timeout_s",
+            "hybrid_quality_for_ru_ar", "openai_extra_cleanup", "streaming_dictation",
+        ]
+        for obsolete in obsoleteKeys {
             if merged.removeValue(forKey: obsolete) != nil {
                 shouldPersistMigration = true
             }

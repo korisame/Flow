@@ -14,10 +14,75 @@ public enum FlowLanguage {
         "potremmo", "fidanzata", "vorrei", "comunque", "invece", "proprio",
     ]
 
-    public static func detect(_ text: String) -> String? {
+    public static func detect(
+        _ text: String,
+        preferredLanguages: [String] = Locale.preferredLanguages
+    ) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
         let recognizer = NLLanguageRecognizer()
-        recognizer.processString(text)
-        return recognizer.dominantLanguage?.rawValue
+        recognizer.processString(trimmed)
+        let dominant = recognizer.dominantLanguage
+        let hyps = recognizer.languageHypotheses(withMaximum: 5)
+        let topScore = dominant.flatMap { hyps[$0] } ?? 0
+
+        var preferredCodes: [String] = []
+        var seen: Set<String> = []
+        for raw in preferredLanguages {
+            let primary = String(
+                raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased()
+                    .split(whereSeparator: { $0 == "-" || $0 == "_" })
+                    .first ?? ""
+            )
+            guard primary.count == 2, primary.allSatisfy({ $0.isASCII && $0.isLetter }) else { continue }
+            if seen.insert(primary).inserted {
+                preferredCodes.append(primary)
+                if preferredCodes.count >= 3 { break }
+            }
+        }
+
+        if let dominant, preferredCodes.contains(dominant.rawValue) {
+            return dominant.rawValue
+        }
+
+        if !preferredCodes.isEmpty && (trimmed.count < 35 || topScore < 0.75) {
+            let words = trimmed.split(whereSeparator: { !$0.isLetter }).map { $0.lowercased() }
+            let looksItalian = trimmed.rangeOfCharacter(from: italianDiacritics) != nil
+                || words.contains(where: { italianFunctionMarkers.contains($0) })
+            if looksItalian && (preferredCodes.contains("it") || dominant == nil) {
+                return "it"
+            }
+
+            var bestPrefCode: String? = nil
+            var bestPrefScore = 0.0
+            for code in preferredCodes {
+                let score = hyps[NLLanguage(rawValue: code)] ?? 0
+                if score > bestPrefScore {
+                    bestPrefScore = score
+                    bestPrefCode = code
+                }
+            }
+            if let bestPrefCode, bestPrefScore >= 0.15 {
+                return bestPrefCode
+            }
+
+            let letters = trimmed.unicodeScalars.filter { CharacterSet.letters.contains($0) }
+            let isLatinOnly = !letters.isEmpty && letters.allSatisfy { $0.value <= 0x024F }
+            if isLatinOnly && words.count <= 2 && trimmed.count < 25 && topScore < 0.97 {
+                if let bestPrefCode, bestPrefScore >= 0.02 {
+                    return bestPrefCode
+                }
+                if let firstPref = preferredCodes.first {
+                    return firstPref
+                }
+            }
+            if trimmed.count < 25 && topScore < 0.70, let firstPref = preferredCodes.first {
+                return firstPref
+            }
+        }
+
+        return dominant?.rawValue
     }
 
     public static func isConfidentlyEnglish(_ text: String, detectedLanguage: String? = nil) -> Bool {

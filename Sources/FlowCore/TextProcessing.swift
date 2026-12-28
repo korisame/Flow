@@ -729,6 +729,18 @@ private enum SafeASRRescueRegex {
         pattern: "\\b(con|su|di|in)\\s+floor\\b",
         options: [.caseInsensitive]
     )
+    static let macDockCues = try! NSRegularExpression(
+        pattern: "\\b(?:web\\s+app|mac\\s*os|icona|finestra|schermo|quittare|barra\\s+del\\s+mac)\\b",
+        options: [.caseInsensitive]
+    )
+    static let itNelDoc = try! NSRegularExpression(
+        pattern: "\\b(nel|sul|dal)\\s+doc\\b",
+        options: [.caseInsensitive]
+    )
+    static let itSlashBarra = try! NSRegularExpression(
+        pattern: "\\b([A-Za-zÀ-ÿ0-9]+)\\s+barra\\s+([A-Za-zÀ-ÿ0-9]+)\\b",
+        options: [.caseInsensitive]
+    )
 }
 
 /// User-defined regex rescue rule loaded from private `~/.flow/asr-rescues.json`.
@@ -798,7 +810,7 @@ public func applyCustomASRRescues(
 
 /// Applies strictly guarded multi-word and domain ASR rescues gated by configured terms and language cues.
 public func applySafeASRRescues(_ text: String, terms: [String], language: String? = nil) -> String {
-    guard !text.isEmpty, !terms.isEmpty else { return text }
+    guard !text.isEmpty else { return text }
     let termSet = Set(terms.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
     func hasTerm(_ key: String) -> Bool { termSet.contains(key) }
     func hasMatch(_ re: NSRegularExpression, in s: String) -> Bool {
@@ -814,6 +826,11 @@ public func applySafeASRRescues(_ text: String, terms: [String], language: Strin
     let isEnglishPrimary = (resolvedLang == "en") && !hasIT
 
     var out = text
+
+    if isItalian && !isEnglishPrimary && hasMatch(SafeASRRescueRegex.macDockCues, in: out) {
+        out = regexReplace(out, re: SafeASRRescueRegex.itNelDoc, with: "$1 Dock")
+    }
+    guard !termSet.isEmpty else { return out }
 
     if hasTerm("pec") && !isEnglishPrimary && isItalian {
         out = regexReplace(out, re: SafeASRRescueRegex.itPecPack, with: "$1 PEC")
@@ -1179,14 +1196,54 @@ public func stripRepeatLoop(_ text: String) -> String {
     return s
 }
 
+private let ITALIAN_SLASH_LEFT_BLOCKLIST: Set<String> = [
+    "la", "una", "questa", "quella", "sulla", "nella", "alla", "della", "dalla",
+    "con", "senza", "ogni", "altra", "nuova", "prima", "seconda",
+    "di", "a", "da", "in", "su", "per", "tra", "fra", "e", "o",
+    "il", "lo", "un", "uno",
+]
+
+private let ITALIAN_SLASH_RIGHT_BLOCKLIST: Set<String> = [
+    "di", "del", "della", "dei", "degli", "delle", "dello",
+    "in", "su", "a", "da", "per", "con", "che",
+    "spaziatrice", "laterale", "superiore", "inferiore", "menu", "menù",
+    "alta", "bassa", "lunga", "corta", "nera", "bianca", "rossa", "verde", "blu",
+    "orizzontale", "verticale", "strumenti", "indirizzo", "ricerca", "titolo",
+    "stato", "applicazioni",
+]
+
+/// Converts spoken Italian `X barra Y` to `X/Y` while guarding physical/UI "barra" phrases.
+public func applyItalianSlashITN(_ text: String) -> String {
+    guard !text.isEmpty else { return text }
+    var out = text
+    for _ in 0..<4 {
+        let next = regexReplace(out, re: SafeASRRescueRegex.itSlashBarra) { match, ns in
+            let left = ns.substring(with: match.range(at: 1))
+            let right = ns.substring(with: match.range(at: 2))
+            if ITALIAN_SLASH_LEFT_BLOCKLIST.contains(left.lowercased())
+                || ITALIAN_SLASH_RIGHT_BLOCKLIST.contains(right.lowercased()) {
+                return ns.substring(with: match.range)
+            }
+            return "\(left)/\(right)"
+        }
+        if next == out { break }
+        out = next
+    }
+    return out
+}
+
 /// Applies Inverse Text Normalization for spoken numbers, ordinals, and currencies.
-/// Bundled NeMo ITN does not support Italian, so ITN is strictly gated to English ("en").
+/// Bundled NeMo ITN does not support Italian, so NeMo ITN runs for English ("en")
+/// while Italian ("it") uses guarded lightweight slash normalization (`barra -> /`).
 public func applySmartITN(_ text: String, language: String?, enabled: Bool) -> String {
-    guard enabled, !text.isEmpty, TextNormalizer.shared.isNativeAvailable else { return text }
+    guard enabled, !text.isEmpty else { return text }
     let resolved = (language ?? FlowLanguage.detect(text))?
         .trimmingCharacters(in: .whitespacesAndNewlines)
         .lowercased()
-    guard resolved == "en" else { return text }
+    if resolved == "it" {
+        return applyItalianSlashITN(text)
+    }
+    guard resolved == "en", TextNormalizer.shared.isNativeAvailable else { return text }
     return TextNormalizer.shared.normalizeSentence(
         text,
         maxSpanTokens: 16,
