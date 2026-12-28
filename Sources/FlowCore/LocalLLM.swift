@@ -8,6 +8,7 @@ public final class LocalCleanupModel: CleanupLLM, @unchecked Sendable {
     private let pythonOverride: String?
     private let modelOverride: String?
     private var process: Process?
+    private var exitSemaphore: DispatchSemaphore?
     private var input: FileHandle?
     private var output: FileHandle?
     private var logHandle: FileHandle?
@@ -86,19 +87,31 @@ public final class LocalCleanupModel: CleanupLLM, @unchecked Sendable {
 
     private func stop() {
         if let process, process.isRunning {
+            let sem = exitSemaphore
+            let pid = process.processIdentifier
             process.terminate()
-            let deadline = Date().addingTimeInterval(0.2)
-            while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
-            if process.isRunning { Darwin.kill(process.processIdentifier, SIGKILL) }
+            if let sem {
+                if sem.wait(timeout: .now() + 0.25) == .timedOut, process.isRunning {
+                    Darwin.kill(pid, SIGKILL)
+                    _ = sem.wait(timeout: .now() + 0.25)
+                }
+            } else {
+                Darwin.kill(pid, SIGKILL)
+            }
         }
         try? input?.close()
         try? output?.close()
         try? logHandle?.close()
-        process = nil; input = nil; output = nil; logHandle = nil; buffered.removeAll()
+        process = nil; exitSemaphore = nil; input = nil; output = nil; logHandle = nil; buffered.removeAll()
     }
 
     private func openStderrLog() -> FileHandle? {
-        guard ProcessInfo.processInfo.environment["FLOW_DISABLE_FILE_LOG"] != "1" else {
+        let env = ProcessInfo.processInfo.environment
+        let runningInTests = NSClassFromString("XCTestCase") != nil
+            || env["XCTestConfigurationFilePath"] != nil
+        let allowFileLog = env["FLOW_DISABLE_FILE_LOG"] != "1"
+            && (!runningInTests || env["FLOW_DATA_DIR"] != nil || env["FLOW_FORCE_FILE_LOG"] == "1")
+        guard allowFileLog else {
             return nil
         }
         let dir = FlowConfig.flowDir
@@ -119,16 +132,15 @@ public final class LocalCleanupModel: CleanupLLM, @unchecked Sendable {
         if process?.isRunning == true { return }
         stop()
         let env = ProcessInfo.processInfo.environment
-        let lab = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop/LLM-Lab")
         let python = (pythonOverride?.isEmpty == false ? pythonOverride : nil)
             ?? env["FLOW_PUNCTUATION_PYTHON"]
-            ?? lab.appendingPathComponent("engines/hybrid-s1/bin/python").path
+            ?? FlowConfig.flowDir.appendingPathComponent("runtimes/punctuation/bin/python").path
         let script = env["FLOW_PUNCTUATION_WORKER"]
             ?? Bundle.module.url(forResource: "punctuation_worker", withExtension: "py")?.path
             ?? Bundle.main.url(forResource: "punctuation_worker", withExtension: "py")?.path
         let model = (modelOverride?.isEmpty == false ? modelOverride : nil)
             ?? env["FLOW_PUNCTUATION_MODEL"]
-            ?? lab.appendingPathComponent("models/flow-fullstop-base").path
+            ?? FlowConfig.flowDir.appendingPathComponent("models/flow-fullstop-base").path
         guard let script,
               FileManager.default.isExecutableFile(atPath: python),
               FileManager.default.fileExists(atPath: script) else {
@@ -163,8 +175,11 @@ public final class LocalCleanupModel: CleanupLLM, @unchecked Sendable {
             throw Failure.unavailable
         }
 
+        let sem = DispatchSemaphore(value: 0)
+        child.terminationHandler = { _ in sem.signal() }
         try child.run()
         process = child
+        exitSemaphore = sem
         input = incoming.fileHandleForWriting
         output = outgoing.fileHandleForReading
         guard try response(until: deadline)["ready"] as? Bool == true else { throw Failure.protocolError }

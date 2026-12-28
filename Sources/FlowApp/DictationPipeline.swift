@@ -1083,8 +1083,17 @@ final class DictationPipeline: @unchecked Sendable {
 
         csvQueue.async {
             let csvPath = FlowConfig.flowDir.appendingPathComponent("timings.csv")
+            let backupCSVPath = FlowConfig.flowDir.appendingPathComponent("timings.csv.1")
             let fm = FileManager.default
             let header = "timestamp,audio_s,transcribe_s,cleanup_s,paste_s,total_s,chars_in,chars_out,language,backend,model,ai_backend,ai_used,ai_kept\n"
+            if let size = (try? csvPath.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
+               size >= 1_048_576 {
+                try? fm.removeItem(at: backupCSVPath)
+                try? fm.moveItem(at: csvPath, to: backupCSVPath)
+                if fm.fileExists(atPath: backupCSVPath.path) {
+                    try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backupCSVPath.path)
+                }
+            }
             if !fm.fileExists(atPath: csvPath.path) {
                 try? header.write(to: csvPath, atomically: true, encoding: .utf8)
             }

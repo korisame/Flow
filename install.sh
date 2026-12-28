@@ -30,7 +30,7 @@ if [ -z "$DMG_URL" ]; then
 fi
 
 DMG_NAME=$(basename "$DMG_URL")
-TMP_DIR=$(mktemp -d /tmp/flow-install-XXXXXX)
+TMP_DIR=$(mktemp -d)
 MNT_DIR="$TMP_DIR/mnt"
 mkdir -p "$MNT_DIR"
 
@@ -40,14 +40,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
+if [ -z "$SUMS_URL" ]; then
+  echo "Error: SHA256SUMS.txt missing from release; refusing unverified download." >&2
+  exit 1
+fi
+
 echo "==> Downloading $DMG_NAME..."
 curl -fL --progress-bar "$DMG_URL" -o "$TMP_DIR/$DMG_NAME"
 
-if [ -n "$SUMS_URL" ]; then
-  echo "==> Verifying SHA-256 checksum..."
-  curl -fsSL "$SUMS_URL" -o "$TMP_DIR/SHA256SUMS.txt"
-  (cd "$TMP_DIR" && shasum -a 256 -c SHA256SUMS.txt)
-fi
+echo "==> Verifying SHA-256 checksum..."
+curl -fsSL "$SUMS_URL" -o "$TMP_DIR/SHA256SUMS.txt"
+(cd "$TMP_DIR" && shasum -a 256 -c SHA256SUMS.txt)
 
 echo "==> Mounting image..."
 hdiutil attach "$TMP_DIR/$DMG_NAME" -nobrowse -readonly -mountpoint "$MNT_DIR" >/dev/null
@@ -84,5 +87,9 @@ codesign --verify --strict --deep "$APP_DEST"
 hdiutil detach "$MNT_DIR" -quiet || true
 
 echo "==> Launching Flow..."
-open -a "$APP_DEST"
+if [ -f "$HOME/Library/LaunchAgents/com.shaun.flowswift.plist" ]; then
+  launchctl kickstart -k "gui/$(id -u)/com.shaun.flowswift"
+else
+  open -a "$APP_DEST"
+fi
 echo "Done! Look for the waveform icon in your macOS menu bar."

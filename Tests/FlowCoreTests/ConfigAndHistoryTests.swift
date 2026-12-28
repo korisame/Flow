@@ -90,14 +90,14 @@ final class ConfigAndHistoryTests: XCTestCase {
 
         // Auto-created snippets table works immediately on a brand-new database.
         XCTAssertEqual(store.listSnippets(), [])
-        store.upsertSnippet(phrase: "mia mail", replacement: "shaun@example.com")
+        store.upsertSnippet(phrase: "mia mail", replacement: "alex@example.com")
         store.upsertSnippet(phrase: "indirizzo ufficio", replacement: "Via Roma 1")
         XCTAssertEqual(store.listSnippets().count, 2)
 
         // Second upsert updates replacement and invalidates cache.
-        store.upsertSnippet(phrase: "mia mail", replacement: "shaun.gori@example.com")
+        store.upsertSnippet(phrase: "mia mail", replacement: "alex.dev@example.com")
         let updated = store.listSnippets()
-        XCTAssertEqual(updated.first(where: { $0.phrase == "mia mail" })?.replacement, "shaun.gori@example.com")
+        XCTAssertEqual(updated.first(where: { $0.phrase == "mia mail" })?.replacement, "alex.dev@example.com")
 
         // markSnippetUsed invalidates cache & bumps useCount / stats count.
         store.markSnippetUsed("mia mail")

@@ -3,7 +3,7 @@ import AppKit
 @testable import FlowCore
 
 final class PasteLatencyTests: XCTestCase {
-    private let transcript = "Non inviare 125,50 euro a Shaun. Codice AB-42. 👋"
+    private let transcript = "Non inviare 125,50 euro ad Alex. Codice AB-42. 👋"
 
     private func exercise(delay: Double?, verify: Bool = true,
                           role: String = "AXTextArea") -> (PasteResult, Double, Int, String?) {

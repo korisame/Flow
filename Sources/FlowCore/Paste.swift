@@ -213,7 +213,8 @@ public final class Paster: @unchecked Sendable {
         AXUIElementSetMessagingTimeout(appEl, 0.15)
         var winRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &winRef) == .success,
-              let win = winRef else { return nil }
+              let win = winRef,
+              CFGetTypeID(win) == AXUIElementGetTypeID() else { return nil }
         let winEl = (win as! AXUIElement)
         AXUIElementSetMessagingTimeout(winEl, 0.15)
         var titleRef: CFTypeRef?
@@ -308,7 +309,8 @@ public final class Paster: @unchecked Sendable {
         AXUIElementSetMessagingTimeout(system, Self.axTimeoutSeconds)
         var focused: CFTypeRef?
         guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
-              let el = focused else { return nil }
+              let el = focused,
+              CFGetTypeID(el) == AXUIElementGetTypeID() else { return nil }
         let element = (el as! AXUIElement)
         AXUIElementSetMessagingTimeout(element, Self.axTimeoutSeconds)
         return element

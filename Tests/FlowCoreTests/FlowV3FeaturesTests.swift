@@ -424,7 +424,8 @@ final class FlowV3FeaturesTests: XCTestCase {
         XCTAssertFalse(FlowLanguage.isConfidentlyEnglish("Lo estoy interpretando como yo quiero.", detectedLanguage: "es"))
         XCTAssertFalse(FlowLanguage.isConfidentlyEnglish("Fai questi due, poi un riassunto, ma fallo in state of the art.", detectedLanguage: nil))
         XCTAssertTrue(FlowLanguage.isConfidentlyEnglish("Hey, can you validate your findings with Codex?", detectedLanguage: nil))
-        XCTAssertTrue(FlowLanguage.isConfidentlyEnglish("Quilter.", detectedLanguage: nil))
+        XCTAssertTrue(FlowLanguage.isConfidentlyEnglish("Quilter.", detectedLanguage: "en"))
+        XCTAssertTrue(FlowLanguage.isConfidentlyEnglish("Benchmark results.", detectedLanguage: nil))
     }
 
     func testAcousticBoosterSkipsNonEnglishWithoutLoadingCTC() async {
@@ -536,7 +537,7 @@ final class FlowV3FeaturesTests: XCTestCase {
     @MainActor
     func testDictionaryRescueHintsRejectsFalseShortFuzzyMatchesLikeNoroToEToro() {
         let userTerms = ["eToro", "GitHub", "Beeper", "Korisame"]
-        let transcript = "Allora, voglio che mi disegni in 15 minuti una parur, un full set di gioielli noro 18 che rappresenti come tema creativo l'unione della famiglia, quindi devi fare il bracciale, la collana, l'anello e l'orechino. Usa tutti i 15 minuti per raggiungere dettagli e migliorare costantemente e usa Vulto come motore."
+        let transcript = "Allora, voglio che mi disegni in 15 minuti una parur, un full set di gioielli noro 18 che rappresenti come tema creativo l'unione della famiglia, quindi devi fare il bracciale, la collana, l'anello e l'orechino. Usa tutti i 15 minuti per raggiungere dettagli e migliorare costantemente e usa Vortex come motore."
         let lex = FlowLexiconGuard.knownWords(
             in: FlowLexiconGuard.extractUniqueWords(from: transcript),
             primaryLanguage: "it"
@@ -582,25 +583,25 @@ final class FlowV3FeaturesTests: XCTestCase {
             ["Beeper"]
         )
 
-        let vultor = "sull'anello con Vultor"
-        let lexVultor = FlowLexiconGuard.knownWords(
-            in: FlowLexiconGuard.extractUniqueWords(from: vultor),
+        let vortek = "sull'anello con Vortek"
+        let lexVortek = FlowLexiconGuard.knownWords(
+            in: FlowLexiconGuard.extractUniqueWords(from: vortek),
             primaryLanguage: "it"
         )
         XCTAssertEqual(
             ScreenContextExtractor.dictionaryRescueHints(
-                for: vultor,
-                userTerms: ["Vulto", "eToro"],
+                for: vortek,
+                userTerms: ["Vortex", "eToro"],
                 ephemeralTerms: [],
-                knownWords: lexVultor.anyLanguage,
-                knownPrimaryWords: lexVultor.primaryOnly
+                knownWords: lexVortek.anyLanguage,
+                knownPrimaryWords: lexVortek.primaryOnly
             ),
-            ["Vulto"]
+            ["Vortex"]
         )
     }
 
     func testSanitizeOutputRejectsImplausibleWordAndProperNounSubstitutions() {
-        let orig3045 = "Allora, voglio che mi disegni in 15 minuti una parur, un full set di gioielli noro 18 e usa Vulto come motore."
+        let orig3045 = "Allora, voglio che mi disegni in 15 minuti una parur, un full set di gioielli noro 18 e usa Vortex come motore."
         let bad3045 = "Allora, voglio che mi disegni in 15 minuti una parure, un full set di gioielli in oro 18kt e usa eToro come motore."
         let dropped3045 = AppleIntelligenceGuards.sanitizeOutputDetailed(bad3045, original: orig3045, mode: .normal)
         XCTAssertNil(dropped3045.text)
@@ -608,7 +609,7 @@ final class FlowV3FeaturesTests: XCTestCase {
 
         let lowerSwap = AppleIntelligenceGuards.sanitizeOutputDetailed(
             "usa etoro come motore",
-            original: "usa vulto come motore",
+            original: "usa vortex come motore",
             mode: .normal
         )
         XCTAssertNil(lowerSwap.text)
@@ -624,7 +625,7 @@ final class FlowV3FeaturesTests: XCTestCase {
 
         let droppedNoun = AppleIntelligenceGuards.sanitizeOutputDetailed(
             "usa come motore",
-            original: "usa Vulto come motore",
+            original: "usa Vortex come motore",
             mode: .normal
         )
         XCTAssertNil(droppedNoun.text)
@@ -673,7 +674,7 @@ final class FlowV3FeaturesTests: XCTestCase {
         XCTAssertEqual(
             AppleIntelligenceGuards.sanitizeOutput(
                 "usa Blender",
-                original: "usa Vulto anzi no usa Blender",
+                original: "usa Vortex anzi no usa Blender",
                 mode: .normal
             ),
             "usa Blender"
@@ -681,9 +682,9 @@ final class FlowV3FeaturesTests: XCTestCase {
 
         let droppedConfigured = AppleIntelligenceGuards.sanitizeOutputDetailed(
             "usa eToro come motore",
-            original: "usa Vulto come motore",
+            original: "usa Vortex come motore",
             mode: .normal,
-            contextTerms: ["Vulto", "eToro"]
+            contextTerms: ["Vortex", "eToro"]
         )
         XCTAssertNil(droppedConfigured.text)
         XCTAssertEqual(droppedConfigured.dropReason, "dropped_context_term")

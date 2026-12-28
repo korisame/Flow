@@ -1,9 +1,8 @@
-# Qualified offline Whisper runtime. Install separately; Flow never runs pip.
-mlx-audio==0.6.1
-mlx==0.32.4
-transformers==5.20.2
-psutil==7.2.2
-numpy==2.5.4
+# Qualified offline MLX speech runtime. Install separately; Flow never runs pip.
+mlx-audio==0.6.11
+mlx==0.32.5
+transformers==5.27.1
+numpy==2.5.5
 soundfile==0.14.0
-huggingface-hub==2.2.0
+huggingface-hub==2.7.0
 tokenizers==0.23.3

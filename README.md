@@ -49,7 +49,7 @@ Verifies the SHA-256 checksum, installs `/Applications/FlowSwift.app`, clears ma
 
 ### Option 3: Direct DMG Download
 
-Download **`Flow-3.0.5-arm64.dmg`** from [GitHub Releases](https://github.com/korisame/Flow/releases/latest), drag `FlowSwift.app` into `Applications`, and clear macOS quarantine once (this open-source release is ad-hoc signed without a paid Apple Developer ID certificate):
+Download **`Flow-3.1.0-arm64.dmg`** from [GitHub Releases](https://github.com/korisame/Flow/releases/latest), drag `FlowSwift.app` into `Applications`, and clear macOS quarantine once (this open-source release is ad-hoc signed without a paid Apple Developer ID certificate):
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/FlowSwift.app
@@ -161,17 +161,23 @@ To build a public ad-hoc signed `.dmg` with `SHA256SUMS.txt`:
 
 Advanced users running external MLX Whisper workers can see [local speech profiles](docs/local-speech-profiles.md) and [RECOVERY.md](RECOVERY.md).
 
-## Validation Summary (`3.0.5`)
+## Validation Summary (`3.1.0`)
 
-- Compiles all four targets (`FlowCore`, `FlowCLI`, `FlowApp`, `FlowCoreTests`) cleanly under `.swiftLanguageMode(.v6)` with `FluidAudio 0.18.5` in both debug and release builds, with `plutil -lint` verified on `Info.plist` and all 6 `.lproj/InfoPlist.strings` bundles.
-- `swift test -j 2`: **122 Swift unit tests passed**, 0 failures (`1` env-gated integration test `TranscriberLifecycleIntegrationTests` skipped unless `FLOW_ASR_QA_AUDIO` is provided; `123` total executed).
-- Python unit tests: **28 tests passed** in the local MLX speech runtime (`test_whisper_runtime.py`, `test_whisper_transcription.py`, `test_punctuation_worker.py`; stock Python without optional MLX/`mlx_audio`/soundfile deps skips optional integration cases cleanly).
+- Compiles all four targets (`FlowCore`, `FlowCLI`, `FlowApp`, `FlowCoreTests`) cleanly under `.swiftLanguageMode(.v6)` with `FluidAudio 0.18.5` in both debug and release builds, with `plutil -lint` verified on `Info.plist` and all 6 `.lproj/InfoPlist.strings` bundles, and `FlowCLI` bundled and signed inside `FlowSwift.app/Contents/MacOS/`.
+- `swift test`: **166 Swift unit tests passed**, 0 failures (`1` env-gated integration test `TranscriberLifecycleIntegrationTests` skipped unless `FLOW_ASR_QA_AUDIO` is provided; `167` total executed).
+- Python unit tests: **18 tests executed, 0 failures** (`8` optional MLX/`mlx_audio`/soundfile integration cases skipped on stock Python; `7/7` passed in the live MLX speech runtime).
 - Note: UI screenshots above and animated `demo.gif` were rendered directly from Flow's SwiftUI views with sample data; physical microphone capture and foreground Accessibility paste are exercised in interactive desktop sessions.
 
 ---
 
 <details>
-<summary><strong>Release History (v3.0.5 to v2.5.2)</strong></summary>
+<summary><strong>Release History (v3.1.0 to v2.5.2)</strong></summary>
+
+### 3.1.0
+- Added optional offline **Cohere Transcribe 2.0 (6-bit MLX)** speech worker (`mlx-cohere-v2`) with optimized decode path (no per-layer encoder eval, async decoder pipelining, interactive QoS + important disk I/O, active-only wired memory limit, 64 MB cache cap, and swap-eviction detection/recycling on hotkey press).
+- Hardened privacy and supply chain: `.private` macOS Unified Logging with transcript redaction by default, `0700`/`0600` permissions on local config/DB/logs/CSV, mandatory HTTPS + SHA-256 verification in both `UpdateChecker` and `install.sh`, SHA-pinned GitHub Actions, and private user-defined ASR rescue rules loaded from `~/.flow/asr-rescues.json`.
+- Eliminated main-thread stalls and operational debt: bounded/time-budgeted `FlowLexiconGuard` cache with dictionary prefiltering, automatic SQLite WAL checkpointing, non-blocking async `Paster` and `ASRWorkerProcess` / `LocalCleanupModel` shutdown, automatic XCTest file-log isolation, `timings.csv` rotation, safe `AXUIElement` type checks, lock-guarded `FlowAppleIntelligence.generate`, bundled `FlowCLI`, `LaunchAgent` label aligned to `com.shaun.flowswift`, and scrubbed synthetic test fixtures.
+- Improved dictation quality: ellipsis/camelCase/domain-safe capitalization plus fresh-start sentence capitalization, quiet-audio normalization on incremental chunks/tails, `6/8/11 s` incremental chunking, preferred-language short-phrase detection, guarded Italian `barra -> /` ITN and macOS Dock rescue, Voice Command gating when `ai_backend` is `"none"`, and two-stage (`2.0 s` / `4.5 s`) self-learning probes.
 
 ### 3.0.5
 - Fixed `replaceDraft` two-phase paste rejections (`instant(textChanged)`) in Electron, Chromium, and ProseMirror editors (such as ChatGPT and Antigravity) by tolerating synthetic trailing newlines, zero-width spaces, and non-breaking spaces while keeping full protection against user edits or moved carets.

@@ -4,12 +4,12 @@ import XCTest
 final class DictionarySuggestTests: XCTestCase {
     func testProposesRecurringMidSentenceNames() {
         let transcripts = [
-            "Domani vado da Riminiwood a prendere i mobili.",
-            "Ho scritto a Riminiwood per il preventivo.",
-            "Chiedi a Riminiwood se ha ancora quel comodino.",
+            "Domani vado da Alderwood a prendere i mobili.",
+            "Ho scritto a Alderwood per il preventivo.",
+            "Chiedi a Alderwood se ha ancora quel comodino.",
         ]
         let out = suggestDictionaryTerms(from: transcripts, existing: [])
-        XCTAssertEqual(out.first?.term, "Riminiwood")
+        XCTAssertEqual(out.first?.term, "Alderwood")
         XCTAssertEqual(out.first?.count, 3)
     }
 
@@ -21,9 +21,9 @@ final class DictionarySuggestTests: XCTestCase {
     }
 
     func testIgnoresTermsAlreadyKnown() {
-        let transcripts = Array(repeating: "Ok, scrivi a Pontevecchio del preventivo.", count: 5)
+        let transcripts = Array(repeating: "Ok, scrivi a Montebello del preventivo.", count: 5)
         XCTAssertFalse(suggestDictionaryTerms(from: transcripts, existing: []).isEmpty)
-        XCTAssertTrue(suggestDictionaryTerms(from: transcripts, existing: ["Pontevecchio"]).isEmpty)
+        XCTAssertTrue(suggestDictionaryTerms(from: transcripts, existing: ["Montebello"]).isEmpty)
         // Terms covered by a built-in alias count as known too.
         let known = Array(repeating: "Ok, scrivi a Parakeet del preventivo.", count: 5)
         XCTAssertTrue(suggestDictionaryTerms(from: known, existing: []).isEmpty)

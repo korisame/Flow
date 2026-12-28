@@ -133,7 +133,7 @@ final class TextProcessingTests: XCTestCase {
         try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmpDir) }
         let store = try XCTUnwrap(HistoryDB(path: tmpDir.appendingPathComponent("flow.sqlite").path))
-        store.upsertSnippet(phrase: "mail", replacement: "shaun@example.com")
+        store.upsertSnippet(phrase: "mail", replacement: "alex@example.com")
 
         for trigger in [
             "insert snippet mail",
@@ -145,7 +145,7 @@ final class TextProcessingTests: XCTestCase {
             "插入短语mail",
         ] {
             let (expanded, count) = applySnippets(trigger, store: store, enabled: true)
-            XCTAssertEqual(expanded, "shaun@example.com", trigger)
+            XCTAssertEqual(expanded, "alex@example.com", trigger)
             XCTAssertEqual(count, 1, trigger)
         }
     }

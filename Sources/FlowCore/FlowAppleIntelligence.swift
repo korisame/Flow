@@ -1,4 +1,5 @@
 import Foundation
+import os
 #if canImport(FoundationModels)
 import FoundationModels
 #endif
@@ -740,14 +741,14 @@ public final class FlowAppleIntelligence: CleanupLLM, @unchecked Sendable {
         guard let text = messages.last(where: { $0.role == "user" })?.content else { return nil }
         guard Self.isAvailable else { return nil }
         let sem = DispatchSemaphore(value: 0)
-        final class Box: @unchecked Sendable { var value: String? }
-        let box = Box()
+        let resultLock = OSAllocatedUnfairLock<String?>(initialState: nil)
         Task.detached(priority: .userInitiated) { [self] in
-            box.value = await self.cleanup(text)
+            let cleaned = await self.cleanup(text)
+            resultLock.withLock { $0 = cleaned }
             sem.signal()
         }
         _ = sem.wait(timeout: .now() + 9.0)
-        return box.value
+        return resultLock.withLock { $0 }
     }
 
     public func cleanup(

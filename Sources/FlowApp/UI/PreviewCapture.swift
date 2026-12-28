@@ -36,10 +36,10 @@ enum FlowPreviewCapture {
             (stamp: "2026-12-06T09:30:00", text: "Verify Canary 1B v2 CoreML model caching before tagging the v3.0.4 public release."),
         ]
         model.hubHistory = model.history
-        model.dictionaryTerms = ["Graziella", "Braccialini", "Beeper", "Parakeet Ultra", "Foligno", "Shaun"]
-        model.aliasesMap = ["air": "AIR", "sara nocentini": "Sara Nocentini"]
+        model.dictionaryTerms = ["Gabriella", "Bramantini", "Beeper", "Parakeet Ultra", "Foligno", "Alex"]
+        model.aliasesMap = ["air": "AIR", "lara noventi": "Lara Noventi"]
         model.snippetsList = [
-            HistoryDB.Snippet(phrase: "my email", replacement: "shaun@example.com", useCount: 14),
+            HistoryDB.Snippet(phrase: "my email", replacement: "alex@example.com", useCount: 14),
             HistoryDB.Snippet(phrase: "showroom address", replacement: "Via del Bisonte 12, Arezzo", useCount: 5),
         ]
         model.pendingLearnedCorrections = [

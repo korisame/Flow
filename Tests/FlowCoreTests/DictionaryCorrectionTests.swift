@@ -1,12 +1,11 @@
 import XCTest
 @testable import FlowCore
 
-/// Cases taken from the real dictation history in ~/.flow/flow.sqlite, so a
-/// regression here is a regression Shaun would actually hit.
+/// Cases inspired by real dictation failure patterns using synthetic fixtures.
 final class DictionaryCorrectionTests: XCTestCase {
     private let terms = [
-        "Graziella", "Braccialini", "Carrelli", "Beeper", "Hermes", "Subito",
-        "Codex", "ChatGPT", "showroom", "gioielleria", "Sara Nocentini",
+        "Gabriella", "Bramantini", "Carello", "Beeper", "Hermes", "Subito",
+        "Codex", "ChatGPT", "showroom", "gioielleria", "Lara Noventi",
         "Porsche", "eToro", "iPhone", "Python", "Flow", "AIR",
     ]
 
@@ -15,16 +14,16 @@ final class DictionaryCorrectionTests: XCTestCase {
     }
 
     func testFuzzyFixesRealAsrMisspellings() {
-        XCTAssertEqual(fix("mandalo a Graciella"), "mandalo a Graziella")
+        XCTAssertEqual(fix("mandalo a Gabrella"), "mandalo a Gabriella")
         XCTAssertEqual(fix("scrivi su beper."), "scrivi su Beeper.")
         XCTAssertEqual(fix("chiedi a chatGPD"), "chiedi a ChatGPT")
-        XCTAssertEqual(fix("mandalo a Sarrano Centini"), "mandalo a Sara Nocentini")
-        XCTAssertEqual(fix("mandalo a saranno centini"), "mandalo a Sara Nocentini")
+        XCTAssertEqual(fix("mandalo a Larrano Venti"), "mandalo a Lara Noventi")
+        XCTAssertEqual(fix("mandalo a larrano venti"), "mandalo a Lara Noventi")
     }
 
     func testDoesNotRewriteOrdinaryItalianWords() {
-        // "carrello" (shopping cart) is one edit from the name "Carrelli" and
-        // was rewritten 8 times across the real history before it was blocked.
+        // "carrello" (shopping cart) is one edit from similar proper nouns and
+        // must never be rewritten.
         XCTAssertEqual(fix("aggiungi al carrello"), "aggiungi al carrello")
         XCTAssertEqual(fix("svuota il carrello."), "svuota il carrello.")
         XCTAssertEqual(fix("ordinare carrelli omologabili"), "ordinare carrelli omologabili")
@@ -73,23 +72,23 @@ final class DictionaryCorrectionTests: XCTestCase {
 
     func testAmbiguousFuzzyMatchesPreserveTheSpokenWord() {
         XCTAssertEqual(correctDictionaryTerms("beoper", terms: ["Beeper", "Beaper"]), "beoper")
-        XCTAssertEqual(correctDictionaryTerms("sara nocentoni", terms: ["Sara Nocentini", "Sara Nocentani"]),
-                       "sara nocentoni")
+        XCTAssertEqual(correctDictionaryTerms("lara noventoni", terms: ["Lara Noventini", "Lara Noventani"]),
+                       "lara noventoni")
         XCTAssertEqual(correctDictionaryTerms("livelli A B C D", terms: terms), "livelli A B C D")
     }
 
     func testCustomAliasesReplaceConfiguredTermsAndSuppressRedundantSuggestions() {
         let aliases = [
             "claudio": "Claude",
-            "graziella green": "Graziella Green Power",
+            "gabriella green": "Gabriella Green Power",
         ]
         XCTAssertEqual(
             correctDictionaryTerms("chiedi a claudio domani", terms: terms, aliases: aliases),
             "chiedi a Claude domani"
         )
         XCTAssertEqual(
-            correctDictionaryTerms("progetto graziella green oggi", terms: terms, aliases: aliases),
-            "progetto Graziella Green Power oggi"
+            correctDictionaryTerms("progetto gabriella green oggi", terms: terms, aliases: aliases),
+            "progetto Gabriella Green Power oggi"
         )
 
         let transcripts = [
@@ -121,7 +120,7 @@ final class DictionaryCorrectionTests: XCTestCase {
     func testSafeNonWordASRAliasesFixItalianRealErrors() {
         XCTAssertEqual(fix("quando arriva l'addevito del mese"), "quando arriva l'addebito del mese")
         XCTAssertEqual(fix("verifica permessi z dl"), "verifica permessi ZTL")
-        XCTAssertEqual(fix("progetto Blacciarini finito"), "progetto Braccialini finito")
+        XCTAssertEqual(fix("progetto Bramantani finito"), "progetto Bramantini finito")
     }
 
     @MainActor
@@ -154,12 +153,12 @@ final class DictionaryCorrectionTests: XCTestCase {
 
     @MainActor
     func testMultilingualPhoneticAndSplitRescuesAndPrimaryLanguageProtection() {
-        let phoneticDict = terms + ["Korisame", "Gioele", "Antigravity", "Braccialini", "Fineco", "Hugging Face"]
+        let phoneticDict = terms + ["Korimase", "Giordano", "Antigravity", "Bramantini", "Fineco", "Hugging Face"]
         let cases: [(input: String, expected: String)] = [
-            ("scrivi a Corisame oggi", "scrivi a Korisame oggi"),
-            ("chiama Joele domani", "chiama Gioele domani"),
+            ("scrivi a Corimase oggi", "scrivi a Korimase oggi"),
+            ("chiama Jordano domani", "chiama Giordano domani"),
             ("apri anti graviti subito", "apri Antigravity subito"),
-            ("borsa braccia lini nuova", "borsa Braccialini nuova"),
+            ("borsa brama ntini nuova", "borsa Bramantini nuova"),
             ("quando di solito arriva la fine eco", "quando di solito arriva la Fineco"),
         ]
         for (input, expected) in cases {
@@ -212,7 +211,7 @@ final class DictionaryCorrectionTests: XCTestCase {
     }
 
     @MainActor
-    func testPauseSplitStrayShortCapsAndPontevecchioRoomingRescues() {
+    func testPauseSplitStrayShortCapsAndMontebelloRoomingRescues() {
         XCTAssertEqual(
             normalizeMidSentenceStrayCaps("as you said, A file for the Italian AI tells"),
             "as you said, a file for the Italian AI tells"
@@ -234,8 +233,8 @@ final class DictionaryCorrectionTests: XCTestCase {
             "pass to A Team"
         )
 
-        let hotelDict = terms + ["Graziella Pontevecchio", "Pontevecchio", "rooming list"]
-        let input = "in Gracella Bontevecchio"
+        let hotelDict = terms + ["Gabriella Montebello", "Montebello", "rooming list"]
+        let input = "in Gabrella Bontebello"
         let lex = FlowLexiconGuard.knownWords(
             in: FlowLexiconGuard.extractUniqueWords(from: input),
             primaryLanguage: "en"
@@ -247,24 +246,24 @@ final class DictionaryCorrectionTests: XCTestCase {
                 knownWords: lex.anyLanguage,
                 knownPrimaryWords: lex.primaryOnly
             ),
-            "in Graziella Pontevecchio"
+            "in Gabriella Montebello"
         )
     }
 
     @MainActor
     func testLast100HyphenCommaCollapseAndSafeASRRescuesWithoutRegressions() {
         let expandedDict = terms + [
-            "Al-Haddad", "Antigravity", "Karim Saleh Jaouad", "Agent Wake", "Upwork",
-            "Riminiwood", "FreeCAD", "Colab", "Ko-fi", "Blender", "Three.js", "Safari",
-            "GT3RS", "Graziella Braccialini", "Graziella Pontevecchio", "CAPTCHA", "AI",
-            "Vulto", "PEC", "RID",
+            "Al-Mansoor", "Antigravity", "Marco Luca Rossi", "TaskPulse", "Upwork",
+            "Alderwood", "FreeCAD", "Colab", "Ko-fi", "Blender", "Three.js", "Safari",
+            "RS300", "Gabriella Bramantini", "Gabriella Montebello", "CAPTCHA", "AI",
+            "Vortex", "PEC", "RID",
         ]
 
         // Hyphen exact matches + comma collapse only on explicit multi-word dictionary phrase
-        XCTAssertEqual(correctDictionaryTerms("puoi usare anti-gravity e al-Haddad", terms: expandedDict), "puoi usare Antigravity e Al-Haddad")
+        XCTAssertEqual(correctDictionaryTerms("puoi usare anti-gravity e al-Mansoor", terms: expandedDict), "puoi usare Antigravity e Al-Mansoor")
         XCTAssertEqual(correctDictionaryTerms("dona su ko-fi", terms: expandedDict), "dona su Ko-fi")
-        XCTAssertEqual(correctDictionaryTerms("Allora, Karim, Saleh, Jaouad fai doppia", terms: expandedDict), "Allora, Karim Saleh Jaouad fai doppia")
-        let separateGuests = "Poi per Hanan, Serena, Corinne, Eleonora, Sara, Shaun, Giacomo, le camere sono confermate."
+        XCTAssertEqual(correctDictionaryTerms("Allora, Marco, Luca, Rossi fai doppia", terms: expandedDict), "Allora, Marco Luca Rossi fai doppia")
+        let separateGuests = "Poi per Elena, Sofia, Chiara, Beatrice, Anna, Alex, Davide, le camere sono confermate."
         XCTAssertEqual(correctDictionaryTerms(separateGuests, terms: expandedDict), separateGuests)
 
         // Domain and code-switch ASR rescues (generic built-in rules)
@@ -386,8 +385,8 @@ final class DictionaryCorrectionTests: XCTestCase {
     }
 
     @MainActor
-    func testDec18MicroFixesPhononFlowHananMantheyHeyGearsAndGuards() {
-        let dict = terms + ["Hanan", "Manthey", "HeyGears", "HeyGears G1X", "Flow", "Photon"]
+    func testDec18MicroFixesPhononFlowValkeyPrintLabAndGuards() {
+        let dict = terms + ["Elena", "Valkey", "PrintLab", "PrintLab P1", "Flow", "Photon"]
 
         // Phonon must never rewrite to Photon despite distance 1
         XCTAssertEqual(
@@ -398,7 +397,7 @@ final class DictionaryCorrectionTests: XCTestCase {
         // Positive rescues (generic built-in + phonetic dictionary matching)
         let positive: [(input: String, lang: String?, mustContain: [String])] = [
             ("Allora, con Floor il modello di trascrizione è più lento.", "it", ["con Flow"]),
-            ("Hai fatto un ottimo lavoro sull'esterno della Mantei, ma il volante Porsche GT3 RS va rivisto.", "it", ["Manthey"]),
+            ("Hai fatto un ottimo lavoro sull'esterno della Valkei, ma il motore RS300 va rivisto.", "it", ["Valkey"]),
         ]
         for (input, lang, expectedSubstrings) in positive {
             let res = applyContextualDictionary(
@@ -453,14 +452,14 @@ final class DictionaryCorrectionTests: XCTestCase {
     }
 
     func testCandidateWordsNeedingSpellCheckPrefiltersUnrelatedWords() {
-        let dict = ["Fineco", "Beeper", "Korisame", "Sara Nocentini"]
-        let words = ["allora", "comunque", "potresti", "scrivi", "bepera", "fine", "eco", "Corisame", "Sarrano", "Centini", "domani", "finestra"]
+        let dict = ["Fineco", "Beeper", "Korimase", "Lara Noventi"]
+        let words = ["allora", "comunque", "potresti", "scrivi", "bepera", "fine", "eco", "Corimase", "Larrano", "Venti", "domani", "finestra"]
         let candidates = FlowLexiconGuard.candidateWordsNeedingSpellCheck(from: words, terms: dict)
         XCTAssertTrue(candidates.contains("bepera"))
         XCTAssertTrue(candidates.contains("fine"))
         XCTAssertTrue(candidates.contains("eco"))
-        XCTAssertTrue(candidates.contains("Corisame"))
-        XCTAssertTrue(candidates.contains("Sarrano"))
+        XCTAssertTrue(candidates.contains("Corimase"))
+        XCTAssertTrue(candidates.contains("Larrano"))
         XCTAssertFalse(candidates.contains("allora"))
         XCTAssertFalse(candidates.contains("comunque"))
         XCTAssertFalse(candidates.contains("potresti"))
